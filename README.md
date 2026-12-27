@@ -12,7 +12,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Subject | Stable | Incubator |
 | --- | --- | --- |
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
-| Graphics | [Frame](stable/graphics/frame) turns grid areas into pixel rectangles. | [Layout](incubator/graphics/layout) splits rectangles into constrained rows and columns. |
+| Graphics | [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. |
@@ -23,9 +23,9 @@ The next directory groups related work so you can test a whole subject or a sing
 With [dX](https://github.com/dialect-x/dx) on your path, run the package tests and its README example from this checkout.
 
 ```sh
-dx test incubator/graphics/layout
-dx test incubator/graphics/layout/README.md
-dx deps --json incubator/graphics/layout
+dx test stable/graphics/layout
+dx test stable/graphics/layout/README.md
+dx deps --json stable/graphics/layout
 git rev-parse HEAD
 ```
 
@@ -36,7 +36,7 @@ The last argument chooses one directory at that commit.
 ```lisp
 (library "example"
   (depend ui
-    (git "https://github.com/dialect-x/pkg.git" "FULL_COMMIT_ID" "incubator/graphics/layout")))
+    (git "https://github.com/dialect-x/pkg.git" "FULL_COMMIT_ID" "stable/graphics/layout")))
 ```
 
 Use a prefix of your choice in place of `ui`.
