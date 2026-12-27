@@ -7,7 +7,7 @@ Use the same unit for coordinates, extents, gaps and limits.
 ## A row of three boxes
 
 In this directory the module is named `layout`.
-From [a separate project](../README.md#try-a-package) using the prefix `ui`, change the import to `(import ui/layout :as l)`.
+From [a separate project](../../../README.md#try-a-package) using the prefix `ui`, change the import to `(import ui/layout :as l)`.
 
 ```dx
 (import layout :as l)

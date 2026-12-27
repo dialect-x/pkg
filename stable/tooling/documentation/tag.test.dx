@@ -1,0 +1,21 @@
+(import tag)
+(import std/markdown)
+(import std/text)
+
+(test "longer outer fences shield examples and documentation tags"
+  (let tags (tag/collect "@param key Lookup.\r\n````md\r\n```dx\r\n@example\r\n```\r\n````\r\n@returns Value.")
+    (and (= (array/length tags) 2)
+      (= (get (array/get tags 1) line) 7)
+      (text/= (get (array/get tags 0) name) "param")
+      (text/= (get (array/get tags 0) value) "key Lookup.")
+      (text/= (get (array/get tags 1) name) "returns"))))
+
+(test "an unclosed tilde fence consumes tags through the end"
+  (match (markdown/parts "   ~~~dx test\r@param x\r~~~ extra\r@returns y")
+    ((:array (Fence 1 (None) "dx")) true)
+    (_ false)))
+
+(test "a backtick in the info string and four leading spaces prevent opening a fence"
+  (let tags (tag/collect "```a`b\n@example\n    ~~~\n@custom-tag More.\n@param.x\n @hidden")
+    (and (= (array/length tags) 2)
+      (text/= (get (array/get tags 1) name) "custom-tag"))))

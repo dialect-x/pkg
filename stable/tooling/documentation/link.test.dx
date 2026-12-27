@@ -1,0 +1,165 @@
+(import link)
+(import std/array)
+(import std/set)
+(import std/text)
+
+(test "local destinations resolve from the containing page and keep their source line"
+  (let page (link/read "a/b/x.md" "[up](../go.md#start) and [here](#end)\r\n[next](./y.md)\r[dir](../)")
+    (match (get page links)
+      ((:array {line 1 path "a/go.md" fragment "start" destination "../go.md#start"}
+        {line 1 path "a/b/x.md" fragment "end"}
+        {line 2 path "a/b/y.md" fragment ""}
+        {line 3 path "a" fragment ""}) true)
+      (_ false))))
+
+(test "links skip fenced examples and backtick spans but allow code in labels"
+  (let/* [
+    (sample "```js\ninstance.exports[\"倍\"](21)\n# Fake\n```\n")
+    (prose "`[hidden](bad)` and ``one `\n[also](bad)`` [`(f [x])`](ok)\n")
+    (page (link/read "x.md" (text/format sample prose "~~~\n[unclosed](bad)")))]
+    (and (= (set/size (get page headings)) 0)
+      (match (get page links)
+        ((:array {line 6 path "ok"}) true)
+        (_ false)))))
+
+(test "links ignore external URLs, escaped labels and unmatched brackets"
+  (let page (link/read "x.md" "[web](https://example.com) [mail](mailto:a@b) [site](//host) \\[no](bad) ](bad) [ok](a(b).md)")
+    (match (get page links)
+      ((:array {line 1 path "a(b).md"}) true)
+      (_ false))))
+
+(test "link resolvers see only destinations in prose and preserve fragments and source positions"
+  (let/* [
+    (source "`[hidden](doc)`\n[visit](https://example.org/doc#title) [other](skip)\n![cover](doc#cover)")
+    (page (link/read-with source (lambda [name]
+      (match name
+        ("https://example.org/doc" (variant _ Some "book.md"))
+        ("doc" (variant _ Some "art.svg"))
+        (_ (variant _ None))))))]
+    (match (get page links)
+      ((:array {line 2 destination "https://example.org/doc#title" path "book.md" fragment "title" image false}
+        {line 3 destination "doc#cover" path "art.svg" fragment "cover" image true}) true)
+      (_ false))))
+
+(test "links around images keep their own targets and escaped exclamation marks stay literal"
+  (let page (link/read "x.md" "[![sample](preview.md)](full.md) \\![click](more.md) ![`x`](code.md)")
+    (match (get page links)
+      ((:array {path "preview.md" image true} {path "full.md" image false}
+        {path "more.md" image false} {path "code.md" image true}) true)
+      (_ false))))
+
+(test "a colon in a fragment keeps the destination local"
+  (let page (link/read "x.md" "[web](https://example.com/#title:) [here](#title:) [other](a.md#b:c)")
+    (match (get page links)
+      ((:array {path "x.md" fragment "title:"} {path "a.md" fragment "b:c"}) true)
+      (_ false))))
+
+(test "ATX fragments preserve code text and avoid collisions with numbered headings"
+  (let page (link/read "x.md" "# dX, `X_1`! ###\n## dX X_1-1\n### DX X_1\n#### dX X_1-1\n# Ça  marche")
+    (match (set/values (get page headings))
+      ((:array "dx-x_1" "dx-x_1-1" "dx-x_1-1-1" "dx-x_1-2" "ça--marche") true)
+      (_ false))))
+
+(test "outline fragments agree with links across inline code, suffix collisions and punctuation"
+  (let/* [
+    (source "# `Café`!\n## CAFÉ-1\n### Café\n#### !\n#\n## CAFÉ-1\n")
+    (page (link/read "x.md" source))
+    (headings (link/outline source))]
+    (and
+      (match headings
+        ((:array {line 1 start 0 level 1 title "Café!" fragment "café"}
+          {level 2 fragment "café-1"} {level 3 fragment "café-2"} {fragment ""}
+          {title "" fragment "-1"} {fragment "café-1-1"}) true)
+        (_ false))
+      (= (set/size (get page headings)) (array/length headings))
+      (array/all headings (lambda [h] (set/contains (get page headings) (get h fragment)))))))
+
+(test "heading searches fold the title and the globally assigned fragment"
+  (let source "# Straße!\n## A `B`\n# Straße\n# a-b\n"
+    (and
+      (match (link/find-headings source "STRASSE")
+        ((Some (:array {line 1 title "Straße!"} {line 3 fragment "straße-1"})) true)
+        (_ false))
+      (match (link/find-headings source "a b")
+        ((Some (:array {line 2 fragment "a-b"})) true)
+        (_ false))
+      (match (link/find-headings source "A-B-1")
+        ((Some (:array {line 4 title "a-b"})) true)
+        (_ false)))))
+
+(test "a scoped search keeps global suffixes and stops at the next sibling"
+  (let source "## A\n# Parent\n## A\n### A\n# Next\n## A"
+    (and
+      (match (link/find-headings source "a" :within (variant _ Some "parent"))
+        ((Some (:array {line 2 fragment "parent"} {line 3 fragment "a-1"} {line 4 fragment "a-2"})) true)
+        (_ false))
+      (match (link/find-headings source "" :within (variant _ Some "a-1"))
+        ((Some (:array {line 3 fragment "a-1"} {line 4 fragment "a-2"})) true)
+        (_ false))
+      (match (link/find-headings source "next" :within (variant _ Some "parent"))
+        ((Some (:array)) true)
+        (_ false))
+      (match (link/find-headings source "a" :within (variant _ Some "missing"))
+        ((None) true)
+        (_ false)))))
+
+(test "source matches belong only to the nearest heading and include examples and link targets"
+  (let source "preface\r\n# Parent\r\nintro\n## A\n~~~\n# Straße\n~~~\r\n## A\n[doc](../std/option.dx)\n# Next\nStraße"
+    (and
+      (match (link/find-headings source "" :contains "STRASSE")
+        ((Some (:array {line 4 fragment "a"} {line 10 fragment "next"})) true)
+        (_ false))
+      (match (link/find-headings source "" :within (variant _ Some "parent") :contains "straße")
+        ((Some (:array {fragment "a"})) true)
+        (_ false))
+      (match (link/find-headings source "a-1" :contains "STD/OPTION")
+        ((Some (:array {line 8 fragment "a-1"})) true)
+        (_ false))
+      (match (link/find-headings source "a-1" :contains "Straße")
+        ((Some (:array)) true)
+        (_ false))
+      (match (link/find-headings source "" :contains "preface")
+        ((Some (:array)) true)
+        (_ false)))))
+
+(test "source matching includes heading markup and stops at the next heading even inside a scope"
+  (let source "# Parent\n🙂\n## Child\nlast"
+    (and
+      (match (link/find-headings source "" :contains "🙂\n##")
+        ((Some (:array)) true)
+        (_ false))
+      (match (link/find-headings source "" :contains "## child")
+        ((Some (:array {title "Child"})) true)
+        (_ false))
+      (match (link/find-headings source "" :contains "last" :within (variant _ Some "missing"))
+        ((None) true)
+        (_ false))
+      (match (link/find-headings source "" :contains "")
+        ((Some (:array {title "Parent"} {title "Child"})) true)
+        (_ false)))))
+
+(test "a section preserves indentation, mixed endings, nested headings and fenced examples"
+  (let/* [
+    (child "#### Child\r\nbody 🪶\r\n\r")
+    (parent (text/format "  ## One ##\r~~~\n# Hidden\n~~~\n" child))
+    (source (text/format "🙂\n# Root\r" parent "## One\r\nlast\n# Next"))]
+    (and
+      (match (link/section source "one") ((Some s) (text/= s parent)) (_ false))
+      (match (link/section source "child") ((Some s) (text/= s child)) (_ false))
+      (match (link/section source "one-1") ((Some "## One\r\nlast\n") true) (_ false))
+      (match (link/section source "next") ((Some "# Next") true) (_ false))
+      (match (link/section source "hidden") ((None) true) (_ false)))))
+
+(test "an unclosed fence cannot start a section or end the surrounding one"
+  (let source "# A\n```dx\r\n## B"
+    (and
+      (match (link/section source "a") ((Some s) (text/= s source)) (_ false))
+      (match (link/section source "b") ((None) true) (_ false))
+      (match (link/section "" "") ((None) true) (_ false)))))
+
+(test "source line fragments count a final unterminated line and exclude a trailing break"
+  (and (link/has-line "one\r\ntwo" "L2")
+    (! (link/has-line "one\r\ntwo\n" "L3"))
+    (! (link/has-line "one" "L0"))
+    (! (link/has-line "one" "L01"))
+    (! (link/has-line "one" "1"))))

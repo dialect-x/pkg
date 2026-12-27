@@ -1,0 +1,563 @@
+(import batch)
+(import call)
+(import combined)
+(import lint)
+(import diagnostic)
+(import flow)
+(import std/array)
+(import std/iter)
+(import std/map)
+(import std/result)
+(import std/text)
+
+; Captured with dx calls on the two source texts below.
+(fn/private entry [] text/T
+  "; 🙂\n(import time :as t)\n(fn demo [] i32/T\n  (+ (t/wait :delay (t/now) :id 5) (t/save (t/now))))\n(fn shadow [(now (-> i32/T))] i32/T (t/save (now)))\n(fn derived [] i32/T (t/save (+ 1 (t/now))))\n")
+
+(fn/private dependency [] text/T
+  "; @returns-unit ms\n(fn now [] i32/T 1000)\n; @param-unit delay s\n(fn wait [(id i32/T) (delay i32/T) (limit i32/T :default 7)] i32/T delay)\n; @param-unit value ms\n(fn save [(value i32/T)] i32/T value)\n")
+
+(fn/private report [] text/T
+  (text/format
+    "(calls 1 (file 0 \"example.dx\" \"sha256:4af59f87c7afda39daab2c84e42dd68c02b5dce887e9240fd320cb0db7d5fba3\")"
+    " (file 1 \"time.dx\" \"sha256:0e143589c9541b6db1ab94442e2e177d6fb82a046a07d76c32e7779292f6f8d6\")"
+    " (decl 0 1 161 198 165 169)"
+    " (decl 1 1 19 41 23 26)"
+    " (decl 2 1 64 137 68 72)"
+    " (call 0 78 94 (direct 0)"
+    " (arg 0 86 93))"
+    " (call 1 86 93 (direct 1))"
+    " (call 2 48 77 (direct 2)"
+    " (arg 1 63 70)"
+    " (arg 0 75 76)"
+    " (omitted 2))"
+    " (call 3 63 70 (direct 1))"
+    " (call 4 133 147 (direct 0)"
+    " (arg 0 141 146))"
+    " (call 5 141 146 (indirect 142 145))"
+    " (call 6 170 192 (direct 0)"
+    " (arg 0 178 191))"
+    " (call 7 183 190 (direct 1)))"))
+
+(fn/private sources [] (map/T text/T text/T)
+  (let files ((map/create text/T text/T))
+    (do
+      (map/put files "example.dx" (entry))
+      (map/put files "time.dx" (dependency))
+      files)))
+
+(fn/private rejects [(before text/T) (after text/T)] bool/T
+  (match (call/try-parse (sources) (text/replace (report) before after))
+    ((Err _) true)
+    (_ false)))
+
+(fn/private edges [(facts call/T)] (array/T call/Flow)
+  (array/of-iter (iter/flat-map (iter/of-array (call/origins (call/index facts) (call/default-budget)))
+    (lambda [input] (iter/of-array (get input flows))))))
+
+(test "each clock result reaches only its receiving slot even when call rows are out of source order"
+  (match (call/try-parse (sources) (report))
+    ((Ok facts)
+      (let edges (edges facts)
+        (and (= (array/length edges) 3)
+          (array/any edges (lambda [edge]
+            (match edge
+              ({producer {id 3 target (Direct {leading (Some {markdown "@returns-unit ms"})})}
+                consumer {id 2 target (Direct {file {path "time.dx"} leading (Some {markdown "@param-unit delay s"})})
+                  inputs (:array {slot 1} {slot 0} {slot 2 value (None)})} slot 1} true)
+              (_ false))))
+          (array/any edges (lambda [edge]
+            (match edge
+              ({producer {id 1 target (Direct {id 1})} consumer {id 0} slot 0} true)
+              (_ false))))
+          (array/any edges (lambda [edge]
+            (match edge
+              ({producer {id 5 target (Indirect {value (Symbol "now")})} consumer {id 4} slot 0} true)
+              (_ false)))))))
+    (_ false)))
+
+(fn/private annotations [(id i32/T)] (array/T flow/Annotation)
+  (match id
+    (0 (array/literal flow/Annotation (variant _ Encode "value" "url")))
+    (1 (array/literal flow/Annotation (variant _ Decode "url") (variant _ ResultUnit "ms")))
+    (_ (array/literal flow/Annotation (variant _ ParameterUnit "delay" "s")))))
+
+(test "typed annotations are loaded once for each direct target and used by both rules"
+  (let/* [
+    (seen ((map/create i32/T bool/T)))
+    (load (lambda [(item call/Declaration)] (result/T (array/T flow/Annotation) text/T)
+      (let id (get item id)
+        (do
+          (if (map/contains seen id) (raise "requested a declaration twice") (map/put seen id true))
+          (variant _ Ok (annotations id))))))]
+    (match (call/try-parse (sources) (report))
+      ((Ok facts)
+        (match (flow/try-prepare facts load)
+          ((Ok state)
+            (and
+              (= (map/size seen) 3)
+              (match (flow/units state 100)
+                ({checked 1 unknown 0 warnings (:array {flow {slot 1}})} true)
+                (_ false))
+              (match (flow/encoding state 100)
+                ({checked 1 unknown 2 indirect 1 warnings (:array)
+                  details (:array {reason (Unlabeled _)} {reason (Stopped {reason (Expression)})})} true)
+                (_ false))))
+          (_ false)))
+      (_ false))))
+
+(test "arithmetic enclosing a call does not forward that call result"
+  (match (call/try-parse (sources) (report))
+    ((Ok facts)
+      (and (= (array/length (get facts sites)) 8)
+        (! (array/any (edges facts) (lambda [edge] (= (get (get edge producer) id) 7))))))
+    (_ false)))
+
+(test "a partial path stops at arithmetic without treating an inner call as its producer"
+  (match (call/try-parse (sources) (report))
+    ((Ok facts)
+      (array/any (call/origins (call/index facts) (call/default-budget)) (lambda [input]
+        (match input
+          ({consumer {id 6} slot 0 flows (:array) exhausted false
+            unknown (Some {span {start 178 end 191} reason (Expression) steps (Empty)})} true)
+          (_ false)))))
+    (_ false)))
+
+(test "a forwarded default stops at the invocation and identifies the missing slot"
+  (let/* [
+    (files ((map/create text/T text/T)))
+    (_ (map/put files "omit.dx" "(fn pick [(x i32/T :default 7)] i32/T x)\n(fn save [(x i32/T)] i32/T x)\n(fn demo [] i32/T (save (pick)))\n"))
+    (report "(calls 1 (file 0 \"omit.dx\" \"sha256:70baaae2fcb604c7cbd9a00d757640ca9a5fd27aff8c21c2a5cbd08ad4bb54dc\") (decl 0 0 41 70 45 49) (decl 1 0 0 40 4 8) (call 0 89 102 (direct 0) (arg 0 95 101)) (call 1 95 101 (direct 1) (omitted 0)))")
+    (returns ((map/create i32/T i32/T)))
+    (_ (map/put returns 1 0))]
+    (match (call/try-parse files report)
+      ((Ok facts)
+        (and
+          (match (call/origins (call/index facts) 0 :returns (variant _ Some returns))
+            ((:array {unknown (None) exhausted true}) true)
+            (_ false))
+          (match (call/origins (call/index facts) 1 :returns (variant _ Some returns))
+            ((:array {unknown (Some {span {start 95 end 101} reason (Omitted 0) steps (Empty)})
+              exhausted false flows (:array)}) true)
+            (_ false))))
+      (_ false))))
+
+(test "all source revisions must match before any declarations are exposed"
+  (let files ((map/create text/T text/T))
+    (do
+      (map/put files "example.dx" (entry))
+      (and (match (call/try-parse files (report)) ((Err "missing source time.dx") true) (_ false))
+        (do (map/put files "time.dx" (text/format (dependency) "\n"))
+          (match (call/try-parse files (report)) ((Err "time.dx: source revision mismatch") true) (_ false)))
+        (rejects "sha256:4af5" "sha256:0af5")))))
+
+(test "rejects duplicate identities, unresolved links and unsupported row kinds"
+  (and (rejects "calls 1" "calls 2")
+    (rejects "(file 1" "(file 0")
+    (rejects "(decl 1" "(decl 2")
+    (rejects "(call 1 " "(call 0 ")
+    (rejects "(direct 0)" "(direct 99)")
+    (rejects "(decl 1 1" "(decl 1 3")
+    (rejects "(arg 1" "(unknown 1")))
+
+(test "rejects wrong tokens, duplicate slots, incomplete forms and foreign argument spans"
+  (and (rejects "23 26" "68 72")
+    (rejects "omitted 2" "omitted 0")
+    (rejects "omitted 2" "omitted 3")
+    (rejects "arg 0 178 191" "arg 0 183 190")
+    (rejects "(arg 1 63 70) (arg 0 75 76)" "(arg 0 75 76) (arg 1 63 70)")
+    (rejects "arg 1 63 70" "arg 1 63 69")
+    (rejects "arg 1 63 70" "arg 1 86 93")
+    (rejects "indirect 142 145" "indirect 141 146")
+    (rejects "call 1 86 93" "call 1 63 70")))
+
+(fn/private diagnostics [] text/T
+  (match (call/try-parse (sources) (report))
+    ((Ok facts)
+      (match (flow/try-prepare facts (lambda [item] (variant _ Ok (annotations (get item id)))))
+        ((Ok state) (diagnostic/write (diagnostic/collect state 100)))
+        (_ (trap))))
+    (_ (trap))))
+
+(test "combined lint records preserve the label and verify both reports against the entry"
+  (match (diagnostic/try-parse (sources) (diagnostics))
+    ((Ok report)
+      (let/* [
+        (label "path 🙂/example.dx")
+        (wire (combined/write label (array/literal lint/Finding) report))
+        (stale (text/replace wire "(file \"path 🙂/example.dx\" \"sha256:" "(file \"path 🙂/example.dx\" \"sha256:0"))]
+        (and
+          (match (batch/try-parse (batch/write label wire))
+            ((Ok item) (match (combined/try-parse (sources) (get item report))
+              ((Ok {locals {path name findings (:array)}}) (text/= name label))
+              (_ false)))
+            (_ false))
+          (match (combined/try-parse (sources) stale) ((Err _) true) (_ false))
+          (match (combined/try-parse (sources) (text/replace wire "(all 1" "(all 2")) ((Err _) true) (_ false)))))
+    (_ false)))
+
+(test "diagnostics preserve imported revisions, parameter slots and partial coverage"
+  (let wire (diagnostics)
+    (match (diagnostic/try-parse (sources) wire)
+      ((Ok (:as {files (:array {path "example.dx"} {path "time.dx"})
+        groups (:array
+          {rule (Unit) findings (:array {kind (UnitMismatch "ms" "s") primary {start 63 end 70} slot 1})}
+          {rule (Encoding) indirect 1 findings (:array {kind (Unlabeled)} {kind (Expression)})})} parsed))
+        (text/= wire (diagnostic/write parsed)))
+      (_ false))))
+
+(test "a changed dependency invalidates a diagnostic even with identical entry text"
+  (let files (sources)
+    (do
+      (map/put files "time.dx" (text/replace (dependency) "@returns-unit ms" "@returns-unit ns"))
+      (match (diagnostic/try-parse files (diagnostics)) ((Err _) true) (_ false)))))
+
+(test "diagnostics reject invalid versions, spans, rule IDs and counts"
+  (let/* [
+    (wire (diagnostics))
+    (bad (lambda [(before text/T) (after text/T)] bool/T
+      (match (diagnostic/try-parse (sources) (text/replace wire before after)) ((Err _) true) (_ false))))]
+    (and
+      (apply bad "(diagnostics 1" "(diagnostics 2")
+      (apply bad "(at 63 70)" "(at 63 69)")
+      (apply bad "(warning unit-mismatch" "(warning double-encoding")
+      (apply bad "(counts 1 2 0 1)" "(counts 1 1 0 1)")
+      (apply bad "(counts 1 0 0 1)" "(counts 0 0 0 1)")
+      (apply bad "(file 1" "(file 0"))))
+
+; Captured with dx calls --bindings on helpers that differ in their exit paths.
+(fn/private summary-facts [] (result/T call/T text/T)
+  (let/* [
+    (source (text/format
+      "(fn same [(x i32/T)] i32/T\n"
+      "  (match x\n"
+      "    (0 :when (= x 0) (do 1 x))\n"
+      "    (_ (let a x a))))\n"
+      "(fn shadow [(x i32/T)] i32/T\n"
+      "  (match 0\n"
+      "    ((:as _ x) :when (= x 0) x)\n"
+      "    (_ x)))\n"
+      "(fn guard [(x i32/T)] i32/T\n"
+      "  (match x\n"
+      "    (0 :when (do (return 1) true) x)\n"
+      "    (_ x)))\n"
+      "(fn early [(x i32/T)] i32/T (do (return 1) x))\n"
+      "(fn demo [] i32/T\n"
+      "  (do (same 1) (shadow 2) (guard 3) (early 4)))\n"))
+    (report (text/format
+      "(calls 1 (file 0 \"summary.dx\" \"sha256:2a74b0528cfb29851784b4e987ed41556b227772f0a0836bb80d188ba2a74623\")"
+      " (decl 0 0 263 309 267 272)"
+      " (decl 1 0 175 262 179 184)"
+      " (decl 2 0 91 174 95 101)"
+      " (decl 3 0 0 90 4 8)"
+      " (call 0 364 373 (direct 0) (arg 0 371 372))"
+      " (call 1 354 363 (direct 1) (arg 0 361 362))"
+      " (call 2 343 353 (direct 2) (arg 0 351 352))"
+      " (call 3 334 342 (direct 3) (arg 0 340 341))"
+      " (bindings 1 (file \"summary.dx\" \"sha256:2a74b0528cfb29851784b4e987ed41556b227772f0a0836bb80d188ba2a74623\")"
+      " (bind 0 \"x\" 11 12) (read 0 36 37)"
+      " (bind 1 \"a\" 81 82) (read 1 85 86) (read 0 83 84) (read 0 65 66) (read 0 54 55)"
+      " (bind 2 \"x\" 104 105)"
+      " (bind 3 \"x\" 143 144) (read 2 170 171) (read 3 160 161) (read 3 155 156)"
+      " (bind 4 \"x\" 187 188) (read 4 212 213) (read 4 258 259) (read 4 248 249)"
+      " (bind 5 \"x\" 275 276) (read 5 306 307)))"))
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "summary.dx" source))]
+    (call/try-parse sources report)))
+
+(test "mixed early returns and shadowed inputs prevent a shared return slot"
+  (match (summary-facts)
+    ((Ok facts)
+      (let/* [
+        (summaries (call/returned-slots (call/index facts)))
+        (slots (array/map (get facts sites) (lambda [site]
+          (match (get site target)
+            ((Direct item) (map/get summaries (get item id)))
+            (_ (variant _ Some -1))))))]
+        ; The snapshot lists early, guard, shadow and same in that order.
+        (match slots
+          ((:array (None) (None) (None) (Some 0)) true)
+          (_ false))))
+    (_ false)))
+
+; Captured with dx calls --bindings on the source below.
+(test "early and ordinary exits forward the same input through helpers and an applied lambda"
+  (let/* [
+    (source (text/format
+      "(fn pick [(x i32/T) (y i32/T)] i32/T\n"
+      "  (let a y (do (if (= x 0) (return a) 1) (let y a y))))\n"
+      "(fn pass [(x i32/T)] i32/T (return (pick 0 x)))\n"
+      "(fn choose [(x i32/T) (y i32/T)] i32/T\n"
+      "  (let z (if (= x 0) (return y) 1) x))\n"
+      "(fn run [(x i32/T)] i32/T\n"
+      "  (do (choose x 0) (pass x) (apply (lambda [a] i32/T (return a)) x)))\n"))
+    (report (text/format
+      "(calls 1 (file 0 \"exits.dx\" \"sha256:3b698f2c575bb394e0acc2c6089c5a109ad2f244acc105d8e2ff26621aa3e3a5\")"
+      " (decl 0 0 0 92 4 8)"
+      " (decl 1 0 93 140 97 101)"
+      " (decl 2 0 141 218 145 151)"
+      " (call 0 128 138 (direct 0) (arg 0 134 135) (arg 1 136 137))"
+      " (call 1 273 312 (indirect 280 309) (arg 0 310 311))"
+      " (call 2 264 272 (direct 1) (arg 0 270 271))"
+      " (call 3 251 263 (direct 2) (arg 0 259 260) (arg 1 261 262))"
+      " (bindings 1 (file \"exits.dx\" \"sha256:3b698f2c575bb394e0acc2c6089c5a109ad2f244acc105d8e2ff26621aa3e3a5\")"
+      " (bind 0 \"x\" 11 12) (bind 1 \"y\" 21 22) (bind 2 \"a\" 44 45) (bind 3 \"y\" 83 84) (read 3 87 88)"
+      " (read 2 85 86) (read 0 59 60) (read 2 72 73) (read 1 46 47) (bind 4 \"x\" 104 105)"
+      " (read 4 136 137) (bind 5 \"x\" 154 155) (bind 6 \"y\" 164 165) (bind 7 \"z\" 187 188)"
+      " (read 5 215 216) (read 5 196 197) (read 6 209 210) (bind 8 \"x\" 229 230) (bind 9 \"a\" 289 290)"
+      " (read 9 306 307) (read 8 310 311) (read 8 270 271) (read 8 259 260)))"))
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "exits.dx" source))]
+    (match (call/try-parse sources report)
+      ((Ok facts)
+        (let slots (call/returned-slots (call/index facts))
+          ; The snapshot numbers pick, pass and choose in order and the lambda starts at 280.
+          (and
+            (match (map/get slots 0) ((Some 1) true) (_ false))
+            (match (map/get slots 1) ((Some 0) true) (_ false))
+            (match (map/get slots 2) ((None) true) (_ false))
+            (match (map/get slots -281) ((Some 0) true) (_ false)))))
+      (_ false))))
+
+(test "a return through deeply nested sequences still identifies its parameter"
+  (let/* [
+    (source (text/format "(fn pick [(x i32/T)] i32/T (return "
+      (text/repeat "(do 1 " 16384) "x" (text/repeat ")" 16384)
+      "))\n(fn root [] i32/T (pick 7))\n"))
+    (revision "\"sha256:fd019e5ea30c1a90755934e9493bf2cb366103b69f7ccd8e3e52691fc41465ab\"")
+    (report (text/format
+      "(calls 1 (file 0 \"depth.dx\" " revision ") (decl 0 0 0 114726 4 8)"
+      " (call 0 114745 114753 (direct 0) (arg 0 114751 114752))"
+      " (bindings 1 (file \"depth.dx\" " revision ") (bind 0 \"x\" 11 12) (read 0 98339 98340)))"))
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "depth.dx" source))]
+    (match (call/try-parse sources report)
+      ((Ok facts)
+        (match (map/get (call/returned-slots (call/index facts)) 0)
+          ((Some 0) true)
+          (_ false)))
+      (_ false))))
+
+; Captured with dx calls --bindings so :or has only the first alternative's token.
+(test "a match can return its parameter through an outer alias but not a payload or mixed alternatives"
+  (let/* [
+    (source (text/format
+      "(enum Tree (Leaf) (Twig) (Branch Tree))\n"
+      "(fn same [(x Tree)] Tree\n"
+      "  (match x\n"
+      "    ((:as (:or (Leaf) (Twig)) x) :when true x)\n"
+      "    ((:as _ y) y)))\n"
+      "(fn project [(x Tree)] Tree\n"
+      "  (match x\n"
+      "    ((Branch (:as _ x)) x)\n"
+      "    (_ x)))\n"
+      "(fn choose [(x Tree)] Tree\n"
+      "  (match x\n"
+      "    ((:or (:as (Leaf) x) (Branch x)) x)\n"
+      "    (_ x)))\n"
+      "(fn demo [(x Tree)] Tree\n"
+      "  (do (same x) (project x) (choose x)))\n"))
+    (report (text/format
+      "(calls 1 (file 0 \"branches.dx\" \"sha256:14d0702581a5034bb2bdfcf74e2469cb76d6ce75df2e7ee96ce50f453b1357c6\")"
+      " (decl 0 0 221 310 225 231)"
+      " (decl 1 0 143 220 147 154)"
+      " (decl 2 0 40 142 44 48)"
+      " (call 0 363 373 (direct 0) (arg 0 371 372))"
+      " (call 1 351 362 (direct 1) (arg 0 360 361))"
+      " (call 2 342 350 (direct 2) (arg 0 348 349))"
+      " (bindings 1 (file \"branches.dx\" \"sha256:14d0702581a5034bb2bdfcf74e2469cb76d6ce75df2e7ee96ce50f453b1357c6\")"
+      " (bind 0 \"x\" 51 52) (bind 1 \"x\" 106 107) (bind 2 \"y\" 135 136)"
+      " (read 0 74 75) (read 2 138 139) (read 1 120 121)"
+      " (bind 3 \"x\" 157 158) (bind 4 \"x\" 202 203)"
+      " (read 3 180 181) (read 3 216 217) (read 4 206 207)"
+      " (bind 5 \"x\" 234 235) (bind 6 \"x\" 281 282)"
+      " (read 5 257 258) (read 5 306 307) (read 6 296 297)"
+      " (bind 7 \"x\" 322 323) (read 7 371 372) (read 7 360 361) (read 7 348 349)))"))
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "branches.dx" source))]
+    (match (call/try-parse sources report)
+      ((Ok facts)
+        (let slots (call/returned-slots (call/index facts))
+          (and (= (map/size slots) 1)
+            (match (map/get slots 2) ((Some 0) true) (_ false)))))
+      (_ false))))
+
+; The checked report distinguishes the shadowing alias from its subject.
+(test "if/let forwards a parameter through whole aliases and stops at projections or mixed alternatives"
+  (let/* [
+    (source (text/format
+      "(enum Tree (Leaf) (Twig) (Branch Tree))\n"
+      "(fn keep [(x Tree)] Tree\n"
+      "  (if/let (:as (:or (Leaf) (Twig)) x) x x x))\n"
+      "(fn guarded [(x Tree)] Tree\n"
+      "  (if/let (:as (:as (Leaf) inner) alias) x :when true inner x))\n"
+      "(fn part [(x Tree)] Tree\n"
+      "  (if/let (Branch (:as _ x)) x x x))\n"
+      "(fn mixed [(x Tree)] Tree\n"
+      "  (if/let (:or (:as (Leaf) x) (Branch x)) x x x))\n"
+      "(fn root [(x Tree)] Tree (keep (guarded (part (mixed x)))))\n"))
+    (report (text/format
+      "(calls 1 (file 0 \"if-let.dx\" \"sha256:b0f23f379147347b8bff9d5cac9bc7d7270c13553eeb865f15492e812c7edde4\")"
+      " (decl 0 0 40 110 44 48) (decl 1 0 111 202 115 122) (decl 2 0 203 264 207 211)"
+      " (decl 3 0 265 340 269 274) (call 0 366 399 (direct 0) (arg 0 372 398))"
+      " (call 1 372 398 (direct 1) (arg 0 381 397)) (call 2 381 397 (direct 2) (arg 0 387 396))"
+      " (call 3 387 396 (direct 3) (arg 0 394 395))"
+      " (bindings 1 (file \"if-let.dx\" \"sha256:b0f23f379147347b8bff9d5cac9bc7d7270c13553eeb865f15492e812c7edde4\")"
+      " (bind 0 \"x\" 51 52) (bind 1 \"x\" 100 101) (read 0 103 104) (read 0 107 108) (read 1 105 106)"
+      " (bind 2 \"x\" 125 126) (bind 3 \"alias\" 173 178) (bind 4 \"inner\" 166 171) (read 2 180 181)"
+      " (read 2 199 200) (read 4 193 198) (bind 5 \"x\" 214 215) (bind 6 \"x\" 253 254) (read 5 257 258)"
+      " (read 5 261 262) (read 6 259 260) (bind 7 \"x\" 277 278) (bind 8 \"x\" 318 319) (read 7 333 334)"
+      " (read 7 337 338) (read 8 335 336) (bind 9 \"x\" 352 353) (read 9 394 395)))"))
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "if-let.dx" source))]
+    (match (call/try-parse sources report)
+      ((Ok facts)
+        (let slots (call/returned-slots (call/index facts))
+          (and (= (map/size slots) 2)
+            (match (map/get slots 0) ((Some 0) true) (_ false))
+            (match (map/get slots 1) ((Some 0) true) (_ false)))))
+      (_ false))))
+
+; Captured with dx calls --bindings so the slots and read identities come from one checked program.
+(test "propagation and raise stop forwarding only in their own function"
+  (let/* [
+    (source (text/format
+      "(import std/option)\n"
+      "(import std/result)\n"
+      "(type/alias O (option/T i32/T))\n"
+      "(type/alias R (result/T i32/T i32/T))\n"
+      "(fn opt [(x O) (y O)] O (do (try/option y) x))\n"
+      "(fn err [(x R) (y R)] R (let _ (try/result y) x))\n"
+      "(fn fail [(x R) (flag bool/T)] R (do (if flag (raise 3) ()) x))\n"
+      "(fn pipe [(x O) (y O)] O (do (|> y try/option) x))\n"
+      "(fn inner [(x O)] O (do (apply (lambda [] i32/T (return 4))) x))\n"
+      "(fn uses [(a O) (b R)] unit/T (do (opt a a) (err b b) (fail b true) (pipe a a) (inner a) ()))\n"))
+    (report (text/format
+      "(calls 1 (file 0 \"early.dx\" \"sha256:67d2c92454f23cac20e959d517faed511d0ed8ecd12d9b61d4acc05818dd50b0\")"
+      " (decl 0 0 322 386 326 331)"
+      " (decl 1 0 271 321 275 279)"
+      " (decl 2 0 207 270 211 215)"
+      " (decl 3 0 157 206 161 164)"
+      " (decl 4 0 110 156 114 117)"
+      " (call 0 346 382 (indirect 353 381))"
+      " (call 1 466 475 (direct 0) (arg 0 473 474))"
+      " (call 2 455 465 (direct 1) (arg 0 461 462) (arg 1 463 464))"
+      " (call 3 441 454 (direct 2) (arg 0 447 448) (arg 1 449 453))"
+      " (call 4 431 440 (direct 3) (arg 0 436 437) (arg 1 438 439))"
+      " (call 5 421 430 (direct 4) (arg 0 426 427) (arg 1 428 429))"
+      " (bindings 1 (file \"early.dx\" \"sha256:67d2c92454f23cac20e959d517faed511d0ed8ecd12d9b61d4acc05818dd50b0\")"
+      " (bind 0 \"x\" 120 121)"
+      " (bind 1 \"y\" 126 127) (read 0 153 154) (read 1 150 151)"
+      " (bind 2 \"x\" 167 168)"
+      " (bind 3 \"y\" 173 174) (read 2 203 204) (read 3 200 201)"
+      " (bind 4 \"x\" 218 219)"
+      " (bind 5 \"flag\" 224 228) (read 4 267 268) (read 5 248 252)"
+      " (bind 6 \"x\" 282 283)"
+      " (bind 7 \"y\" 288 289) (read 6 318 319) (read 7 304 305)"
+      " (bind 8 \"x\" 334 335) (read 8 383 384)"
+      " (bind 9 \"a\" 398 399)"
+      " (bind 10 \"b\" 404 405) (read 9 473 474) (read 9 463 464) (read 9 461 462) (read 10 447 448) (read 10 438 439) (read 10 436 437) (read 9 428 429) (read 9 426 427)))"))
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "early.dx" source))]
+    (match (call/try-parse sources report)
+      ((Ok facts)
+        ; Only inner forwards its first parameter because the return belongs to the lambda.
+        (let slots (call/returned-slots (call/index facts))
+          (and (= (map/size slots) 1)
+            (match (map/get slots 0) ((Some 0) true) (_ false)))))
+      (_ false))))
+
+; Captured with dx calls --bindings to keep handler scopes and declaration identities together.
+(test "protected expressions and handlers contribute only their completing results"
+  (let/* [
+    (source (text/format
+      "(tag stop [i32/T])\n"
+      "(tag skip [])\n"
+      "; @returns-unit ms\n"
+      "(fn slow [] i32/T 7)\n"
+      "; @returns-unit s\n"
+      "(fn fast [] i32/T 5)\n"
+      "; @param-unit n s\n"
+      "(fn take [(n i32/T)] i32/T n)\n"
+      "(fn keep [(x i32/T)] i32/T\n"
+      "  (try (throw stop 1) (catch stop [_] x) (catch/all [exc] (rethrow exc))))\n"
+      "(fn shadow [(x i32/T)] i32/T (try x (catch/ref stop [x _] x)))\n"
+      "(fn split [(x i32/T) (y i32/T)] i32/T (try x (catch/all y)))\n"
+      "(fn never [(x i32/T)] i32/T (try (throw skip) (catch/all (trap))))\n"
+      "(fn demo [] i32/T\n"
+      "  (do (take (try (slow) (catch/ref stop [x _] (fast)) (catch skip [] (slow)) (catch/all 0)))\n"
+      "    (take (keep (slow))) (if false (never 1) 0) (shadow 1) (split 1 2)\n"
+      "    (take (try (throw skip) (catch/all (slow))))))\n"))
+    (report (text/format
+      "(calls 1 (file 0 \"handled.dx\" \"sha256:28b09b4b6de8eec40708deaa90827d6e16123682503b8cefc73b306fe516955f\")"
+      " (decl 0 0 130 159 134 138)"
+      " (decl 1 0 52 72 56 60)"
+      " (decl 2 0 325 385 329 334)"
+      " (decl 3 0 262 324 266 272)"
+      " (decl 4 0 386 452 390 395)"
+      " (decl 5 0 160 261 164 168)"
+      " (decl 6 0 91 111 95 99)"
+      " (call 0 639 683 (direct 0) (arg 0 645 682))"
+      " (call 1 674 680 (direct 1))"
+      " (call 2 623 634 (direct 2) (arg 0 630 631) (arg 1 632 633))"
+      " (call 3 612 622 (direct 3) (arg 0 620 621))"
+      " (call 4 599 608 (direct 4) (arg 0 606 607))"
+      " (call 5 568 588 (direct 0) (arg 0 574 587))"
+      " (call 6 574 587 (direct 5) (arg 0 580 586))"
+      " (call 7 580 586 (direct 1))"
+      " (call 8 477 563 (direct 0) (arg 0 483 562))"
+      " (call 9 488 494 (direct 1))"
+      " (call 10 540 546 (direct 1))"
+      " (call 11 517 523 (direct 6))"
+      " (bindings 1 (file \"handled.dx\" \"sha256:28b09b4b6de8eec40708deaa90827d6e16123682503b8cefc73b306fe516955f\")"
+      " (bind 0 \"n\" 141 142) (read 0 157 158)"
+      " (bind 1 \"x\" 171 172) (read 1 225 226)"
+      " (bind 2 \"x\" 275 276) (read 2 296 297)"
+      " (bind 3 \"x\" 337 338)"
+      " (bind 4 \"y\" 347 348) (read 3 368 369) (read 4 381 382)"
+      " (bind 5 \"x\" 398 399)))"))
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "handled.dx" source))]
+    (match (call/try-parse sources report)
+      ((Ok facts)
+        (let/* [
+          (index (call/index facts))
+          (slots (call/returned-slots index))
+          (take (lambda [(site call/Site) (_ i32/T)] (match (get site target) ((Direct {id 0}) true) (_ false))))
+          (trace (lambda [(budget i32/T)] (call/origins index budget :returns (variant _ Some slots) :include (variant _ Some take))))]
+          (and
+            ; Only take and keep return an unchanged parameter.
+            (= (map/size slots) 2)
+            (match (map/get slots 5) ((Some 0) true) (_ false))
+            (match (apply trace 100)
+              ((:array
+                {flows (:array
+                  {producer {id 9} steps (Link (Body {start 483 end 562}) (Empty))}
+                  {producer {id 11} steps (Link (Arm {start 495 end 524}) (Empty))}
+                  {producer {id 10} steps (Link (Arm {start 525 end 547}) (Empty))})
+                  unknown (Some {steps (Link (Arm {start 548 end 561}) (Empty))}) exhausted false}
+                {flows (:array {producer {id 7} steps (Link (Returned _ 0) (Empty))}) unknown (None)}
+                {flows (:array {producer {id 1} steps (Link (Arm {start 663 end 681}) (Empty))}) unknown (None)}) true)
+              (_ false))
+            (match (apply trace 2)
+              ((:array {flows (:array {producer {id 9}}) unknown (None) exhausted true} :rest) true)
+              (_ false)))))
+      (_ false))))
+
+(test "a source loader verifies imported revisions and propagates refusals"
+  (and
+    (match (call/try-load (report) (lambda [id path]
+      (match path
+        ("example.dx" (if (= id 0) (variant _ Ok (entry)) (variant _ Err "wrong entry")))
+        ("time.dx" (if (= id 1) (variant _ Ok (dependency)) (variant _ Err "wrong import")))
+        (_ (variant _ Err "unexpected request")))))
+      ((Ok _) true)
+      (_ false))
+    (match (call/try-load (report) (lambda [id _]
+      (if (= id 0) (variant _ Ok (entry)) (variant _ Err "outside project"))))
+      ((Err "outside project") true)
+      (_ false))
+    (match (call/try-load (report) (lambda [id _]
+      (variant _ Ok (if (= id 0) (entry) (text/format (dependency) " ")))))
+      ((Err _) true)
+      (_ false))))

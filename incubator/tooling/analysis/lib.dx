@@ -1,0 +1,9 @@
+; Analyzes bindings, calls and diagnostics in dX programs.
+(library "analysis"
+  (expose batch)
+  (expose binding)
+  (expose call)
+  (expose combined)
+  (expose diagnostic)
+  (expose flow)
+  (expose lint))

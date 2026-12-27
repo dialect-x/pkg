@@ -1,0 +1,134 @@
+; @module
+; Reads checked local names and their uses from a versioned compiler snapshot.
+
+(import snapshot)
+(import std/array)
+(import std/iter)
+(import std/map)
+(import std/option)
+(import std/reader)
+(import std/result)
+(import std/set)
+(import std/text)
+(import std/vector)
+
+; Identifies one written token by its half-open UTF-16 range.
+(struct Span [(start i32/T) (end i32/T)])
+
+; Associates a snapshot-local ID with the name and location of its declaration.
+(struct Local [(id i32/T) (name text/T) (span Span) (initial (option/T reader/Form))])
+
+; Links a source occurrence to the declaration selected by the checker.
+(struct Read [(id i32/T) (span Span)])
+
+; Groups declarations and reads for one checked revision of the entry file.
+(struct T [(path text/T) (revision text/T) (locals (array/T Local)) (reads (array/T Read))])
+
+(struct/private State [(tokens (map/T i32/T reader/Form)) (values (map/T i32/T reader/Form)) (ids (map/T i32/T Local))
+  (sites (set/T i32/T)) (locals (vector/T Local)) (reads (vector/T Read))])
+
+(fn/private site [(state State) (first reader/Form) (last reader/Form)] (result/T Span text/T)
+  (let/* [
+    (start (try/result (snapshot/number first)))
+    (end (try/result (snapshot/number last)))]
+    (if (set/insert (get state sites) start) (variant _ Ok (new Span start end))
+      (raise (text/format "duplicate occurrence at " start)))))
+
+(fn/private verify [(state State) (span Span) (name text/T)] (result/T unit/T text/T)
+  (match (map/get (get state tokens) (get span start))
+    ((Some token) :when (and (= (get token end) (get span end))
+      (match (get token value)
+        ((:or (Symbol s) (Keyword s)) (text/= name s))
+        (_ false)))
+      (variant _ Ok ()))
+    (_ (raise (text/format "source token mismatch at " (get span start))))))
+
+(fn/private collect [(state State) (row reader/Form)] (result/T unit/T text/T)
+  (match (get row value)
+    ((Group 40 (:array {value (Symbol "bind")} key {value (Text name)} first last))
+      (let/* [
+        (id (try/result (snapshot/number key)))
+        (span (try/result (site state first last)))
+        (_ (try/result (verify state span name)))
+        (local (new Local id name span (map/get (get state values) (get span start))))]
+        (if (map/contains (get state ids) id) (raise (text/format "duplicate binding " id))
+          (do (map/put (get state ids) id local)
+            (variant _ Ok (vector/push (get state locals) local))))))
+    ((Group 40 (:array {value (Symbol "read")} key first last))
+      (let/* [
+        (id (try/result (snapshot/number key)))
+        (span (try/result (site state first last)))]
+        (variant _ Ok (vector/push (get state reads) (new Read id span)))))
+    (_ (raise (text/format "invalid binding row at " (get row start))))))
+
+(fn/private remember [(values (map/T i32/T reader/Form)) (binder reader/Form) (value reader/Form)] unit/T
+  (match (get binder value)
+    ((Symbol _) (map/put values (get binder start) value))
+    ((Group 40 (:array (:as {value (Symbol _)} name) _)) (map/put values (get name start) value))
+    (_ ())))
+
+; An outer alias names the whole subject even if its child takes it apart.
+; Inside :or the checked name comes from the first choice and another choice can bind a field.
+(fn/private aliases [(values (map/T i32/T reader/Form)) (pattern reader/Form) (subject reader/Form)] unit/T
+  (match (get pattern value)
+    ((Group 40 (:array {value (Keyword "as")} child (:as {value (Symbol _)} name)))
+      (do (map/put values (get name start) subject)
+        (aliases values child subject)))
+    (_ ())))
+
+; A projection does not preserve the initializer's whole value.
+; Only a name with its own checked bind row can acquire one of these links.
+(fn/private initializers [(tokens (map/T i32/T reader/Form))] (map/T i32/T reader/Form)
+  (let values ((map/create i32/T reader/Form))
+    (do
+      (array/for-each (map/entries-unsorted tokens) (lambda [[_ form]]
+        (match (get form value)
+          ((:or (Group 40 (:array {value (Symbol "if/let")} pattern subject _ _))
+            (Group 40 (:array {value (Symbol "if/let")} pattern subject {value (Keyword "when")} _ _ _)))
+            (aliases values pattern subject))
+          ((Group 40 (:as (:array {value (Symbol "match")} subject _ :rest) parts))
+            (iter/for-each (iter/range 2 (array/length parts)) (lambda [i]
+              (match (get (array/get parts i) value)
+                ((:or (Group 40 (:array pattern _))
+                  (Group 40 (:array pattern {value (Keyword "when")} _ _)))
+                  (aliases values pattern subject))
+                (_ ())))))
+          ((Group 40 (:array {value (Symbol "let")} binder init _)) (remember values binder init))
+          ((Group 40 (:array {value (Symbol "let/*")} {value (Group _ (:as (:array {value (Symbol "list")} :rest) entries))} _))
+            (array/for-each entries (lambda [item]
+              (match (get item value)
+                ((Group 40 (:array binder init)) (remember values binder init))
+                (_ ())))))
+          (_ ()))))
+      values)))
+
+; Decodes a binding row set against the already verified entry of a combined report.
+; Both the path and revision must identify the supplied token index.
+(fn try-index [(input reader/Form) (path text/T) (revision text/T) (tokens (map/T i32/T reader/Form))]
+  (result/T T text/T)
+  (match (get input value)
+    ((Group 40 (:as (:array {value (Symbol "bindings")} {value (Number "1" _)}
+      {value (Group 40 (:array {value (Symbol "file")} {value (Text file)} {value (Text digest)}))} :rest) rows))
+      (let/* [
+        (_ (if (and (text/= file path) (text/= digest revision)) () (raise "binding snapshot entry mismatch")))
+        (state (new State tokens (initializers tokens) (map/create) (set/create) (vector/create) (vector/create)))
+        (_ (try/result (iter/try-for-each (iter/range 3 (array/length rows))
+          (lambda [i] (collect state (array/get rows i))))))
+        (reads (array/of-vector (get state reads)))
+        (_ (try/result (array/try-for-each reads (lambda [(use Read)] (result/T unit/T text/T)
+          (match (map/get (get state ids) (get use id))
+            ((Some local) (verify state (get use span) (get local name)))
+            (_ (raise (text/format "unknown binding " (get use id)))))))))]
+        (variant _ Ok (new T path revision (array/of-vector (get state locals)) reads))))
+    (_ (raise "expected a bindings version 1 snapshot"))))
+
+; Checks the source digest, row shapes, declaration identities and exact token ranges.
+; Accepts reads before declarations and preserves the compiler's snapshot-local IDs.
+(fn try-parse [(source text/T) (report text/T)] (result/T T text/T)
+  (let input (try/result (reader/read-one report) :map-error (lambda [_] "invalid snapshot syntax"))
+    (match input
+      ((Some (:as {value (Group 40 (:array _ _
+        {value (Group 40 (:array _ {value (Text path)} {value (Text revision)}))} :rest))} form))
+        (do (try/result (snapshot/verify source revision))
+          (try-index form path revision (get (try/result (snapshot/index source :pipelines false)) written))))
+      (_ (raise "expected a bindings version 1 snapshot")))))
