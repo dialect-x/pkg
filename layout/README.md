@@ -1,0 +1,88 @@
+# Integer layout
+
+Split a rectangle once and use the same bounds for placement, clipping and point queries.
+An integer unit can represent a column, a pixel or another fixed length.
+Use the same unit for coordinates, extents, gaps and limits.
+
+## A row of three boxes
+
+In this directory the module is named `layout`.
+From [a separate project](../README.md#try-a-package) using the prefix `ui`, change the import to `(import ui/layout :as l)`.
+
+```dx
+(import layout :as l)
+(import std/array)
+
+(test "the middle box gets two shares and excludes both gaps"
+  (let/* [
+    (bounds (new l/Box 6 4 31 3))
+    (tracks (array/literal _ (l/share 1) (l/share 2) (l/share 1)))
+    (boxes (l/stack bounds true tracks 1))
+    (middle (array/get boxes 1))]
+    (and (= (get middle x) 14) (= (get middle width) 14)
+      (! (l/contains middle 13 4)) (l/contains middle 14 4)
+      (l/contains middle 27 6) (! (l/contains middle 28 6)))))
+```
+
+Two one-unit gaps leave 29 units.
+The three cumulative lengths round down to 7, 21 and 29.
+The resulting widths are 7, 14 and 8.
+
+| Track | Horizontal interval | Vertical interval |
+| --- | --- | --- |
+| First | [6, 13) | [4, 7) |
+| Middle | [14, 28) | [4, 7) |
+| Last | [29, 37) | [4, 7) |
+
+## Rectangles
+
+`Box` stores `x`, `y`, `width` and `height` as signed 32-bit integers.
+Coordinates increase to the right and down.
+`contains box x y` includes the left and top edges and excludes the right and bottom edges.
+A nonpositive extent makes the box empty.
+`intersect a b` starts at the greater origin on each axis and gives disjoint or touching intervals zero length.
+Both operations work at the signed coordinate limits even when a far edge falls beyond the largest coordinate.
+
+## Tracks
+
+`arrange tracks extent gap` returns one `Slot` per track.
+Its `at` is relative to zero and `size` is the assigned length.
+`stack box horizontal tracks gap` translates the slots by the box origin and preserves the other axis.
+Pass `true` for a row or `false` for a column.
+Both functions leave the input tracks unchanged.
+
+| Constructor | Meaning | Accepted values |
+| --- | --- | --- |
+| `pixels n` | Preferred length in the chosen unit | 0 to 16384 |
+| `percent n` | Thousandths of the length after gaps, rounded down, so `percent 250` requests 25% | 0 to 1000 |
+| `share n` | Relative weight of surplus space | 1 to 16384 |
+| `limit track low high` | Replace the inclusive bounds, initially 0 and 16384 | 0 ≤ low ≤ high ≤ 16384 |
+
+1. Reserve equal gaps between adjacent tracks.
+   Reduce the gap if necessary to the largest integer that fits.
+2. Clamp each fixed or percentage length to its limits.
+   Start a weighted track at its minimum.
+3. If the minima exceed the available length, divide that length in proportion to the minima.
+   Otherwise, if the preferred lengths exceed it, keep the minima and divide the rest in proportion to each track's requested excess.
+4. If space remains, distribute it among weighted tracks that can grow.
+   Keep the assigned lengths and distribute only the excess over a maximum in the next pass.
+   For example, three equal shares of 7 receive 2, 2 and 3.
+   Capping the first at 1 leaves one unit for the other two, so the final lengths are 1, 2 and 4.
+   Leave spare space at the end if no track can grow.
+
+Each proportional pass rounds down the share of the cumulative weight at every boundary.
+This assigns the last unit deterministically without introducing extra gaps.
+The allocator uses linear scratch space and a linear pass per round.
+Every round that returns excess removes at least one track from further growth, so an upper bound for n tracks is O(n²) time.
+
+## Limits
+
+The distributed extent and track count each range from 0 to 16384 inclusive.
+A gap may be any nonnegative signed 32-bit integer.
+Empty input returns an empty array.
+Track constructors store their arguments.
+`arrange` and `stack` validate them when allocating and trap on an invalid track, extent, gap or count.
+`stack` also traps if a translated slot origin would exceed the signed coordinate range.
+
+Run `dx test layout.test.dx README.md` here to check the [tests](layout.test.dx) and the example.
+The [implementation](layout.dx) imports only `std/array`.

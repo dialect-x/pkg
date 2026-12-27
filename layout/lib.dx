@@ -1,0 +1,3 @@
+; Integer rectangles, constrained tracks and weighted stacks.
+(library "layout"
+  (expose layout))
