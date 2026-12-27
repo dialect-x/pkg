@@ -30,6 +30,8 @@ dx test --markdown stable incubator
 ```
 
 Repeat the stable tests and examples with the released compiler named in [the package guide](README.md#find-a-package).
+Use `dx deps --registry .` with the development compiler to see the paths a consumer can pin.
+Keep new packages outside other library roots because discovery stops at the first declaration.
 Use `dx deps --json DIR` to inspect one library.
 Run `dx fetch` in a separate consumer with a full Git pin, then `dx fetch --locked` in a fresh copy with its lock.
 Verify the intended public imports with `dx test` after disconnecting the origin.

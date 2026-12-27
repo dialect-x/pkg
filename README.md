@@ -18,6 +18,23 @@ The next directory groups related work so you can test a whole subject or a sing
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
+### List packages offline
+
+With the [development compiler](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#discovering-packages), run these commands from the repository root.
+
+```sh
+dx deps --registry .
+dx deps --json --registry stable/graphics
+```
+
+The first command gives the directories to use in Git pins.
+The second limits the scan to one subject and reports paths relative to `stable/graphics`.
+Both read the existing library declarations without fetching dependencies.
+The v0.15.0 release can inspect a single library with `dx deps --json DIR`.
+
+The table above highlights the subjects.
+The declarations are the package list, so adding a library needs no central index.
+
 ## Try a package
 
 With [dX](https://github.com/dialect-x/dx) on your path, run the package tests and its README example from this checkout.
