@@ -86,3 +86,14 @@
   (match (sections/select-at (array/literal _ "# Top") 1 100) ((Err _) true) (_ false)))
 
 (test "empty input" (items (array/literal text/T) (array/literal sections/Section)))
+
+(test "an empty preamble row fits a zero byte budget"
+  (match (sections/select-at (array/literal _ "" "# Start") 0 0)
+    ((Ok (:array "")) true)
+    (_ false)))
+
+(test "invalid text after a selected section fails both operations"
+  (let lines (array/literal _ "# OK" "# Next" (ref/cast text/T (u16-array/literal 55296)))
+    (and
+      (match (sections/index lines) ((Err "invalid UTF-8") true) (_ false))
+      (match (sections/select-at lines 0 4) ((Err "invalid UTF-8") true) (_ false)))))

@@ -1,5 +1,6 @@
 ; @module
 ; Tracks fenced code across Markdown lines before recognizing headings.
+
 (import marker)
 (import std/text)
 
@@ -11,6 +12,7 @@
     true
     (let c (text/code-unit-at line i)
       (if (or (= c 32) (= c 9)) (fence-tail-ok line (+ i 1)) false))))
+
 (fn/private no-backticks [(line text/T) (i i32/T)] bool/T
   (if (>= i (text/code-unit-length line))
     true

@@ -8,12 +8,11 @@
 ; Records the heading level and its title with inline markup intact.
 (struct Heading [(level i32/T) (title text/T)])
 
-; Find the start of the final run of # characters.
+; Finds the start of the final run of hashes.
 (fn/private hash-start [(s text/T) (i i32/T)] i32/T
   (if (and (> i 0) (= (text/code-unit-at s (- i 1)) 35)) (hash-start s (- i 1)) i))
 
-; The trimmed text of an ATX heading. Remove an optional closing run of
-; hashes only if separated from the title by a space or tab.
+; Removes closing hashes separated from the title by a space or tab and trims the title.
 (fn/private title [(line text/T) (after i32/T)] text/T
   (let/* [
     (s (text/trim (text/slice-code-units line after (text/code-unit-length line))))

@@ -2,6 +2,7 @@
 ; Splits Markdown lines into disjoint direct sections.
 ; The first non-heading lines form an optional level-zero preamble.
 ; Headings inside an initial delimited header or a code fence are inert.
+
 (import block)
 (import fence)
 (import std/array)
@@ -24,8 +25,7 @@
   (mut next i32/T)
   (mut size i64/T)])
 
-; Treat a leading --- through a closing --- within 24 subsequent lines
-; as header text. Neither delimiter is interpreted elsewhere.
+; Skips an initial header when its closing delimiter appears within 24 more lines.
 (fn/private end-header [(lines (array/T text/T)) (i i32/T)] i32/T
   (if (or (> i 24) (>= i (array/length lines))) 0
     (if (text/= (array/get lines i) "---") (+ i 1) (end-header lines (+ i 1)))))
@@ -37,8 +37,7 @@
         (vector/push (get p out) (new Section (get h title) (get h level) (get p start) n (get p size))))
       ())))
 
-; Consume one line, measuring the UTF-8 bytes between the first and last
-; code units in the section, including LF between rows.
+; Counts the UTF-8 bytes in a line and one LF between rows in the same section.
 (fn/private consume [(p Cursor) (body i32/T) (line text/T)] (result/T unit/T text/T)
   (let length (try/result (utf8/encoded-length line) :map-error (lambda [_] "invalid UTF-8"))
     (do
