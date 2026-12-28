@@ -1,0 +1,127 @@
+; @module
+; Runs one prepared statement on a connection supplied by the host.
+
+(import host)
+(import std/array)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/utf8)
+(import std/vector)
+
+; Represents a bound parameter or a result cell using SQLite's five storage classes.
+(enum Value (Integer i64/T) (Real f64/T) (Text text/T) (Blob byte-array/T) (Null))
+
+; Stores the column names in order even when the query returns no rows.
+(struct Table [(columns (array/T text/T)) (rows (array/T (array/T Value)))])
+
+; Distinguishes statement and encoding failures from a SQLite result code and message.
+; ParameterCount carries the required slot count followed by the supplied count.
+(enum Error (NoStatement) (TrailingSql) (EmbeddedNul) (InvalidText) (ParameterCount i32/T i32/T)
+  (Busy) (TooLarge) (Sqlite i32/T text/T))
+
+; Finds the first column with an exact name in a zero-based row.
+; Returns None for a missing field and Some Null for a stored SQL NULL.
+(fn field [(table Table) (row i32/T) (name text/T)] (option/T Value)
+  (let/* [
+    (values (try/option (array/maybe-get (get table rows) row)))
+    (index (try/option (array/find-index (get table columns) (lambda [s] (text/= s name)))))]
+    (array/maybe-get values index)))
+
+(fn/private failure [(code i32/T)] Error
+  (variant Error Sqlite code (utf8/decode-lossy (host/bytes))))
+
+(fn/private check [(code i32/T)] (result/T unit/T Error)
+  (if (= code 0) (variant _ Ok ()) (raise (failure code))))
+
+(fn/private encode [(s text/T)] (result/T byte-array/T Error)
+  (result/map-error (utf8/encode s) (lambda [_] (variant _ InvalidText))))
+
+(fn/private stage [(bytes byte-array/T)] (result/T i32/T Error)
+  (if (host/stage bytes)
+    (variant _ Ok (byte-array/length bytes))
+    (raise (variant _ TooLarge))))
+
+(fn/private prepare [(sql text/T)] (result/T i32/T Error)
+  (let/* [
+    (size (try/result (stage (try/result (encode sql)))))
+    (code (host/prepare size))]
+    (match code
+      (0 (variant _ Ok (memory/load-i32 host/scratch 0)))
+      (-1 (raise (variant _ NoStatement)))
+      (-2 (raise (variant _ TrailingSql)))
+      (-3 (raise (variant _ EmbeddedNul)))
+      (-4 (raise (variant _ Busy)))
+      (_ (raise (failure code))))))
+
+; The type tags follow SQLite's storage class constants.
+(fn/private bind [(slot i32/T) (value Value)] (result/T unit/T Error)
+  (check
+    (match value
+      ((Integer n) (do (memory/store-i64 host/scratch 0 n) (host/bind slot 1 8)))
+      ((Real n) (do (memory/store-f64 host/scratch 0 n) (host/bind slot 2 8)))
+      ((Text s) (host/bind slot 3 (try/result (stage (try/result (encode s))))))
+      ((Blob bytes) (host/bind slot 4 (try/result (stage bytes))))
+      ((Null) (host/bind slot 5 0)))))
+
+(fn/private bind-all [(params (array/T Value)) (at i32/T)] (result/T unit/T Error)
+  (if (= at (array/length params)) (variant _ Ok ())
+    (do
+      (try/result (bind (+ at 1) (array/get params at)))
+      (bind-all params (+ at 1)))))
+
+(fn/private read [(index i32/T) (name bool/T)] (result/T unit/T Error)
+  (let code (host/read index name)
+    (if (< code 0) (raise (variant _ TooLarge)) (check code))))
+
+(fn/private read-text [] (result/T text/T Error)
+  (result/map-error (utf8/decode (host/bytes)) (lambda [_] (variant _ InvalidText))))
+
+(fn/private column [(index i32/T)] (result/T text/T Error)
+  (do (try/result (read index true)) (read-text)))
+
+(fn/private cell [(index i32/T)] (result/T Value Error)
+  (do
+    (try/result (read index false))
+    (variant _ Ok
+      (match (memory/load-i32 host/scratch 0)
+        (1 (variant Value Integer (memory/load-i64 host/scratch 8)))
+        (2 (variant Value Real (memory/load-f64 host/scratch 8)))
+        (3 (variant Value Text (try/result (read-text))))
+        (4 (variant Value Blob (host/bytes)))
+        (5 (variant Value Null))
+        (_ (trap))))))
+
+(fn/private rows [(code i32/T) (columns (array/T text/T))
+  (out (vector/T (array/T Value)))] (result/T Table Error)
+  (match code
+    (100 (do
+      (vector/push out (try/result (array/try-init (array/length columns) cell)))
+      (rows (host/step) columns out)))
+    (101 (variant _ Ok (new Table columns (array/of-vector out))))
+    (_ (raise (failure code)))))
+
+; SQLite may recompile on the first step after a schema change.
+(fn/private evaluate [(count i32/T) (params (array/T Value))] (result/T Table Error)
+  (if (!= count (array/length params))
+    (raise (variant _ ParameterCount count (array/length params)))
+    (let/* [
+      (_ (try/result (bind-all params 0)))
+      (code (host/step))]
+      (if (or (= code 100) (= code 101))
+        (let names (try/result (array/try-init (memory/load-i32 host/scratch 0) column))
+          (rows code names ((vector/create (array/T Value)))))
+        (raise (failure code))))))
+
+; Prepares one statement, binds every slot by index and returns all its rows.
+; Passes commands without result columns through the same path and returns an empty table.
+; Finalizes the statement on success and on every returned error.
+; A decoding error can follow a write, so use a transaction when rollback is required.
+(fn run [(sql text/T) (params (array/T Value) :default (array/literal _))] (result/T Table Error)
+  (let/* [
+    (count (try/result (prepare sql)))
+    (answer (evaluate count params))
+    (code (host/finish))]
+    (match answer
+      ((Err _) answer)
+      ((Ok _) (do (try/result (check code)) answer)))))

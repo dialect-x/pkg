@@ -1,0 +1,2 @@
+; Wraps prepared statements on an application-owned SQLite connection.
+(library "sqlite" (expose database))
