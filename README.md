@@ -21,7 +21,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Protocol | | [MCP](incubator/protocol/mcp) builds and checks request metadata, discovery and complete results. |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. [Markdown](incubator/tooling/markdown) selects complete sections by row and byte budget. |
-| [UI](stable/ui) | [Components](stable/ui/components), [Editing](stable/ui/editing), [Runtime](stable/ui/runtime) and [Scene](stable/ui/scene) support standalone use and [GUI](stable/ui/gui) programs. [Incremental](stable/ui/incremental) updates derived values on demand. | |
+| [UI](stable/ui) | [Components](stable/ui/components), [Editing](stable/ui/editing), [Runtime](stable/ui/runtime) and [Scene](stable/ui/scene) support standalone use and [GUI](stable/ui/gui) programs. [Incremental](stable/ui/incremental) updates derived values on demand. | [Terminal](incubator/ui/terminal) collects bounded multiline drafts and completes slash commands. |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
 ### List packages offline

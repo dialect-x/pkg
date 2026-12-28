@@ -1,0 +1,53 @@
+; @module
+; Collects literal lines within a caller-supplied budget.
+
+(import std/array)
+(import std/result)
+(import std/text)
+(import std/vector)
+
+; Stores the state of a bounded multiline draft.
+(struct/opaque T [(mut active bool/T) (mut used i32/T) (mut lines (vector/T text/T)) (limit i32/T)])
+
+; Describes why a line cannot be added to a draft.
+(enum Error (Idle) (Full))
+
+; Creates an idle draft with a budget in UTF-16 code units.
+; A nonpositive budget accepts no lines.
+(fn create [(capacity i32/T)] T
+  (new T false 0 ((vector/create text/T)) capacity))
+
+; Reports whether the draft is collecting lines.
+(fn writing [(d T)] bool/T
+  (get d active))
+
+(fn/private reset [(d T) (active bool/T)] unit/T
+  (do
+    (set d active active)
+    (set d used 0)
+    (set d lines ((vector/create text/T)))))
+
+; Clears the draft and starts collecting lines.
+(fn begin [(d T)] unit/T (reset d true))
+
+; Clears the draft and stops collecting lines.
+(fn discard [(d T)] unit/T (reset d false))
+
+; Returns the collected lines joined by LF and clears the draft.
+; An idle draft returns empty text.
+(fn finish [(d T)] text/T
+  (if (! (writing d)) ""
+    (let value (text/join (array/of-vector (get d lines)) "\n")
+      (do (discard d) value))))
+
+; Charges one unit per line in addition to the line's UTF-16 length.
+; A full draft is discarded before the caller receives Full.
+(fn push [(d T) (line text/T)] (result/T unit/T Error)
+  (if (! (writing d)) (variant _ Err (variant _ Idle))
+    (let n (text/code-unit-length line)
+      (if (>= n (- (get d limit) (get d used)))
+        (do (discard d) (variant _ Err (variant _ Full)))
+        (do
+          (vector/push (get d lines) line)
+          (set d used (+ (get d used) (+ n 1)))
+          (variant _ Ok ()))))))

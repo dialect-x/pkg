@@ -1,0 +1,36 @@
+(import completion)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(test "commands retain source order, case and repeated entries"
+  (equal/same
+    (completion/commands "/Zoo\targ\r\n /Zap desc\n//Zoo\n/Zap desc /Zebra\n/zinc\n/Zoo" "/Z")
+    (array/literal text/T "/Zoo" "/Zap" "/Zoo")))
+
+(test "a menu has no implied commands"
+  (equal/same (completion/commands "" "/help") (array/literal text/T)))
+
+(test "a prefix is a single slash command token"
+  (array/all (array/literal _ "" "word" "//" "/run " "/run\t" "/run\r" "/a\n" " /")
+    (lambda [s] (= 0 (array/length (completion/commands "/run arg\n/a\n//" s))))))
+
+(test "a leading slash alone selects all command names"
+  (equal/same
+    (completion/commands "/find [name]\n//ignored\r\n/Z\tother\nhelp /foo\n\n/see\r\n/?" "/")
+    (array/literal text/T "/find" "/Z" "/see" "/?")))
+
+(test "prefix matching preserves supplementary characters"
+  (equal/same
+    (completion/commands "/📦one first\n/📦二\tsecond\n/📄\n" "/📦")
+    (array/literal text/T "/📦one" "/📦二")))
+
+(test "an exact match is still eligible"
+  (equal/same (completion/commands "/find now\n/finish" "/find") (array/literal text/T "/find")))
+
+(test "a lone carriage return ends the name without starting a second command"
+  (equal/same (completion/commands "/about\r/next\n/file" "/")
+    (array/literal text/T "/about" "/file")))
+
+(test "a tab ends a name even before a slash"
+  (equal/same (completion/commands "/first\t/second\n/third" "/s") (array/literal text/T)))
