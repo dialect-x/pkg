@@ -67,6 +67,8 @@ Both preserve native selection on a retained key and display line breaks as LF.
 Give a new document its own key, even when the new text is identical.
 The reader takes no edit callback.
 A dialog can use its default Escape handling.
+A reader first drawn behind a dialog receives its requested selection when the dialog closes.
+Opening and closing another dialog preserves the user’s selection unless the page requests a new range or changes `focus-id`.
 The dialog callback receives the available width and height independently of a scrolling page.
 
 ## Use the dX library directly

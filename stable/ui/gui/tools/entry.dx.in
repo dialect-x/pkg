@@ -22,6 +22,8 @@
 
 ; Mount another independent program instance.
 (fn init [(w i32/T) (h i32/T)] host/T (host/create (app/program) w h))
+
+; Updates page dimensions and the space available for a dialog.
 (fn resize [(app host/T) (w i32/T) (h i32/T) (dw i32/T) (dh i32/T)] bool/T
   (host/resize app w h :dialog-width dw :dialog-height dh))
 (export "advance" host/advance)

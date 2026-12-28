@@ -13,3 +13,6 @@ The [GTK host](../native/README.md) shares this interface.
 [Host files](host-files.txt) lists the sources installed with a generated project.
 Paths are relative to the installed host directory.
 Keep the build tools, host sources and dX packages at the same commit.
+
+The browser and GTK hosts share [focus handling](commands.js).
+From the collection root, run `node --test stable/ui/web/commands.test.mjs` to check how retained controls handle focus and text selection across dialogs.

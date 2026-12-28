@@ -6,7 +6,7 @@ import {scene} from './scene.js'
 import {tabs} from './tabs.js'
 import {chooseText, reader} from './upload.js'
 import {sampleInk} from './palette.js'
-import {available, chord, command, cycle, deferredFocus, isText, requestsFocus, restore} from './commands.js'
+import {available, chord, command, cycle, deferredFocus, isText, restore, takeFocusRequest} from './commands.js'
 
 const apple = /Mac|iPad|iPhone|iPod/.test(navigator.platform)
 const tags = {label: 'div', button: 'button', toggle: 'label', field: 'input', meter: 'progress',
@@ -247,7 +247,7 @@ function surface(root, route, upload, modal = false) {
         }, upload)
         items.set(key, part)
       }
-      if (!part.composing && requestsFocus(node, part.model)) requested = part
+      if (takeFocusRequest(part, node, active)) requested = part
       sync(part, node)
       part.reader?.sync(node, active)
       attribute(part.box, 'id', prefix + key)

@@ -4,6 +4,7 @@
 (import program :as p)
 (import view :as v)
 (import std/array)
+(import std/option)
 (import std/text)
 
 (fn/private view [(m i32/T) (w i32/T) (h i32/T)] (v/T i32/T) :effects []
@@ -36,6 +37,35 @@
       (bool/! (host/send a 1 (variant v/Event Activate)))
       (host/resize a 120 60) (text/= (host/error a) "") (text/= (value a) "0"))))
 
+(fn/private review [(m i32/T) (w i32/T) (h i32/T)] (option/T (v/Dialog i32/T)) :effects []
+  (if (!= m 0) (variant option/T None)
+    (variant option/T Some (new v/Dialog 3 "Review" w h
+      (v/column (array/literal _
+        (v/fill (v/reader 4 "Excerpt" "Strand\r\nLondon"))
+        (v/fixed 28 (v/button 5 "Close" 1 :shortcut "Escape"))))))))
+
+(fn/private fits [(a host/T) (w i32/T) (h i32/T)] bool/T
+  (match (host/dialog a)
+    ((Some dialog)
+      (let box (get (array/get (get dialog background) 0) bounds)
+        (and (= (get dialog width) w) (= (get dialog height) h)
+          (= (get box width) 640) (= (get box height) 480))))
+    (_ false)))
+
+(test "resizing a reader dialog keeps page bounds and Escape dismisses the active scope"
+  (let/* [
+    (app (p/sandbox 0 (lambda [n m] (+ n m)) (lambda [m _ _] (v/label 1 (text/format m))) :dialog review))
+    (a (host/create app 640 480))]
+    (and (fits a 640 480)
+      (host/resize a 640 480 :dialog-width 300 :dialog-height 510)
+      (fits a 300 480)
+      (bool/! (host/resize a 640 480 :dialog-width 300 :dialog-height 510))
+      (host/resize a 640 480 :dialog-height 180)
+      (fits a 640 180)
+      (bool/! (host/send a 4 (variant v/Event Edit "draft")))
+      (host/send a 4 (variant v/Event Escape))
+      (option/is-none (host/dialog a))
+      (text/= (get (get (array/get (host/nodes a) 0) info) text) "1"))))
 
 (fn/private loading [] (p/T i32/T e/Reply)
   (p/element (r/command 0 (r/perform 99 (variant e/Operation Read) (lambda [reply] reply)))

@@ -8,7 +8,7 @@ import Pango from 'gi://Pango'
 import {Driver, Program} from '../web/program.js'
 import {connectGamepad} from '../web/gamepad.js'
 import {sampleInk} from '../web/palette.js'
-import {available, chord, command, cycle, deferredFocus, isText, requestsFocus, restore} from '../web/commands.js'
+import {available, chord, command, cycle, deferredFocus, isText, restore, takeFocusRequest} from '../web/commands.js'
 import {editor} from './editor.js'
 import {listbox, swatch} from './listbox.js'
 import {slider, separator} from './slider.js'
@@ -381,7 +381,7 @@ function surface(route, upload, refresh, modal = false) {
           }, root, upload, refresh)
           items.set(n.key, slot)
         }
-        const request = enabled && !slot.composing && requestsFocus(n, slot.node)
+        const request = takeFocusRequest(slot, n, enabled)
         if (request) requested = n
         sync(slot, n, request)
         slot.reader?.sync(n,enabled)

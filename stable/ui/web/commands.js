@@ -18,11 +18,19 @@ export const isText = role => role === 'field' || role === 'editor'
 const interactive = new Set(['field','editor','button','toggle','listbox','download','upload','slider','scene','tabs','separator'])
 export const available = node => !!node && !node.disabled && interactive.has(node.role)
 
-// Only a new request moves focus. A save receipt or resize can repeat a frame.
-export function requestsFocus(node, old) {
-  const span = node.selection
-  return node.focus && !node.disabled && (!old?.focus || old.disabled || node.focusId !== old.focusId ||
-    (!!span && (span.start !== old.selection?.start || span.end !== old.selection?.end)))
+/** Compares focus requests only while the control's surface can accept them. */
+export function takeFocusRequest(control, node, active) {
+  // A page can first appear behind a dialog or change while the dialog is open.
+  if (!active) return false
+  const old = control.focusRequest
+  if (!node.focus || node.disabled) {
+    control.focusRequest = undefined
+    return false
+  }
+  const {focusId, selection} = node
+  control.focusRequest = {focusId, selection}
+  return !control.composing && (!old || focusId !== old.focusId ||
+    (!!selection && (selection.start !== old.selection?.start || selection.end !== old.selection?.end)))
 }
 
 // Only a modal scope wraps. Use native tab behavior everywhere else.
