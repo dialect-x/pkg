@@ -1,2 +1,2 @@
 ; Provides interaction state for controls and commands.
-(library "components" (expose slider scrub listbox pane tabs controller command))
+(library "components" (expose slider scrub listbox grid pane tabs controller command))

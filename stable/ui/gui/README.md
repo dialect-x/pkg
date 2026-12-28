@@ -7,7 +7,7 @@ The program owns the model and decides what each action means.
 ## Run a first app
 
 Use the current [dX release](https://github.com/dialect-x/dx), Git, Bash, GNU coreutils, tar and Python 3.
-This version was tested with dX v0.17.0 on Linux.
+This version was tested with dX v0.18.0 on Linux.
 Use a browser with WebAssembly GC support.
 The desktop launcher needs GJS with WebAssembly GC support and GTK 4.
 
@@ -138,6 +138,7 @@ dx test --workspace . --markdown stable/ui/gui
 
 - [Layout](layout.dx), [panes](../components/pane.dx) and [tabs](../components/tabs.dx) share the same logical bounds for drawing, hit testing and focus.
 - [List boxes](../components/listbox.dx) request the visible rows of a collection.
+- [Grids](../components/grid.dx) request the visible rows and columns. Use `view/grid` for a read-only table with fixed headings and a single keyboard stop.
 - [Text](../editing/prose.dx) and [Find](../editing/find.dx) provide previews, change ranges and bounded literal replacements.
 - [Commands](../components/command.dx) bind keyboard shortcuts to visible actions.
 - [Scenes](../scene/scene.dx), [canvas input](../scene/canvas.dx), [playback](../scene/timeline.dx) and [SVG](../../format/svg/svg.dx) support interactive drawings.

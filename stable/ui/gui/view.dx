@@ -1,5 +1,6 @@
 (import layout :as l)
 (import components/listbox :as lb)
+(import components/grid :as g)
 (import components/slider :as d)
 (import components/command :as k)
 (import drawing/scene :as sc)
@@ -15,7 +16,11 @@
 
 ; Identifies a control's meaning consistently across hosts.
 (enum Role (Label) (Button) (Toggle) (Field) (Meter) (Listbox) (Sample) (Download) (Slider) (Scene)
-  (Tabs) (Separator) (Upload) (Editor))
+  (Tabs) (Separator) (Upload) (Editor) (Grid))
+
+; The top header is one row high. The gutter holds row labels under the corner heading.
+; Sorted is a column key, or -1 for no column order.
+(struct Grid [(data g/View) (gutter i32/T) (heading text/T) (sorted i32/T) (descending bool/T)])
 
 ; Describes file contents while leaving the filename and destination to the host.
 ; The program can only supply text.
@@ -41,6 +46,7 @@
   (feedback Feedback :default (variant _ Neutral))
   (label-key i32/T :default -1) (error-key i32/T :default -1)
   (listing (option/T lb/View) :default (variant _ None)) (rgb i32/T :default -1)
+  (grid (option/T Grid) :default (variant _ None))
   (scale (option/T d/Info) :default (variant _ None)) (shortcut text/T :default "")
   (scene (option/T sc/View) :default (variant _ None)) (checker bool/T :default false)
   (canvas (option/T c/Info) :default (variant _ None))
@@ -56,6 +62,7 @@
   (Export (-> File :effects []))
   (Import (-> (option/T text/T) A :effects []))
   (Browse (-> lb/Event (option/T A) :effects []))
+  (Cell (-> g/Event (option/T A) :effects []))
   (Slide (-> d/Event (option/T A) :effects []))
   (Inspect sc/View (-> i32/T A :effects []))
   (Canvas (-> Event (option/T A) :effects []))
@@ -89,11 +96,11 @@
 
 ; Reports problems such as duplicate or negative control keys.
 (enum Error (Negative i32/T) (Duplicate i32/T) (InvalidList i32/T) (InvalidSlider i32/T)
-  (InvalidShortcut i32/T) (InvalidDialog i32/T) (InvalidScene i32/T) (InvalidTabs i32/T))
+  (InvalidShortcut i32/T) (InvalidDialog i32/T) (InvalidScene i32/T) (InvalidTabs i32/T) (InvalidGrid i32/T))
 
 ; Describes input that can produce a message when the target accepts it.
 (enum Event (Activate) (Invoke text/T) (Edit text/T) (Submit) (Escape) (Browse lb/Event) (Slide d/Event)
-  (Inspect i32/T i32/T) (Pointer c/Event) (Select tab/Event) (Load (option/T text/T)))
+  (Inspect i32/T i32/T) (Pointer c/Event) (Select tab/Event) (Load (option/T text/T)) (Cell g/Event))
 
 (fn/private (leaf A) [(key i32/T) (info Info) (binding (Binding A))] (T A) :effects []
   (variant l/Tree Button key (new Control info binding)))
@@ -291,6 +298,42 @@
             (option/map (lb/respond view make event :open-on-pick open-on-pick :reselect reselect) change))))
           (_ (variant Binding None))))))))
 
+(fn/private remaining [(space i32/T) (used i32/T)] i32/T
+  (if (<= space used) 0 (- space used)))
+
+; Reserve the same scrollbar strips on both hosts. One scrollbar may force the other.
+(fn/private rectangle [(source g/Source) (pitch i32/T) (span i32/T) (w i32/T) (h i32/T)
+  (gutter i32/T) (point g/Cursor) (follow bool/T)] (option/T g/View)
+  (if (or (<= gutter 0) (! (lb/valid (get source rows) pitch)) (! (lb/valid (get source columns) span))
+    (= (get source rows) 2147483647) (= (get source columns) 2147483647))
+    (variant option/T None)
+    (let/* [
+      (width (remaining w gutter))
+      (height (remaining h pitch))
+      (across (* (get source columns) span))
+      (down (* (get source rows) pitch))
+      (x (if (> down height) (remaining width 16) width))
+      (y (if (> across x) (remaining height 16) height))]
+      (g/window source pitch span (if (> down y) (remaining width 16) width) y point :follow follow))))
+
+; Presents a read-only grid with fixed row and column headers and one keyboard stop.
+; Use the returned absolute indices for navigation and the stable keys for application data.
+(fn (grid A) [(key i32/T) (name text/T) (source g/Source) (row-height i32/T) (column-width i32/T)
+  (point g/Cursor) (change (-> g/Change A :effects []))
+  (heading text/T :default "Row") (gutter i32/T :default 60)
+  (sorted i32/T :default -1) (descending bool/T :default false)
+  (disabled bool/T :default false) (focus bool/T :default false) (focus-id i32/T :default 0)
+  (follow bool/T :default false)] (T A) :effects []
+  (fit (lambda [w h]
+    (let data (rectangle source row-height column-width w h gutter point follow)
+      (leaf key (new Info {role (variant Role Grid) tone (variant Tone Normal)
+        name name text "" disabled disabled focus focus focus-id focus-id
+        grid (option/map data (lambda [view] (new Grid view gutter heading sorted descending)))})
+        (match data
+          ((Some view) (variant Binding Cell (lambda [event]
+            (option/map (g/respond view source event) change))))
+          (_ (variant Binding None))))))))
+
 ; Reserves a fixed number of logical pixels on the main axis.
 (fn (fixed A) [(pixels i32/T) (child (T A))] (Slot A) :effects []
   (new l/Slot (variant l/Size Pixels pixels) child))
@@ -376,6 +419,7 @@
     ((Export render) (variant Binding Export render))
     ((Import receive) (variant Binding Import (lambda [data] (wrap (receive data)))))
     ((Browse route) (variant Binding Browse (lambda [event] (option/map (route event) wrap))))
+    ((Cell route) (variant Binding Cell (lambda [event] (option/map (route event) wrap))))
     ((Slide route) (variant Binding Slide (lambda [event] (option/map (route event) wrap))))
     ((Inspect f pick) (variant Binding Inspect f (lambda [id] (wrap (pick id)))))
     ((Canvas route) (variant Binding Canvas (lambda [event] (option/map (route event) wrap))))
@@ -422,6 +466,7 @@
           (_ :when (or (bool/! (k/valid shortcut)) (and bound (keys/contains shortcuts shortcut)))
             (variant result/T Err (variant Error InvalidShortcut key)))
           ((Listbox) :when (option/is-none (get info listing)) (variant result/T Err (variant Error InvalidList key)))
+          ((Grid) :when (option/is-none (get info grid)) (variant result/T Err (variant Error InvalidGrid key)))
           ((Scene) :when (option/is-none (get info scene)) (variant result/T Err (variant Error InvalidScene key)))
           ((Slider) :when (match (get info scale) ((Some scale) (bool/! (d/valid scale))) (_ true))
             (variant result/T Err (variant Error InvalidSlider key)))
@@ -485,6 +530,8 @@
         (_ (variant option/T None))))
     ((Some (Browse route))
       (match event ((Browse action) (route action)) (_ (variant option/T None))))
+    ((Some (Cell route))
+      (match event ((Cell action) (route action)) (_ (variant option/T None))))
     ((Some (Select route))
       (match event ((Select action) (route action)) (_ (variant option/T None))))
     ((Some (Slide route))

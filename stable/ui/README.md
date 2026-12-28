@@ -8,7 +8,7 @@ A [search for the `ui` subject](../../README.md#search-across-subjects) also fin
 | --- | --- | --- |
 | React to changed inputs in a program or CLI | [ui/incremental](incremental) | graph |
 | Update a model, store history and schedule work | [ui/runtime](runtime) | runtime, effect, history, document |
-| Handle selection, value changes and commands | [ui/components](components) | listbox, slider, scrub, tabs, pane, command, controller |
+| Browse a list or table, change values and handle commands | [ui/components](components) | listbox, grid, slider, scrub, tabs, pane, command, controller |
 | Search fields, replace text or compare edits | [ui/editing](editing) | prose, find, terms |
 | Play back a drawing and identify the layer under a pointer | [ui/scene](scene) | scene, canvas, timeline |
 | Compose a program and arrange controls | [ui/gui](gui) | program, view, layout, navigation, input, host |

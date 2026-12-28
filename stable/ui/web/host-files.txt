@@ -6,6 +6,7 @@ native/editor.js
 native/focus.js
 native/frame.js
 native/gamepad.js
+native/grid.js
 native/listbox.js
 native/scene.js
 native/slider.js
@@ -22,6 +23,7 @@ web/database.js
 web/demo.js
 web/dom.js
 web/gamepad.js
+web/grid.js
 web/host-files.txt
 web/listbox.js
 web/palette.js

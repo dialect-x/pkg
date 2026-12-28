@@ -33,6 +33,16 @@ function rules(c) {
     .gui .stacked .list-item { font-weight: 600; }
     .gui .stacked .list-item .detail { font: 13px sans-serif; }
     .gui .list-item.selected .detail { color: ${c.accentText}; }
+    .gui .role-grid { outline: 1px solid ${c.border}; outline-offset: -1px; border-radius: 6px; font-feature-settings: "tnum"; }
+    .gui .role-grid:focus-within { outline: 2px solid ${c.accent}; outline-offset: -2px; }
+    .gui .grid-cell, .gui .grid-heading {
+      padding: 0 12px; border-right: 1px solid ${c.divider}; border-bottom: 1px solid ${c.divider}; }
+    .gui .grid-heading { background: ${c.inset}; font-weight: 600; }
+    .gui .grid-heading.sorted { color: ${c.accentText}; }
+    .gui .grid-gutter { color: ${c.muted}; font-size: 13px; }
+    .gui .grid-cell:hover { background: ${c.inset}; }
+    .gui .grid-cell.selected { background: ${c.selected}; color: ${c.accentText}; font-weight: 600;
+      outline: 2px solid ${c.accent}; outline-offset: -2px; }
     .gui label.subheading { font-size: 20px; font-weight: 600; }
     .gui label.muted, .gui label.caption, .gui label.status { color: ${c.muted}; font-size: 13px; }
     .gui label.readout { background-color: ${c.inset}; color: ${c.text};

@@ -1,0 +1,125 @@
+(import listbox :as lb)
+(import std/array)
+(import std/equal)
+(import std/option)
+
+; Supplies stable row and column keys and labels, plus text at absolute indices.
+; Keys are unique within each axis. A repeated label is fine.
+(struct Source [(rows i32/T) (columns i32/T)
+  (row (-> i32/T lb/Item :effects [])) (column (-> i32/T lb/Item :effects []))
+  (value (-> i32/T i32/T text/T :effects []))])
+
+; Keeps the selected cell and independent pixel offsets for the two axes.
+(struct Cursor [(row lb/Cursor) (column lb/Cursor)] :derive [equal/Eq])
+
+; Contains a rectangular window of cell text, with the first mounted row first.
+(struct View [(rows lb/View) (columns lb/View) (cells (array/T (array/T text/T)))] :derive [equal/Eq])
+
+; Scroll carries x and y. Pick carries row index, column index, row key and column key.
+; Home and End move within a row. First and Last move to opposite corners.
+(enum Event (Scroll i32/T i32/T) (Pick i32/T i32/T i32/T i32/T) (Open)
+  (Up) (Down) (Left) (Right) (PageUp) (PageDown) (Home) (End) (First) (Last))
+
+; Reports both source identities for a selection or activation, or -1 for a scroll.
+(struct Change [(kind lb/Kind) (cursor Cursor) (row-key i32/T) (column-key i32/T)])
+
+(fn/private render [(source Source) (rows lb/View) (cols lb/View)] View
+  (let value (get source value)
+    (new View rows cols
+      (array/init (array/length (get rows items)) (lambda [r]
+        (array/init (array/length (get cols items)) (lambda [c]
+          (apply value (+ (get rows first) r) (+ (get cols first) c)))))))))
+
+; Builds only the cells intersecting the body, excluding the space reserved for headers.
+; Rejects invalid extents or duplicate mounted keys. Each axis and the complete
+; rectangle must fit the supplied limit before any cell text is requested.
+(fn window [(source Source) (row-height i32/T) (column-width i32/T) (width i32/T) (height i32/T)
+  (point Cursor) (follow bool/T :default false) (limit i32/T :default 65536)] (option/T View) :effects []
+  (if (or (< width 0) (! (lb/valid (get source columns) column-width))) (variant option/T None)
+    (match (lb/window (get source rows) row-height height (get point row) (get source row)
+      :follow follow :limit limit)
+      ((Some rows)
+        (let n (array/length (get rows items))
+          (match (lb/window (get source columns) column-width width (get point column) (get source column)
+            :follow follow :limit (if (= n 0) limit (i32// limit n)))
+            ((Some cols) (variant option/T Some (render source rows cols)))
+            (_ (variant option/T None)))))
+      (_ (variant option/T None)))))
+
+; Returns the cursor after clamping and optional selection following.
+(fn cursor [(view View)] Cursor :effects []
+  (new Cursor (get (get view rows) cursor) (get (get view columns) cursor)))
+
+(fn/private scroll [(view lb/View) (make (-> i32/T lb/Item :effects [])) (offset i32/T)] lb/Cursor
+  (match (lb/respond view make (variant lb/Event Scroll offset))
+    ((Some change) (get change cursor))
+    (_ (get view cursor))))
+
+(fn/private vertical [(event Event)] lb/Event
+  (match event
+    ((Pick r _ key _) (variant _ Pick r key))
+    ((Up) (variant _ Up))
+    ((Down) (variant _ Down))
+    ((PageUp) (variant _ PageUp))
+    ((PageDown) (variant _ PageDown))
+    ((First) (variant _ Home))
+    ((Last) (variant _ End))
+    (_ (variant _ Open))))
+
+(fn/private horizontal [(event Event)] lb/Event
+  (match event
+    ((Pick _ c _ key) (variant _ Pick c key))
+    ((Left) (variant _ Up))
+    ((Right) (variant _ Down))
+    ((First) (variant _ Home))
+    ((Last) (variant _ End))
+    ((Home) (variant _ Home))
+    ((End) (variant _ End))
+    (_ (variant _ Open))))
+
+; A stationary axis still needs to supply its identity for a move along the other.
+(fn/private seek [(view lb/View) (make (-> i32/T lb/Item :effects [])) (event lb/Event)] (option/T lb/Change)
+  (let/* [
+    (i (get (get view cursor) index))
+    (last (- (get view count) 1))
+    (target (match event
+      ((Up) :when (= i 0) (variant lb/Event Open))
+      ((Down) :when (= i last) (variant lb/Event Open))
+      ((PageUp) :when (= i 0) (variant lb/Event Open))
+      ((PageDown) :when (= i last) (variant lb/Event Open))
+      ((Home) :when (= i 0) (variant lb/Event Open))
+      ((End) :when (= i last) (variant lb/Event Open))
+      (_ event)))]
+    (lb/respond view make target :reselect true)))
+
+(fn/private combine [(before Cursor) (r lb/Change) (c lb/Change) (event Event)] (option/T Change)
+  (let/* [
+    (next (new Cursor (get r cursor) (get c cursor)))
+    (opened (match event ((Open) true) (_ false)))
+    (pick (match event ((Pick _ _ _ _) true) (_ false)))]
+    (if (and (! opened) (! pick) (equal/same next before)) (variant option/T None)
+      (variant option/T Some (new Change
+        (if opened (variant lb/Kind Opened) (variant lb/Kind Selected)) next (get r key) (get c key))))))
+
+; Resolves against the latest mounted rectangle. A pick must still match both
+; positions and both keys. A scroll can hide the selection without changing it.
+(fn respond [(view View) (source Source) (event Event)] (option/T Change) :effects []
+  (let/* [
+    (rows (get view rows))
+    (cols (get view columns))
+    (before (cursor view))]
+    (if (or (= (array/length (get rows items)) 0) (= (array/length (get cols items)) 0)
+      (!= (get source rows) (get rows count)) (!= (get source columns) (get cols count)))
+      (variant option/T None)
+      (match event
+        ((Scroll x y)
+          (let next (new Cursor (scroll rows (get source row) y) (scroll cols (get source column) x))
+            (if (equal/same next before) (variant option/T None)
+              (variant option/T Some (new Change (variant lb/Kind Scrolled) next -1 -1)))))
+        (_
+          (match (seek rows (get source row) (vertical event))
+            ((Some r)
+              (match (seek cols (get source column) (horizontal event))
+                ((Some c) (combine before r c event))
+                (_ (variant option/T None))))
+            (_ (variant option/T None))))))))

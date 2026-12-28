@@ -4,6 +4,10 @@
 (fn/private item [(i i32/T)] lb/Item :effects []
   (new lb/Item {key i label "Row"}))
 
+(test "an item budget rejects an overfull window before any item lookup"
+  (and (option/is-none (lb/window 10000 20 40 (new lb/Cursor 0 1) (lambda [_] (trap)) :limit 2))
+    (option/is-some (lb/window 10000 20 40 (new lb/Cursor 0 0) item :limit 2))))
+
 (test "reselect confirms a mounted current pick but has no effect on navigation or stale picks"
   (match (lb/window 8 30 90 (new lb/Cursor 0 0) item)
     ((Some v)

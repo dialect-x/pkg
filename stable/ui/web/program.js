@@ -1,5 +1,10 @@
 // The order matches navigate in tools/entry.dx.
 export const navigation = Object.freeze(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Enter'])
+const gridKeys = [...navigation, 'ArrowLeft', 'ArrowRight', 'First', 'Last']
+export function gridMove(key, control) {
+  if (control) return key === 'Home' ? 'First' : key === 'End' ? 'Last' : undefined
+  if (key !== 'First' && key !== 'Last' && gridKeys.includes(key)) return key
+}
 const coordinate = n => Number.isInteger(n) && n >= 0 && n <= 2147483647
 const signed = n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647
 const pointerActions = ['begin','move','commit','cancel','step']
@@ -10,7 +15,7 @@ const sliderActions = ['begin','move','commit','cancel','value','back','forward'
 // runtime inside dX, including the current event bindings and timer queue.
 export class Program {
   constructor(api, width, height, dialogWidth = -1, dialogHeight = -1) {
-    if (api['bridge-version']?.() !== 6)
+    if (api['bridge-version']?.() !== 8)
       throw new Error('GUI bridge version mismatch. Rebuild the module and host files together.')
     this.api = api
     this.page = new DataView(api.textPage.buffer)
@@ -80,11 +85,11 @@ export class Program {
     return {x:this.number(), y:this.number(), width:this.number(), height:this.number()}
   }
 
-  field(record, accessor) {
+  field(record, accessor, r, c) {
     const length = this.at + 4 <= this.page.byteLength ? this.number() : -1
     if (length < 0) {
       this.at = this.page.byteLength
-      return this.retained(this.api[accessor](record))
+      return this.retained(this.api[accessor](record, r, c))
     }
     const at = this.at
     this.at += length * 2
@@ -95,14 +100,24 @@ export class Program {
     const length = this.api['list-window'](list)
     this.at = 0
     const count = this.number(), pitch = this.number(), selected = this.number()
-    const offset = this.number(), first = this.number()
+    const offset = this.number(), first = this.number(), extent = this.number()
     const items = Array.from({length}, (_, i) => {
       const row = this.api.item(list, i)
       this.at = 0
       return Object.freeze({key:this.number(), index:first+i, rgb:this.number(),
         label:this.field(row, 'item-label'), detail:this.field(row, 'item-detail')})
     })
-    return Object.freeze({count, pitch, selected, offset, first, items:Object.freeze(items)})
+    return Object.freeze({count, pitch, selected, offset, first, extent, items:Object.freeze(items)})
+  }
+
+  grid(frame) {
+    const a = this.api
+    const rows = this.listing(a['grid-rows'](frame)), columns = this.listing(a['grid-columns'](frame))
+    a['grid-cells'](frame)
+    this.at = 0
+    const cells = rows.items.map((_, r) => columns.items.map((_, c) => this.field(frame, 'grid-value', r, c)))
+    return {rows, columns, cells, gutter:a['grid-gutter'](frame), heading:this.string(a['grid-heading'](frame)),
+      sorted:a['grid-sorted'](frame), descending:!!a['grid-descending'](frame)}
   }
 
   tabs(data) {
@@ -178,6 +193,7 @@ export class Program {
       return {
         key, role, tone, shortcut:role === 'button' ? shortcut : '', accept:role === 'upload' ? accept : '',
         listing, rgb, scale, panel, tabs:role === 'tabs' ? this.tabs(api.tabs(n)) : undefined,
+        grid:role === 'grid' ? this.grid(api.grid(n)) : undefined,
         horizontal, controls, scene:role === 'scene' ? this.scene(api.scene(n)) : undefined,
         canvas, checker, labelKey, errorKey, feedback, ...bounds, clip, name, text, hint,
         disabled, focus:!!focusId, focusId, selection, readOnly, selectable, checked, percent,
@@ -218,6 +234,17 @@ export class Program {
         && !!this.api.slide(this.handle, key, code, id, n)
     }
     if (type === 'scroll') return coordinate(value) && !!this.api.scroll(this.handle, key, value)
+    if (type === 'grid-scroll') return coordinate(value?.x) && coordinate(value?.y)
+      && !!this.api['grid-scroll'](this.handle, key, value.x, value.y)
+    if (type === 'grid-pick') {
+      const {row, column} = value ?? {}
+      return coordinate(row?.index) && coordinate(row?.key) && coordinate(column?.index) && coordinate(column?.key)
+        && !!this.api['grid-pick'](this.handle, key, row.index, column.index, row.key, column.key)
+    }
+    if (type === 'grid-move') {
+      const code = gridKeys.indexOf(value)
+      return code >= 0 && !!this.api['grid-move'](this.handle, key, code)
+    }
     if (type === 'pick') return coordinate(value?.index) && coordinate(value?.key)
       && !!this.api.pick(this.handle, key, value.index, value.key)
     if (type === 'navigate') {

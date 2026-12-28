@@ -1,6 +1,7 @@
 (import components/controller :as c)
 (import host)
 (import components/listbox :as lb)
+(import components/grid :as g)
 (import components/slider :as d)
 (import components/tabs :as tabs)
 (import view :as v)
@@ -23,7 +24,7 @@
     (and (> (get box width) 0) (> (get box height) 0) (! (get info disabled))
       (match (get info role)
         ((Button) true) ((Toggle) true) ((Field) true) ((Editor) true) ((Listbox) true)
-        ((Slider) true) ((Scene) true) ((Tabs) true) ((Separator) true)
+        ((Slider) true) ((Scene) true) ((Tabs) true) ((Separator) true) ((Grid) true)
         (_ false)))))
 
 (fn/private captured [(node v/Node)] bool/T
@@ -59,6 +60,7 @@
     (match (get (get node info) role)
       ((Field) (variant Intent Send key (variant _ Submit)))
       ((Listbox) (variant Intent Send key (variant _ Browse (variant _ Open))))
+      ((Grid) (variant Intent Send key (variant _ Cell (variant _ Open))))
       ((Button) (variant Intent Send key (variant _ Activate)))
       ((Toggle) (variant Intent Send key (variant _ Activate)))
       ((Scene) (variant Intent Send key (variant _ Activate)))
@@ -86,6 +88,10 @@
       ((Previous) (variant _ Focus neighbor))
       (_ (match (get info role)
         ((Listbox) (variant Intent Send target (variant _ Browse (browse key))))
+        ((Grid) (variant Intent Send target (variant _ Cell (match key
+          ((Up) (variant g/Event Up)) ((Down) (variant g/Event Down))
+          ((Left) (variant g/Event Left)) ((Right) (variant g/Event Right))
+          ((First) (variant g/Event First)) (_ (variant g/Event Last))))))
         ((Slider) (variant Intent Send target (variant _ Slide (adjust key false))))
         ; A divider moves perpendicular to the bar.
         ((Separator) :when (or (edge key) (! (equal/same (horizontal key) (get info horizontal))))

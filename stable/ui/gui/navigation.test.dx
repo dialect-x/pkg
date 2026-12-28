@@ -74,3 +74,12 @@
       (match (route items 9 (variant _ Confirm)) ((Ignore) true) (_ false))
       (match (route items 9 (variant _ Back)) ((Send 9 (Escape)) true) (_ false))
       (match (route items 9 (variant _ Next)) ((Focus 4) true) (_ false)))))
+
+(test "grid owns both axes, corner navigation and activation but only one focus stop"
+  (let items (array/literal _ (node 7 (variant _ Grid)) (node 8 (variant _ Button)))
+    (and
+      (match (route items 7 (variant _ Right)) ((Send 7 (Cell (Right))) true) (_ false))
+      (match (route items 7 (variant _ Down)) ((Send 7 (Cell (Down))) true) (_ false))
+      (match (route items 7 (variant _ Last)) ((Send 7 (Cell (Last))) true) (_ false))
+      (match (route items 7 (variant _ Confirm)) ((Send 7 (Cell (Open))) true) (_ false))
+      (match (route items 7 (variant _ Next)) ((Focus 8) true) (_ false)))))

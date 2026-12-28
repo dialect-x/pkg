@@ -1,6 +1,7 @@
 import {Driver, Program} from './program.js'
 import {connectGamepad} from './gamepad.js'
 import {listbox} from './listbox.js'
+import {grid} from './grid.js'
 import {slider} from './slider.js'
 import {scene} from './scene.js'
 import {tabs} from './tabs.js'
@@ -10,7 +11,7 @@ import {available, chord, command, cycle, deferredFocus, isText, restore, takeFo
 
 const apple = /Mac|iPad|iPhone|iPod/.test(navigator.platform)
 const tags = {label: 'div', button: 'button', toggle: 'label', field: 'input', meter: 'progress',
-  listbox: 'div', sample: 'div', download: 'button', slider: 'input', scene: 'button',
+  listbox: 'div', grid:'div', sample: 'div', download: 'button', slider: 'input', scene: 'button',
   tabs:'div', separator:'div', upload:'button', editor:'textarea'}
 let nextSurface = 0
 
@@ -44,6 +45,8 @@ function create(role, tag, send, upload) {
     box.addEventListener('click', part.reader.pick)
   } else if (role === 'listbox') {
     part.rows = listbox(box, send)
+  } else if (role === 'grid') {
+    part.rows = grid(box, send)
   } else if (role === 'slider' || role === 'separator') {
     part.slider = slider(box, send, role === 'separator')
   } else if (role === 'tabs') {
@@ -109,7 +112,7 @@ function sync(part, node) {
     attribute(caption, 'aria-hidden', name.trim() ? 'true' : null)
     attribute(box, 'aria-pressed', node.selectable ? node.checked : null)
   }
-  if (role === 'listbox' || role === 'tabs') return
+  if (part.rows || role === 'tabs') return
   if (part.slider) return part.slider.sync(node)
   if (role === 'scene') {
     attribute(box, 'aria-description', node.hint || null)

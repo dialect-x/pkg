@@ -6,6 +6,7 @@
 (import flow/effect :as e)
 (import gui/layout)
 (import components/listbox :as lb)
+(import components/grid :as g)
 (import components/slider :as d)
 (import drawing/scene :as sc)
 (import drawing/canvas :as c)
@@ -18,7 +19,7 @@
 (import std/utf16)
 
 ; Bump on incompatible changes to the private host record format.
-(fn bridge-version [] i32/T 6)
+(fn bridge-version [] i32/T 8)
 
 ; Mount another independent program instance.
 (fn init [(w i32/T) (h i32/T)] host/T (host/create (app/program) w h))
@@ -90,6 +91,20 @@
       (0 (variant lb/Event Up)) (1 (variant lb/Event Down))
       (2 (variant lb/Event PageUp)) (3 (variant lb/Event PageDown))
       (4 (variant lb/Event Home)) (5 (variant lb/Event End)) (_ (variant lb/Event Open)))))))
+
+; A grid pick must still refer to the same row and column in the current view.
+(fn grid-scroll [(app host/T) (key i32/T) (x i32/T) (y i32/T)] bool/T
+  (host/send app key (variant v/Event Cell (variant g/Event Scroll x y))))
+(fn grid-pick [(app host/T) (key i32/T) (r i32/T) (c i32/T) (row-key i32/T) (col-key i32/T)] bool/T
+  (host/send app key (variant v/Event Cell (variant g/Event Pick r c row-key col-key))))
+(fn grid-move [(app host/T) (key i32/T) (code i32/T)] bool/T
+  (if (or (< code 0) (> code 10)) false
+    (host/send app key (variant v/Event Cell (match code
+      (0 (variant g/Event Up)) (1 (variant g/Event Down))
+      (2 (variant g/Event PageUp)) (3 (variant g/Event PageDown))
+      (4 (variant g/Event Home)) (5 (variant g/Event End)) (6 (variant g/Event Open))
+      (7 (variant g/Event Left)) (8 (variant g/Event Right))
+      (9 (variant g/Event First)) (_ (variant g/Event Last)))))))
 
 ; Direct tab selection uses the page's stable key.
 (fn select-tab [(app host/T) (key i32/T) (code i32/T) (id i32/T)] bool/T
@@ -245,6 +260,7 @@
       (number w (get (get list cursor) index))
       (number w (get (get list cursor) offset))
       (number w (get list first))
+      (number w (get list height))
       (array/length (get list items)))))
 
 (fn item [(list lb/View) (i i32/T)] lb/Item
@@ -260,11 +276,29 @@
 (fn item-label [(row lb/Item)] text/T (get row label))
 (fn item-detail [(row lb/Item)] text/T (get row detail))
 
+(fn grid [(n v/Node)] v/Grid
+  (match (get (get n info) grid) ((Some frame) frame) (_ (trap))))
+(fn grid-heading [(frame v/Grid)] text/T (get frame heading))
+(fn grid-gutter [(frame v/Grid)] i32/T (get frame gutter))
+(fn grid-sorted [(frame v/Grid)] i32/T (get frame sorted))
+(fn grid-descending [(frame v/Grid)] bool/T (get frame descending))
+(fn grid-rows [(frame v/Grid)] lb/View (get (get frame data) rows))
+(fn grid-columns [(frame v/Grid)] lb/View (get (get frame data) columns))
+; Pack cell text in row-major order. The first field that does not fit
+; and its successors are retrieved separately through grid-value.
+(fn grid-cells [(frame v/Grid)] unit/T
+  (let w (new Writer 0)
+    (array/for-each (get (get frame data) cells) (lambda [row]
+      (array/for-each row (lambda [value] (field w value)))))))
+
+(fn grid-value [(frame v/Grid) (r i32/T) (c i32/T)] text/T
+  (array/get (array/get (get (get frame data) cells) r) c))
+
 ; Stable host strings independent of enum order.
 (fn/private role [(n v/Node)] text/T
   (match (get (get n info) role)
     ((Label) "label") ((Button) "button") ((Toggle) "toggle") ((Field) "field") ((Meter) "meter")
-    ((Editor) "editor")
+    ((Editor) "editor") ((Grid) "grid")
     ((Listbox) "listbox") ((Sample) "sample") ((Download) "download") ((Upload) "upload") ((Slider) "slider") ((Scene) "scene")
     ((Tabs) "tabs") ((Separator) "separator")))
 (fn/private tone [(n v/Node)] text/T

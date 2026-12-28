@@ -9,7 +9,8 @@
 (fn/private clamp [(value i32/T) (limit i32/T)] i32/T
   (if (< value 0) 0 (if (> value limit) limit value)))
 
-(fn/private valid [(count i32/T) (pitch i32/T)] bool/T
+; Checks whether the complete scroll extent fits a signed logical coordinate.
+(fn valid [(count i32/T) (pitch i32/T)] bool/T :effects []
   (and (>= count 0) (> pitch 0) (<= count (i32// 2147483647 pitch))))
 
 ; Mounts partially visible rows, excluding a flush successor.
@@ -66,24 +67,29 @@
 ; Validate the whole domain before calling the row builder, then check only mounted keys.
 ; Follow the selection after a keyboard move or a resize.
 ; Clear follow on free scroll to allow a selected item to move outside the viewport.
+; Reject more than limit mounted items before invoking make.
 (fn window [(count i32/T) (pitch i32/T) (height i32/T) (cursor Cursor)
-  (make (-> i32/T Item :effects [])) (follow bool/T :default false)] (option/T View) :effects []
+  (make (-> i32/T Item :effects [])) (follow bool/T :default false)
+  (limit i32/T :default 2147483647)] (option/T View) :effects []
   (if (or (bool/! (valid count pitch)) (< height 0))
     (variant option/T None)
     (let/* [
-      (limit (maximum count pitch height))
-      (top (clamp (get cursor offset) limit))
+      (last (maximum count pitch height))
+      (top (clamp (get cursor offset) last))
       (index (if (= count 0) -1 (clamp (get cursor index) (- count 1))))
-      (offset (if (and follow (>= index 0) (> height 0)) (clamp (reveal index pitch top height) limit) top))
+      (offset (if (and follow (>= index 0) (> height 0)) (clamp (reveal index pitch top height) last) top))
       (range (visible count pitch offset height))
       (first (get range first))
-      (items (array/init (- (get range end) first) (lambda [i] (make (+ first i)))))
-      (seen ((map/create i32/T bool/T)))]
-      (if (array/all items (lambda [item]
-        (let key (get item key)
-          (and (>= key 0) (bool/! (map/contains seen key)) (do (map/put seen key true) true)))))
-        (variant option/T Some (new View count pitch height (new Cursor index offset) first items))
-        (variant option/T None)))))
+      (size (- (get range end) first))]
+      (if (> size limit) (variant option/T None)
+        (let/* [
+          (items (array/init size (lambda [i] (make (+ first i)))))
+          (seen ((map/create i32/T bool/T)))]
+          (if (array/all items (lambda [item]
+            (let key (get item key)
+              (and (>= key 0) (bool/! (map/contains seen key)) (do (map/put seen key true) true)))))
+            (variant option/T Some (new View count pitch height (new Cursor index offset) first items))
+            (variant option/T None)))))))
 
 (fn/private mounted [(view View) (index i32/T)] (option/T Item)
   (let first (get view first)

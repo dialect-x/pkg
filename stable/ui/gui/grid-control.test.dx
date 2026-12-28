@@ -1,0 +1,67 @@
+(import components/grid :as g)
+(import components/listbox :as lb)
+(import layout :as l)
+(import view :as v)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(enum Msg (Changed i32/T g/Change))
+
+(fn/private item [(i i32/T)] lb/Item :effects []
+  (new lb/Item {key (+ i 10) label (text/format i)}))
+
+(fn/private sales [(n i32/T) (m i32/T)] g/Source
+  (new g/Source n m item item (lambda [r c] (text/format r "/" c))))
+
+(fn/private origin [] g/Cursor
+  (new g/Cursor (new lb/Cursor 0 0) (new lb/Cursor 0 0)))
+
+(fn/private scene [(s g/Source) (point g/Cursor) (disabled bool/T :default false)] (v/Frame Msg)
+  (let control (v/grid 21 "Sales" s 30 100 point (lambda [c] c) :disabled disabled
+    :gutter 50 :heading "ID" :sorted 10 :descending true)
+    (match (v/arrange (v/pad 2 3 (v/map control (lambda [c] (variant Msg Changed 37 c))))
+      (new l/Rect 4 5 254 126))
+      ((Ok f) f) (_ (trap)))))
+
+(fn/private grid [(f (v/Frame Msg))] v/Grid
+  (match (get (get (array/get (get f nodes) 0) info) grid)
+    ((Some frame) frame) (_ (trap))))
+
+(fn/private route [(f (v/Frame Msg)) (action g/Event)] (option/T g/Change)
+  (match (v/dispatch f 21 (variant v/Event Cell action))
+    ((Some (Changed 37 c)) (variant option/T Some c))
+    (_ (variant option/T None))))
+
+(test "headers fit exactly and overflow on either axis can require a second scrollbar"
+  (let/* [
+    (fit (grid (scene (sales 3 2) (origin))))
+    (more-rows (get (grid (scene (sales 4 2) (origin))) data))
+    (more-cols (get (grid (scene (sales 3 3) (origin))) data))]
+    (and (= (get fit gutter) 50) (text/= (get fit heading) "ID") (= (get fit sorted) 10) (get fit descending)
+      (= (get (get (get fit data) rows) height) 90) (= (get (get (get fit data) columns) height) 200)
+      (= (get (get more-rows rows) height) 74) (= (get (get more-rows columns) height) 184)
+      (= (get (get more-cols rows) height) 74) (= (get (get more-cols columns) height) 184))))
+
+(test "only intersecting cells are requested and mapped actions check both mounted identities"
+  (let/* [
+    (s (with (sales 100000 4000) {value (lambda [r c]
+      (if (or (< r 60000) (> r 60002) (< c 100) (> c 102)) (trap) (text/format r "/" c)))}))
+    (f (scene s (new g/Cursor (new lb/Cursor 0 1800006) (new lb/Cursor 0 10023))))
+    (cells (get (get (grid f) data) cells))]
+    (and (= (array/length cells) 3)
+      (text/= (array/get (array/get cells 2) 2) "60002/102")
+      (option/is-none (route f (variant _ Pick 60001 102 60012 112)))
+      (option/is-none (route f (variant _ Pick 60001 102 60011 111)))
+      (option/is-none (v/dispatch f 21 (variant v/Event Browse (variant _ Open))))
+      (match (route f (variant _ Pick 60001 102 60011 112))
+        ((Some {kind (Selected) row-key 60011 column-key 112 cursor {column {index 102 offset 10116}}}) true)
+        (_ false))
+      (match (route f (variant _ Last))
+        ((Some {kind (Selected) row-key 100009 column-key 4009}) true) (_ false)))))
+
+(test "a disabled grid cannot dispatch and invalid geometry fails before rendering"
+  (let locked (scene (sales 8 4) (origin) true)
+    (and (option/is-none (route locked (variant _ Open)))
+      (match (v/arrange (v/grid 34 "Grid" (sales 8 4) 0 200 (origin) (lambda [c] c)) (new l/Rect 0 0 480 320))
+        ((Err (InvalidGrid 34)) true) (_ false)))))

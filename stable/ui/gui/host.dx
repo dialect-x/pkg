@@ -122,6 +122,7 @@
         ((Err (Negative key)) (text/format "Negative control key " key))
         ((Err (Duplicate key)) (text/format "Duplicate control key " key))
         ((Err (InvalidList key)) (text/format "Invalid list extent, pitch or row keys for control " key))
+        ((Err (InvalidGrid key)) (text/format "Invalid grid geometry or visible keys for control " key))
         ((Err (InvalidSlider key)) (text/format "Invalid slider range, step, value or owner for control " key))
         ((Err (InvalidShortcut key)) (text/format "Invalid or duplicate shortcut for control " key))
         ((Err (InvalidDialog key)) (text/format "Invalid dialog or missing Escape button " key))

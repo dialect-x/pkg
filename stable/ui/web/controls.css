@@ -197,7 +197,59 @@ main { max-width: 720px }
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .listbox [role="option"][aria-selected="true"] code { color: var(--accentText) }
+.control.grid {
+  display: block;
+  isolation: isolate;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+.control.grid:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.control.grid[aria-disabled=true] { overflow: hidden; opacity: .7 }
+.control.grid > [role=presentation] { position: relative; z-index: -1 }
+.grid-plane { position: sticky; left: 0; top: 0; overflow: clip }
+.grid-plane [role=row] { position: absolute; width: 100%; height: var(--row) }
+.grid-body { position: absolute; inset: var(--row) 0 0; overflow: clip }
+.grid-plane [role=row] > [role=presentation] { position: absolute; inset: 0 0 0 var(--gutter); overflow: clip }
+.grid-plane :is([role=gridcell], [role=columnheader], [role=rowheader]) {
+  position: absolute;
+  width: var(--column);
+  height: var(--row);
+  line-height: var(--row);
+  padding: 0 12px;
+  border-right: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid-plane :is([role=columnheader], [role=rowheader]) {
+  background: var(--inset);
+  font-weight: var(--strong);
+}
+.grid-plane [role=row] > :is([role=rowheader], [role=columnheader]) {
+  width: var(--gutter);
+  text-align: right;
+  color: var(--muted);
+  font-size: var(--small);
+}
+.grid-plane [aria-sort] { color: var(--accentText) }
+.grid-plane [aria-sort=ascending]::after { content: ' ↑' / '' }
+.grid-plane [aria-sort=descending]::after { content: ' ↓' / '' }
+.grid-plane [role=gridcell] { cursor: pointer }
+.grid-plane [role=gridcell]:hover { background: var(--inset) }
+.grid-plane [aria-selected=true] {
+  background: var(--selected);
+  color: var(--accentText);
+  font-weight: var(--strong);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 @media (forced-colors: active) {
+  .grid-plane [aria-selected=true], .control.grid:focus-visible { outline-color: Highlight }
   .listbox [role="option"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px }
   .listbox [role="option"] i, .control.sample { forced-color-adjust: none }
   .control.listbox:focus-visible { outline-color: Highlight }

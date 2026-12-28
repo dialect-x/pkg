@@ -15,7 +15,7 @@ export function command(nodes, shortcut, editing = false) {
 }
 
 export const isText = role => role === 'field' || role === 'editor'
-const interactive = new Set(['field','editor','button','toggle','listbox','download','upload','slider','scene','tabs','separator'])
+const interactive = new Set(['field','editor','button','toggle','listbox','grid','download','upload','slider','scene','tabs','separator'])
 export const available = node => !!node && !node.disabled && interactive.has(node.role)
 
 /** Compares focus requests only while the control's surface can accept them. */

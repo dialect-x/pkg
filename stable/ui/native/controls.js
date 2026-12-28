@@ -11,6 +11,7 @@ import {sampleInk} from '../web/palette.js'
 import {available, chord, command, cycle, deferredFocus, isText, restore, takeFocusRequest} from '../web/commands.js'
 import {editor} from './editor.js'
 import {listbox, swatch} from './listbox.js'
+import {grid} from './grid.js'
 import {slider, separator} from './slider.js'
 import {tabs, relate} from './tabs.js'
 import {scene} from './scene.js'
@@ -97,6 +98,10 @@ function create(node, send, root, upload, refresh) {
     case 'listbox':
       slot.list = listbox(send)
       w = slot.list.box
+      break
+    case 'grid':
+      slot.grid = grid(send)
+      w = slot.grid.box
       break
     case 'tabs':
       slot.group = new Surface({accessible_role:Gtk.AccessibleRole.TAB_PANEL})
@@ -197,6 +202,7 @@ function sync(slot, n, request) {
   else if (n.role === 'listbox') {
     if (old?.listing !== n.listing || old?.tone !== n.tone || slot.list.scroll.value !== n.listing.offset) slot.list.sync(n)
   }
+  else if (slot.grid) slot.grid.sync(n)
   else if (slot.slider) slot.slider.sync(n)
   else if (slot.tabs) slot.tabs.sync(n)
   else if (n.role === 'scene') {
@@ -241,6 +247,7 @@ function sync(slot, n, request) {
 function release(slot) {
   slot.reader?.dispose()
   slot.list?.dispose()
+  slot.grid?.dispose()
   slot.slider?.dispose()
   slot.scene?.dispose()
   slot.tabs?.dispose()
