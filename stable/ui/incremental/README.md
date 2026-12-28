@@ -6,7 +6,7 @@ It works in a command-line program without a window or an event loop.
 
 ## Try it
 
-With dX v0.17.0, run `dx test graph.test.dx README.md` in this directory.
+With dX v0.15.0, v0.16.0 or v0.17.0, run `dx test graph.test.dx README.md` in this directory.
 The [tests](graph.test.dx) also cover shared inputs, changing branches and closing observers.
 
 A warehouse reports how many items are available.
@@ -63,6 +63,10 @@ Readers share cached results.
 There is no global scheduler.
 
 `choose` follows a boolean signal and one of two existing branches.
+When a choice first becomes live, it connects only to its condition.
+The first read connects the selected branch.
+The choice releases both connections once no observer or other signal needs it.
+When it becomes live again, it waits until the next read to select a branch.
 An inactive branch can still have other readers.
 `reduce` combines a fixed array of signals in order using a balanced tree.
 The operation must be associative.
@@ -75,7 +79,8 @@ A retained signal can still hold its last published value.
 Drop unused handles as well.
 
 `stats` reports demand, pending invalidation, computation count and published changes without forcing work.
-An equal result stops propagation through that signal.
+A write can mark a reader dirty even when its next read returns the same value.
+If all of a signal’s inputs keep their published values, its calculation can be skipped.
 A change to an unrelated input does not force the report.
 
 ## Choosing an equality test

@@ -193,10 +193,13 @@
     (_ (g/set-input b 40))
     (again (g/observe root))
     (other (g/observe sibling))
+    (waiting (and (= (requests (g/watch outer)) 1) (= (requests (g/watch h)) 1)
+      (= (requests inner) 0) (= (requests (g/watch f)) 0)
+      (= (requests (g/watch a)) 0) (= (requests (g/watch b)) 0) (= (requests (g/watch c)) 0)))
     (reopened (and (= (number again) 30) (= (number other) 30) (both)))
     (_ (g/close again))
     (_ (g/close other))]
-    (and initial switched independent flushed remaining released reopened)))
+    (and initial switched independent flushed remaining released waiting reopened)))
 
 (test "closing a middle subscriber preserves both neighbours and allows resubscription"
   (let/* [

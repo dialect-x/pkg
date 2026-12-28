@@ -2,11 +2,10 @@
 (import std/list)
 (import std/option)
 
-; Links carry no application values. A typed box and the computation that fills
-; it live together behind a signal. Dependencies always point to older signals.
+; A signal keeps its typed value and the computation that fills it together.
+; Its edges point to older signals without storing application values.
 (enum/private Kind (Source) (Formula) (Choice (-> Vertex :effects [])))
-; A live dependency is also its own registration. Removing one of several
-; edges between two vertices must never remove its siblings.
+; Each live dependency has its own registration, even between the same two vertices.
 (struct/private Edge [(from Vertex) (mut seen i64/T) (mut reader (option/T Vertex))
   (mut previous (option/T Edge)) (mut next (option/T Edge))])
 (struct/private Vertex [
@@ -31,7 +30,8 @@
 (struct/opaque (Observer A) [(mut signal (option/T (T A)))])
 
 ; Reports computations, published changes, demand and pending invalidation.
-; Demand includes direct observers and live input edges. Changes include the first value.
+; Demand includes direct observers and live input edges.
+; Changes include the first value.
 (struct Stats [(computations i64/T) (changes i64/T) (demand i32/T) (dirty bool/T)])
 
 ; Inspects a signal without making it live or forcing its value.
@@ -73,7 +73,7 @@
         ((Some v) (prepend-readers (get item next) (list/prepend v out)))
         ((None) (trap))))))
 
-; Mark live dependents at most once until their next read.
+; Marks live dependents at most once until their next read.
 (fn/private invalidate [(work (list/T Vertex))] unit/T :effects []
   (match work
     ((Empty) ())
@@ -81,7 +81,8 @@
       (if (get v dirty) (invalidate rest)
         (do (set v dirty true) (invalidate (prepend-readers (get v users) rest)))))))
 
-; Queues a replacement. A read observes only the last pending value.
+; Queues a replacement.
+; A read observes only the last pending value.
 (fn (set-input A) [(source (Input A)) (value A)] unit/T :effects []
   (let pending (get source pending)
     (if (apply (get source same) (get pending value) value) ()
@@ -139,7 +140,7 @@
         (set item previous (variant option/T None))
         (set item next (variant option/T None))))))
 
-; Only the first live demand connects a vertex. The last close disconnects it.
+; Connects a vertex on its first live demand and disconnects it on its last release.
 (fn/private demand [(work (list/T Vertex)) (adding bool/T)] unit/T :effects []
   (match work
     ((Empty) ())
@@ -199,8 +200,8 @@
           (if (apply (get v compute)) (set v changes (i64/+ (get v changes) (i64/from-i32 1))) ())) ())
       (set v dirty false))))
 
-; Expand the next dirty input before computing its user. A choice must first
-; settle its selector. Work is bounded by the current dirty dependency paths.
+; Settles the next dirty input before computing its user.
+; A choice settles its selector before connecting the selected branch.
 (fn/private settle [(work (list/T Vertex))] unit/T :effects []
   (match work
     ((Empty) ())
@@ -215,7 +216,8 @@
             ((Some dependency) (settle (list/prepend (get dependency from) work)))
             ((None) (do (update v) (settle rest)))))))))
 
-; Updates the live dependencies of this observer. Returns None after close.
+; Updates the live dependencies of this observer.
+; Returns `None` after close.
 (fn (read A) [(root (Observer A))] (option/T A) :effects []
   (match (get root signal)
     ((None) (variant option/T None))
