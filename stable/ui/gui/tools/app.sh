@@ -8,32 +8,24 @@ case ${1:-check} in
   check|setup|web|build|gtk) ;;
   *) echo 'Usage: bash app.sh [check|setup|web|build|gtk]' >&2; exit 2 ;;
 esac
-mapfile -t pin < <(python3 - <<'PY'
+pin=$(python3 - <<'PY'
 import json, pathlib, re
 lock = json.loads(pathlib.Path("dx.lock").read_text())
 gui = lock["libraries"][lock["roots"]["gui"]]
-if gui["directory"] not in ("pkg/gui", "stable/ui/gui", "incubator/ui/gui"):
-    raise SystemExit("Expected a GUI package directory")
 if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", gui["commit"]):
     raise SystemExit("Expected a pinned GUI package")
-print(gui["repository"])
-print(gui["commit"])
-print(gui["directory"])
+for value in (gui["repository"], gui["commit"], gui.get("directory", ".")):
+    if not value or "\n" in value or "\r" in value:
+        raise SystemExit("Expected one line per package field")
+    print(value)
 PY
 )
-[[ ${#pin[@]} == 3 ]] || exit 1
-source_repo=${pin[0]}
-revision=${pin[1]}
-prefix=
-tree=$revision
-if [[ ${pin[2]} != pkg/gui ]]; then
-  prefix=${pin[2]}/
-  tree=$revision:${pin[2]}
-fi
+{
+  IFS= read -r source_repo
+  IFS= read -r revision
+  IFS= read -r directory
+} <<< "$pin"
 host=_build/gui-host/$revision
-if [[ -x $source_repo/.local/home/.local/bin/dx ]]; then
-  export PATH="$(cd -- "$source_repo" && pwd -P)/.local/home/.local/bin:$PATH"
-fi
 
 case ${1:-check} in
   setup)
@@ -42,8 +34,15 @@ case ${1:-check} in
       mkdir -p _build/gui-host
       stage=$(mktemp -d _build/gui-host/.install.XXXXXX)
       trap 'rm -rf -- "$stage"' EXIT
+      tree=$revision
+      prefix=
+      if [[ $directory != . ]]; then
+        tree=$revision:$directory
+        prefix=$directory/
+      fi
       manifest=$(git -C "$source_repo" show "$revision:${prefix}web/host-files.txt")
-      mapfile -t runtime <<< "$manifest"
+      runtime=()
+      while IFS= read -r file; do runtime+=("$file"); done <<< "$manifest"
       git -C "$source_repo" archive "$tree" -- "${runtime[@]}" |
         tar -xf - -C "$stage"
       mv -nT -- "$stage" "$host"

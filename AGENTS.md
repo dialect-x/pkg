@@ -31,6 +31,8 @@ dx test --markdown stable incubator
 ```
 
 Repeat the stable tests and examples with the released compilers named in [the package guide](README.md#find-a-package).
+For changes to GUI templates or launchers, run `bash stable/ui/gui/tools/test-app.sh` with Git access to Layout.
+It checks a failed install, a retry and a build with the source collection removed.
 Use `dx deps --registry .` with dX v0.16.0 or later to see the paths a consumer can pin.
 Keep new packages outside other library roots because discovery stops at the first declaration.
 Use `dx deps --json DIR` to inspect one library.

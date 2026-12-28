@@ -6,8 +6,8 @@ The program owns the model and decides what each action means.
 
 ## Run a first app
 
-Use the current [dX release](https://github.com/dialect-x/dx), Git, Bash, GNU coreutils, tar and Python 3.
-This version was tested with dX v0.17.0 on Linux.
+Put the [dX launcher](https://github.com/dialect-x/dx) you want to use on `PATH` with Git, Bash, GNU coreutils, tar and Python 3.
+The generator and launcher were tested with dX v0.17.0 on Linux using Bash 3.2 and 5.
 Use a browser with WebAssembly GC support.
 The desktop launcher needs GJS with WebAssembly GC support and GTK 4.
 
@@ -36,6 +36,7 @@ The same project supports these commands.
 
 Keep the six generated files in version control, including `dx.lock` and `.gitignore`.
 Keep the package collection at the relative path recorded in `lib.dx` for setup.
+The generator records the package directory from the checkout, so the same templates work under a different channel or at a repository root.
 The initial fetch and a fresh setup need Git access to the collection and the Layout revision.
 After setup, checking, building and running use the installed files.
 
