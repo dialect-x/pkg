@@ -7,7 +7,7 @@ The containing directory is the path you give `dx fetch`.
 ## Find a package
 
 Use the current dX release to test the [stable packages](stable) together.
-This collection was checked with [dX v0.19.0](https://github.com/dialect-x/dx/releases/tag/v0.19.0).
+This collection was checked with [dX v0.20.0](https://github.com/dialect-x/dx/releases/tag/v0.20.0).
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -80,6 +80,25 @@ Both commands select [Frame](stable/graphics/frame), [SVG](stable/format/svg), [
 GUI depends on Frame through Scene.
 Repeat `--affected` with another package directory to test the combined selection once.
 With v0.18.0, run the [whole collection](#test-the-collection) or pass those four directories to `dx test --workspace .`.
+
+### Choose packages to pin together
+
+With dX v0.20.0 or later, use [`--pin-group`](https://github.com/dialect-x/dx/blob/v0.20.0/docs/spec/dependencies.md#finding-packages-to-pin-together) when preparing a revision for several consumers.
+For example, compare the two selections for [Components](stable/ui/components).
+
+```sh
+dx deps --registry --affected stable/ui/components .
+dx deps --registry --pin-group stable/ui/components .
+```
+
+The first command selects Components and GUI for testing.
+The second follows local dependencies in both directions and finds nine packages.
+For example, GUI also needs Scene, which uses Frame and Layout.
+SVG uses the same pair, so it belongs to that group even though it does not import Components.
+
+The group is a conservative list for the whole checkout.
+An application that pins just Frame and Layout can [update them separately](#update-one-package-at-a-time).
+Adding Scene to that application would tie both packages to Scene’s revision.
 
 ## Try a package
 
@@ -159,16 +178,17 @@ Check that [Layout](stable/graphics/layout) and [Frame](stable/graphics/frame) a
 
 Run `dx fetch`, `dx deps --json` and `dx test panels.test.dx`.
 The report shows both commits in one graph.
-To update Frame again, change only its commit, run `dx fetch` and review `lib.dx` and `dx.lock` together.
+For the next update, [review a proposed lock](#review-a-new-pin-offline) before replacing the accepted one.
 Every reference to the [same package directory](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/dependencies.md#resolving-dependencies) must still agree on one commit.
 
 ### Review a new pin offline
 
-With [dX v0.17.0](https://github.com/dialect-x/dx/releases/tag/v0.17.0) or later, use `dx deps --compare-lock` to see which packages an update affects.
-From the panels project above, save a separate copy of the lock you trust before making an update.
+With [dX v0.20.0](https://github.com/dialect-x/dx/releases/tag/v0.20.0) or later, [prepare a candidate](https://github.com/dialect-x/dx/blob/v0.20.0/docs/spec/dependencies.md#preparing-a-candidate-lock) while keeping `dx.lock` in place.
+Start in the panels project above and save the accepted inputs.
 
 ```sh
 review=$(mktemp -d)
+cp lib.dx "$review/accepted.dx"
 cp dx.lock "$review/accepted.lock"
 ```
 
@@ -176,16 +196,27 @@ Replace only the Frame commit in `lib.dx` with `54c6a478f191478f707d9b81c939229d
 Run the following commands in the same shell.
 
 ```sh
-dx fetch
-dx deps --compare-lock "$review/accepted.lock"
+dx fetch --plan --compare "$review/accepted.dx"
+dx fetch --print-lock > "$review/proposed.lock"
+dx deps --compare-lock dx.lock --candidate "$review/proposed.lock" --files
+cmp dx.lock "$review/accepted.lock"
+```
+
+Only `--print-lock` needs Git.
+The direct plan shows the new Frame commit.
+The lock comparison shows the same digest and no file changes because that revision changed documentation outside Frame.
+Layout stays pinned and `cmp` prints nothing.
+
+After review, accept the proposal and rerun the pixel test offline.
+
+```sh
+dx fetch --accept-lock "$review/proposed.lock"
+cmp dx.lock "$review/proposed.lock"
 dx test panels.test.dx
 ```
 
-Only the fetch needs access to Git.
-The comparison shows two commits for Frame with the same digest and no files added or removed.
-That revision changed documentation outside Frame.
-Layout stays pinned and the pixel test still passes.
-The [shipping example](https://github.com/dialect-x/dx/blob/v0.17.0/docs/guide/package-updates.md) shows how to trace a change inside a dependency and replay the accepted lock in a fresh project.
+If you decline the update, restore `lib.dx` from `$review/accepted.dx` and keep the original lock.
+The [shipping example](https://github.com/dialect-x/dx/blob/v0.20.0/docs/guide/package-updates.md) covers a change inside a dependency and an optional waiting period.
 
 ### Move the reviewed packages offline
 
