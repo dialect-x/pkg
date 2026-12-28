@@ -1,8 +1,9 @@
-# Model Context Protocol metadata and resources
+# Model Context Protocol metadata, resources and tool results
 
 Use `revision` to prepare requests and check responses for the [2026-07-28 MCP revision](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 Use `resource` to exchange a resource URI and [one text item](#reading-one-text-resource).
-Both modules take and return dX values.
+Use `tool` to [exchange tool results](#exchanging-tool-results).
+The modules take and return dX values.
 The caller owns the transport, JSON-RPC envelopes, permissions, timeouts and retry policy.
 
 ## Discovery
@@ -79,6 +80,56 @@ It reports `ExpectedOne` when `contents` is missing, malformed, empty or has sev
 Any `blob` field on a single item gives `Binary`, even alongside text.
 A missing or non-string URI or text gives `InvalidText`.
 
+## Exchanging tool results
+
+A server can offer both a structured value and its JSON text to a client.
+`tool/structured-result` encodes the fallback before constructing the result.
+An invalid JSON number or cycle returns the original `json/WriteError`.
+The structured field keeps the supplied value, so changing an array or object after the call can make it disagree with the text.
+Finish editing the value before calling the builder and leave it unchanged until you send the reply.
+
+```dx
+(import tool)
+(import std/json)
+(import std/text)
+
+(struct/private Score [(points i32/T)] :derive [json/Encode])
+
+(test "the fallback carries the same score"
+  (let value (json/of (new Score 27))
+    (match (tool/structured-result value)
+      ((Ok reply)
+        (match (tool/text-content reply)
+          ((Ok (:array body))
+            (match (json/write value)
+              ((Ok expected) (text/= expected body))
+              (_ false)))
+          (_ false)))
+      (_ false))))
+
+(test "a tool can report failure with one text block"
+  (let reply (tool/text-result "No score" true)
+    (match (json/field reply "isError")
+      ((Some (Bool true))
+        (match (tool/text-content reply)
+          ((Ok (:array "No score")) true)
+          (_ false)))
+      (_ false))))
+```
+
+Both builders set `isError` to false by default.
+For [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content), pass an object as the structured value.
+For [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content), other JSON values are also possible.
+Check the negotiated revision and output schema before sending.
+
+On receipt, check the result type, error flag and any structured value separately.
+`text-content` reads only the `content` array.
+It returns the strings in order, preserving empty blocks and line endings.
+A missing or non-array field returns `MissingContent`.
+A block without type `text` returns `NotText`.
+A text block without a string body returns `InvalidText`.
+Any failure discards the whole selection.
+
 ## Choosing the operation
 
 - `legacy` returns the handshake identifier `2025-11-25`.
@@ -118,4 +169,4 @@ dx test incubator/protocol/mcp/README.md
 ```
 
 Use the [Git pin example](../../../README.md#try-a-package) with the directory `incubator/protocol/mcp`.
-If the dependency is named `protocol`, import `protocol/revision` or `protocol/resource`.
+If the dependency is named `protocol`, import `protocol/revision`, `protocol/resource` or `protocol/tool`.

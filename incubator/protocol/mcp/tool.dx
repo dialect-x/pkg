@@ -1,0 +1,51 @@
+; @module
+; Builds tool result bodies and extracts text content blocks.
+
+(import std/array)
+(import std/json)
+(import std/result)
+(import std/text)
+
+; Distinguishes the content array, block type and text field.
+(enum TextError (MissingContent) (NotText) (InvalidText))
+
+(struct/private TextBlock
+  [(type text/T) (text text/T)]
+  :derive [json/Encode])
+
+(struct/private TextEnvelope
+  [(content (array/T TextBlock)) (isError bool/T)]
+  :derive [json/Encode])
+
+(struct/private StructuredEnvelope
+  [(content (array/T TextBlock)) (isError bool/T) (structuredContent json/T)]
+  :derive [json/Encode])
+
+(fn/private blocks [(body text/T)] (array/T TextBlock)
+  (array/literal _ (new TextBlock "text" body)))
+
+; Builds a result with a single text block and an explicit error flag.
+(fn text-result [(body text/T) (failed bool/T :default false)] json/T
+  (json/of (new TextEnvelope (blocks body) failed)))
+
+; Pairs the original structured value with its JSON text at the time of the call.
+; Leave the value unchanged until the reply has been sent.
+; Check the output schema and negotiated revision before passing a non-object value.
+(fn structured-result [(value json/T) (failed bool/T :default false)] (result/T json/T json/WriteError)
+  (let body (try/result (json/write value))
+    (variant _ Ok (json/of (new StructuredEnvelope (blocks body) failed value)))))
+
+(fn/private content-text [(item json/T)] (result/T text/T TextError)
+  (match (json/field item "type")
+    ((Some (String "text"))
+      (match (json/field item "text")
+        ((Some (String body)) (variant _ Ok body))
+        (_ (raise (variant _ InvalidText)))))
+    (_ (raise (variant _ NotText)))))
+
+; Reads only content and rejects the whole list on the first non-text block.
+; Inspect isError and structuredContent separately before using these strings.
+(fn text-content [(payload json/T)] (result/T (array/T text/T) TextError)
+  (match (json/field payload "content")
+    ((Some (Array items)) (array/try-map items content-text))
+    (_ (raise (variant _ MissingContent)))))
