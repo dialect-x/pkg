@@ -1,7 +1,8 @@
 # Model Context Protocol metadata and resources
 
 Use `revision` to prepare requests and check responses for the [2026-07-28 MCP revision](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
-The module takes and returns dX values.
+Use `resource` to exchange a resource URI and [one text item](#reading-one-text-resource).
+Both modules take and return dX values.
 The caller owns the transport, JSON-RPC envelopes, permissions, timeouts and retry policy.
 
 ## Discovery
@@ -46,7 +47,7 @@ The following test passes a [discovery](https://modelcontextprotocol.io/specific
 ## Reading one text resource
 
 Use `resource/Read` for the parameters of [resources/read](https://modelcontextprotocol.io/specification/2026-07-28/server/resources).
-The caller resolves permissions and checks protocol metadata.
+Check permissions, reject duplicate JSON keys and validate protocol metadata before selecting fields.
 This example exchanges the payloads without a transport.
 
 ```dx
@@ -103,7 +104,7 @@ A missing or non-string URI or text gives `InvalidText`.
   Use `:explicit true` to require an explicit `complete`.
   `capabilities` reads the discovery payload after this check.
 
-The module checks for duplicate names in the objects it inspects.
+The `revision` module checks for duplicate names in the objects it inspects.
 It leaves nested application data untouched.
 Bound the input and validate application-specific fields at the transport boundary.
 

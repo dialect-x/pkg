@@ -1,4 +1,5 @@
 (import resource)
+(import revision)
 (import std/array)
 (import std/json)
 
@@ -24,6 +25,15 @@
 (test "projects one text item without MIME"
   (match (resource/single-text (json/of (new Many (array/literal json/T (json/of (new Item "mem:a" ""))))))
     ((Ok {uri "mem:a" text ""}) true)
+    (_ false)))
+
+(test "the caller sees the returned URI on a cacheable reply"
+  (match (revision/decorate (resource/text-result "mem:other" "text/plain" "λ") "store" "1" true)
+    ((Ok reply)
+      (and (revision/complete reply true :explicit true)
+        (match (resource/single-text reply)
+          ((Ok {uri "mem:other" text "λ"}) true)
+          (_ false))))
     (_ false)))
 
 (test "requires one result when empty"
