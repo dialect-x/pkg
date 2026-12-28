@@ -1,0 +1,47 @@
+; @module
+; Encodes ACP v1 title requests and partial session updates.
+
+(import turn)
+(import std/json)
+(import std/jsonrpc)
+(import std/option)
+(import std/text)
+
+; Requests a new title for a session.
+(struct Rename
+  [(sessionId text/T)
+    (title text/T)]
+  :derive [json/Encode json/Decode])
+
+; Returns the title accepted by the agent, which can normalize the request.
+(struct Title
+  [(title text/T)]
+  :derive [json/Encode json/Decode])
+
+; Describes a session_info_update payload after routing by sessionUpdate.
+; None keeps the old value, Some(None) clears it and Some(Some(value)) sets it.
+(struct Patch
+  [(title (option/T (option/T text/T)) :optional :json/optional)
+    (updatedAt (option/T (option/T text/T)) :optional :json/optional)]
+  :derive [json/Encode json/Decode])
+
+(struct/private Update
+  [(sessionUpdate text/T)
+    (title (option/T (option/T text/T)) :optional :json/optional)
+    (updatedAt (option/T (option/T text/T)) :optional :json/optional)]
+  :derive [json/Encode])
+
+; Builds a session/set_title request.
+(fn rename [(id jsonrpc/Id) (session text/T) (title text/T)] jsonrpc/Request
+  (match (json/of (new Rename session title))
+    ((Object fields)
+      (new jsonrpc/Request
+        {id id
+          method "session/set_title"
+          params (variant _ Named fields)}))
+    (_ (trap))))
+
+; Builds a session_info_update notification.
+(fn notify [(session text/T) (patch Patch)] jsonrpc/Request
+  (turn/update session
+    (new Update "session_info_update" (get patch title) (get patch updatedAt))))

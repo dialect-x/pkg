@@ -1,2 +1,2 @@
 ; Provides ACP session lists and prompt turns for clients and agents.
-(library "acp" (expose turn listing))
+(library "acp" (expose turn listing metadata))
