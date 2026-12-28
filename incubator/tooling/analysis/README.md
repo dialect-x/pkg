@@ -1,9 +1,9 @@
 # Checked local names and calls
 
-The analysis library reads [binding snapshots](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/.claude/skills/dx/references/commands/analysis.md#binding-snapshots) and [call snapshots](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/.claude/skills/dx/references/commands/analysis.md#call-snapshots) from the self-hosted dX compiler.
+The analysis library reads [binding snapshots](https://github.com/dialect-x/dx/blob/v0.16.0/.claude/skills/dx/references/commands/analysis.md#binding-snapshots) and [call snapshots](https://github.com/dialect-x/dx/blob/v0.16.0/.claude/skills/dx/references/commands/analysis.md#call-snapshots) from the self-hosted dX compiler.
 The readers have no compiler imports or host dependencies.
-Use the [development compiler](https://github.com/dialect-x/dx/tree/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6) for this package.
-The call reader needs `vector/try-for-each` and array operations added after dX v0.15.0.
+Use [dX v0.16.0](https://github.com/dialect-x/dx/releases/tag/v0.16.0) or later for this package.
+The call reader uses `vector/try-for-each` and array operations introduced in that release.
 
 ## Finding unread names
 
@@ -47,7 +47,7 @@ example.dx:22..23 warning [unused-local] No read of 'y' in this snapshot.
 ## Checking several files
 
 Run `dx lint --sexp incubator/tooling/analysis/batch.dx incubator/tooling/analysis/lint.dx` to check two entries in order.
-Run `dx lint --sexp incubator/tooling/analysis` to check a [directory tree](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/docs/spec/bindings.md).
+Run `dx lint --sexp incubator/tooling/analysis` to check a [directory tree](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/bindings.md).
 The same batch format applies even when a directory contains only one source file.
 Each successful check writes a single line of the form `(source "PATH" REPORT)`, including clean checks.
 The outer path keeps the exact spelling from the command line.
@@ -62,7 +62,7 @@ Validate each nested report against sources you selected independently of the re
 
 If you expect a complete batch, pass the original array of paths and all output text to `batch/try-reports`.
 It checks record count and order and returns the nested reports in the same order.
-The [unread name script](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/unread.dx) takes its file list from its arguments and checks every revision before writing any output.
+The [unread name script](https://github.com/dialect-x/dx/blob/v0.16.0/support/unread.dx) takes its file list from its arguments and checks every revision before writing any output.
 To see how the batch reader separates the display path from the inner report, run this test.
 
 ```dx
@@ -82,7 +82,7 @@ The lint reader still needs a complete report and the matching source.
 ## Reading lint reports
 
 Use [`lint/try-parse`](lint.dx) with source text and the output of `dx lint --sexp FILE`.
-The [unread name example](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/unread.dx) prints `y` for the example above.
+The [unread name example](https://github.com/dialect-x/dx/blob/v0.16.0/support/unread.dx) prints `y` for the example above.
 
 The reader checks the source revision, the version and shape of the report and the ordered ranges of complete name tokens.
 The reported path is a display label.
@@ -105,7 +105,7 @@ An empty report of warnings means the rule found no unread names in the supplied
 
 ## Reusing a snapshot
 
-Import `binding` and `lint` through a [local library](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/.claude/skills/dx/references/language/namespaces.md#local-libraries).
+Import `binding` and `lint` through a [local library](https://github.com/dialect-x/dx/blob/v0.16.0/.claude/skills/dx/references/language/namespaces.md#local-libraries).
 Pass the source text and compiler output to `binding/try-parse`.
 It verifies the entry digest, exact identifier ranges, unique declarations and read targets.
 Rows may arrive in any order.
@@ -253,14 +253,14 @@ Each first visit to a form costs one unit, including a producer or an unknown ex
 A nonpositive budget leaves every selected input exhausted.
 An input that finishes on the last available visit is complete.
 Unfinished inputs keep all flows found so far.
-See the [flow checker](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/README.md#running-the-flow-rules) for a complete consumer.
+See the [flow checker](https://github.com/dialect-x/dx/blob/v0.16.0/support/README.md#running-the-flow-rules) for a complete consumer.
 
 ## Checking typed annotations
 
 Import `flow` from this library.
 Pass `(flow/try-prepare facts annotations)` the parsed call snapshot and a function from `call/Declaration` to `(result/T (array/T flow/Annotation) text/T)`.
 Each referenced declaration is queried once, including when reached through several immutable aliases.
-The [tag reader](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/flow-tag.dx) is one such provider.
+The [tag reader](https://github.com/dialect-x/dx/blob/v0.16.0/support/flow-tag.dx) is one such provider.
 A tool can also supply annotations directly from its own metadata.
 
 | Annotation | Meaning |
@@ -282,7 +282,7 @@ Treat a report with unknown or exhausted inputs as incomplete even when it has n
 
 Start with a receiving argument and a question about the value it receives.
 For example, a duration rule asks whether a function expecting seconds can receive a value labeled in milliseconds.
-Use the [unit checker](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/README.md#checking-unit-annotations) as a runnable example and [flow.dx](flow.dx) as a reference for the steps below.
+Use the [unit checker](https://github.com/dialect-x/dx/blob/v0.16.0/support/README.md#checking-unit-annotations) as a runnable example and [flow.dx](flow.dx) as a reference for the steps below.
 
 1. Parse one `dx calls --bindings` snapshot with `call/try-parse` and reuse `call/index` across rules.
    Rebuild models when a source revision changes, even if only a comment changed.
@@ -298,7 +298,7 @@ For a regression test, bind a millisecond result to `elapsed` and pass `(if fast
 Expect a warning through the first branch and an unknown input through the second because the analysis has no rule for arithmetic.
 Changing the expected unit to milliseconds should clear only the warning.
 Also try two calls to the same forwarding helper with different units to catch paths that cross between invocations.
-See the [flow tests](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/flow-lint.test.dx) for snapshot fixtures and assertions.
+See the [flow tests](https://github.com/dialect-x/dx/blob/v0.16.0/support/flow-lint.test.dx) for snapshot fixtures and assertions.
 
 ## Reading combined lint reports
 
@@ -316,7 +316,7 @@ Pass `:rule (variant _ Some (variant _ Unit))` or select `Encoding` to run just 
 Use `(diagnostic/try-parse sources wire)` to read a report against a map from source paths to current text.
 Supply the entry and all referenced files, since a dependency edit can invalidate a finding without moving its spans.
 
-The [unit example](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/README.md#checking-unit-annotations) produces this report with `--sexp --rule unit`.
+The [unit example](https://github.com/dialect-x/dx/blob/v0.16.0/support/README.md#checking-unit-annotations) produces this report with `--sexp --rule unit`.
 
 ```lisp
 (diagnostics 1

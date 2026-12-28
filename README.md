@@ -6,7 +6,7 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-Browse [stable](stable) for packages tested with dX v0.15.0 or [incubator](incubator) for new APIs and packages that may need a development compiler.
+Browse [stable](stable) for packages tested with dX v0.15.0 and v0.16.0 or [incubator](incubator) for new APIs and packages that may need a development compiler.
 The next directory groups related work so you can test a whole subject or a single package.
 
 | Subject | Stable | Incubator |
@@ -20,7 +20,7 @@ The next directory groups related work so you can test a whole subject or a sing
 
 ### List packages offline
 
-With the [development compiler](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#discovering-packages), run these commands from the repository root.
+With [dX v0.16.0 or later](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/dependencies.md#discovering-packages), run these commands from the repository root.
 
 ```sh
 dx deps --registry .
@@ -71,6 +71,50 @@ Run `dx fetch` and `dx test boxes.test.dx`.
 Commit `lib.dx` and `dx.lock` together.
 Use `dx fetch --locked` in a fresh checkout.
 Tests and builds can then run offline.
+
+### Update one package at a time
+
+With [dX v0.16.0](https://github.com/dialect-x/dx/releases/tag/v0.16.0) or later, the root project can pin independent package directories at different commits.
+For example, keep Layout at its first stable revision and take the Frame update with the new batch tests.
+In an empty directory, save this as `lib.dx`.
+
+```lisp
+(library "panels"
+  (depend ui
+    (git "https://github.com/dialect-x/pkg.git" "a8cb7a260794f4b4ff5f73a49b34f88fa9ff0df469868c7f29ce4dfb05c9b04c"
+      "stable/graphics/layout"))
+  (depend draw
+    (git "https://github.com/dialect-x/pkg.git" "d39f30857b2476bcd6c2e4a7d409b6a555d2697cfd126ff0fa9eb5506faad2a3"
+      "stable/graphics/frame")))
+```
+
+Save the following test as `panels.test.dx`.
+A seven-pixel row split between two equal tracks gives three pixels to the first panel and four to the second.
+Check that [Layout](stable/graphics/layout) and [Frame](stable/graphics/frame) agree on the boundary used for drawing and hit testing.
+
+```lisp
+(import ui/layout :as l)
+(import draw/canvas)
+(import draw/rectangle)
+(import std/array)
+
+(test "the first painted pixel belongs to the right panel"
+  (let/* [
+    (tracks (array/literal _ (l/share 1) (l/share 1)))
+    (panels (l/stack (new l/Box 0 0 7 3) true tracks 0))
+    (grid (canvas/create 2 1 7 3))
+    (_ (canvas/fill grid 1 0 1 1 (rectangle/rgba 0 90 170 255)))]
+    (match (canvas/rectangles grid)
+      ((:array {x first y 0 width 4 height 3})
+        (and (= first 3) (! (l/contains (array/get panels 0) first 0))
+          (l/contains (array/get panels 1) first 0)))
+      (_ false))))
+```
+
+Run `dx fetch`, `dx deps --json` and `dx test panels.test.dx`.
+The report shows both commits in one graph.
+To update Frame again, change only its commit, run `dx fetch` and review `lib.dx` and `dx.lock` together.
+Every reference to the [same package directory](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/dependencies.md#resolving-dependencies) must still agree on one commit.
 
 ## Add a package
 

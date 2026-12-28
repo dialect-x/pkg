@@ -1,6 +1,6 @@
 # Technical analysis
 
-Declare a [dependency](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/../README.md#try-a-package) named `ta` to import `ta/bar`, `ta/tape`, `ta/series`, `ta/crossing` or `ta/indicator`.
+Declare a [dependency](../../../README.md#try-a-package) named `ta` to import `ta/bar`, `ta/tape`, `ta/series`, `ta/crossing` or `ta/indicator`.
 
 ## One-minute bars
 
@@ -241,4 +241,4 @@ It requires a Wasm runtime with GC, SIMD and tail calls.
 
 The adapter copies the input into one temporary WasmGC array and copies the valid output prefix back.
 Use the dX API for repeated calculations over resident arrays.
-See the [benchmark](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/bench/simd.md#paired-indicators) and [independent checks](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/verify/indicators.md).
+See the [benchmark](https://github.com/dialect-x/dx/blob/v0.16.0/bench/simd.md#paired-indicators) and [independent checks](https://github.com/dialect-x/dx/blob/v0.16.0/verify/indicators.md).

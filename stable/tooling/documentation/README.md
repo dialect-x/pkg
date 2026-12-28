@@ -1,7 +1,7 @@
 # Documentation source reader
 
 Expose this directory as a local library with `(depend doc (path "../documentation"))` in a sibling project's `lib.dx`.
-For Markdown blocks and fenced source ranges, use [`std/markdown`](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/.claude/skills/dx/references/standard-library/markdown.md).
+For Markdown blocks and fenced source ranges, use [`std/markdown`](https://github.com/dialect-x/dx/blob/v0.16.0/.claude/skills/dx/references/standard-library/markdown.md).
 Use `doc/tag` to inspect documentation tags and `doc/declaration` to extract public signatures.
 
 - `check/inspect-source` returns the optional header issue and an entry for every checked public form.
@@ -11,17 +11,17 @@ Use `doc/tag` to inspect documentation tags and `doc/declaration` to extract pub
   Each entry retains zero-based UTF-16 offsets for the opening delimiter and name token, one-based declaration and comment lines, leading Markdown and tail text.
   Function signatures omit the body and opaque types show only their kind and name.
   The reader uses source syntax and does not perform a visibility or type check.
-- `comment/for-each-public` in [`std/comment`](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/std/comment.dx) visits the complete form, name token and visible signature fields in source order.
+- `comment/for-each-public` in [`std/comment`](https://github.com/dialect-x/dx/blob/v0.16.0/std/comment.dx) visits the complete form, name token and visible signature fields in source order.
   The token and field offsets refer to the original source so a reader can filter by name or Markdown before formatting the signature.
   Use `comment/compact-fields` to join the fields as in `dx help`, without the outer parentheses.
 - `location/create` starts a line counter for one source.
   Pass nondecreasing UTF-16 offsets to `location/offset` to count preceding line endings, treating CRLF as a single break.
-- `formatter/format-examples` in [`std/formatter`](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/std/formatter.dx) formats only closed `dx` and `lisp` bodies.
+- `formatter/format-examples` in [`std/formatter`](https://github.com/dialect-x/dx/blob/v0.16.0/std/formatter.dx) formats only closed `dx` and `lisp` bodies.
   It accepts incomplete code fragments and preserves prose, fence markers and other languages.
 - `tag/collect` reads a Markdown body such as the `markdown` field of a `comment/Block`.
   It reports tags at the start of prose lines, including unknown names.
   The value excludes the name and one separator.
-- `comment/examples` in [`std/comment`](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/std/comment.dx) reads an entire dX source file.
+- `comment/examples` in [`std/comment`](https://github.com/dialect-x/dx/blob/v0.16.0/std/comment.dx) reads an entire dX source file.
   It returns half-open line ranges for closed `dx` fences immediately following a standalone `@example` in a module or leading declaration comment.
   Slice the original lines to retain indentation and source coordinates.
 - `comment/maybe-example-source` exposes these examples in the original module by replacing each leading semicolon with a space and normalizing line endings to LF.
@@ -40,7 +40,7 @@ Use `doc/tag` to inspect documentation tags and `doc/declaration` to extract pub
       (_ false))))
 ```
 
-Use `(import doc/link)` in a [separate project](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/../README.md#try-a-package) with the prefix `doc`.
+Use `(import doc/link)` in a [separate project](../../../README.md#try-a-package) with the prefix `doc`.
 
 Use [`link/outline`](link.dx) to list headings in source order.
 Each entry carries its one-based line, zero-based UTF-16 start, level, title and unique fragment without the leading `#`.
@@ -56,7 +56,7 @@ The optional `:within` fragment limits the search to one section, including the 
 The search keeps the original lines and suffixes, so a match for a duplicate heading still points to the right section.
 An unknown section returns `None` and a search with no matches returns `Some` with an empty array.
 
-Pass a source string and a fragment to `link/section` to read the [original Markdown](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/README.md#reading-one-markdown-section).
+Pass a source string and a fragment to `link/section` to read the [original Markdown](https://github.com/dialect-x/dx/blob/v0.16.0/support/README.md#reading-one-markdown-section).
 The result starts at the beginning of the heading line and stops before the next heading at the same level or closer to the root.
 It includes intervening blank lines and preserves a missing final newline.
 An unknown fragment returns `None`.
@@ -70,13 +70,13 @@ Code spans can appear inside a label.
 Fences, code spans and external URLs contribute no links.
 The `image` field distinguishes image destinations from links that a reader can follow.
 
-Use `link/read-with` when the page has a different base, such as a [release page](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/docs/spec/self-checks.md).
+Use `link/read-with` when the page has a different base, such as a [release page](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/self-checks.md).
 The resolver receives each destination without its fragment and returns `Some` with a local path or `None` to skip the destination.
 Each result keeps the original destination and line for diagnostics.
 
 Use [`navigation/depths`](navigation.dx) to measure the shortest route from an index to each reachable page.
 Supply a reader that returns a parsed page and a resolver that maps a path to a canonical page name or `None`.
-The [link checker](https://github.com/dialect-x/dx/blob/95d2a8b4486b7c888571ee376ce3112c510515c5804af592e369db1a1e991ae6/pkg/check-links.dx) resolves directories through their `README.md` and ignores destinations outside its inventory.
+The [link checker](https://github.com/dialect-x/dx/blob/v0.16.0/support/check-links.dx) resolves directories through their `README.md` and ignores destinations outside its inventory.
 
 For plain ATX headings the reader lowercases the text, keeps letters, decimal digits, hyphens and underscores and replaces spaces with hyphens.
 Repeated IDs receive the first unused numeric suffix starting at `-1`.

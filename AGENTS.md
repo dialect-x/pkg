@@ -21,7 +21,7 @@ Never overwrite unknown local files.
 ## Verification
 
 Run the affected package first.
-With the development compiler on `PATH`, run these checks from the repository root before integrating.
+With dX v0.16.0 or a development compiler on `PATH`, run these checks from the repository root before integrating.
 
 ```sh
 dx fmt --check .
@@ -29,8 +29,8 @@ dx test stable incubator
 dx test --markdown stable incubator
 ```
 
-Repeat the stable tests and examples with the released compiler named in [the package guide](README.md#find-a-package).
-Use `dx deps --registry .` with the development compiler to see the paths a consumer can pin.
+Repeat the stable tests and examples with the released compilers named in [the package guide](README.md#find-a-package).
+Use `dx deps --registry .` with dX v0.16.0 or later to see the paths a consumer can pin.
 Keep new packages outside other library roots because discovery stops at the first declaration.
 Use `dx deps --json DIR` to inspect one library.
 Run `dx fetch` in a separate consumer with a full Git pin, then `dx fetch --locked` in a fresh copy with its lock.
@@ -38,5 +38,6 @@ Verify the intended public imports with `dx test` after disconnecting the origin
 Use a unique temporary directory and an absolute `DX_CACHE_DIR` for disposable builds.
 
 Move the complete package when promoting it and update links and consumer examples together.
+After a move between repositories, keep links within this collection relative and check external paths and heading fragments against the exact revision they name.
 Check incoming changes before pushing to a shared branch.
 Keep local notes and generated builds out of commits.
