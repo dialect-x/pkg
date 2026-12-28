@@ -41,6 +41,20 @@ The v0.15.0 release can inspect a single library with `dx deps --json DIR`.
 The table above highlights the subjects.
 The declarations are the package list, so adding a library needs no central index.
 
+### Search across subjects
+
+With a development build of [dX that supports `--subject`](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#finding-a-package-by-subject), search from the collection root.
+
+```sh
+dx deps --registry --subject ui .
+dx deps --json --registry --subject graphics .
+```
+
+Both searches list [Scene](stable/ui/scene) at `stable/ui/scene` and [SVG](stable/format/svg) at `stable/format/svg`.
+Use those exact directories in a [project that combines them](stable/ui#use-two-packages-together).
+The command matches parent directory names and optional `@subject` lines in a library header.
+Earlier dX releases ignore the header labels when listing packages.
+
 ## Try a package
 
 With [dX](https://github.com/dialect-x/dx) on your path, run the package tests and its README example from this checkout.
@@ -167,6 +181,8 @@ Use `dx deps --workspace . --json stable/ui/gui` to see which packages a GUI cli
 Start in `incubator/<subject>/<name>/` with a library declaration, source, tests and a README with a runnable example.
 Use an issue for a proposal that has no implementation yet.
 Choose a short lowercase subject and reuse an existing one where possible.
+When another subject helps readers find the package, add a label in the [module header](stable/format/svg/lib.dx) and leave an empty line before the declaration comment.
+Keep one library directory and use it for every consumer.
 Check [the contributor guide](AGENTS.md) before opening a pull request.
 
 A move to `stable` follows a successful test on the released compiler and a check from an independent consumer.

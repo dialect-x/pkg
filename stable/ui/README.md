@@ -2,6 +2,7 @@
 
 Choose the smallest library that owns the operation you need.
 Each link below leads to its source, tests and a runnable example.
+A [search for the `ui` subject](../../README.md#search-across-subjects) also finds Color and SVG outside this directory.
 
 | Task | Directory under `stable/` | Modules |
 | --- | --- | --- |

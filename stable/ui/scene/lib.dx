@@ -1,2 +1,5 @@
+; @module
+; @subject graphics
+
 ; Provides interactive scenes, canvas coordinates and playback.
 (library "scene" (depend ui (path "../../graphics/layout")) (depend pixels (path "../../graphics/frame")) (expose scene canvas timeline))
