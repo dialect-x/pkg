@@ -63,7 +63,7 @@ function create(role, tag, send, upload) {
     box.autocomplete = 'off'
     box.addEventListener('compositionstart', () => { part.composing = true })
     const edit = () => {
-      if (!part.composing && part.model.text !== box.value) send('edit', box.value)
+      if (!part.composing && !part.model.readOnly && part.model.text !== box.value) send('edit', box.value)
     }
     box.addEventListener('compositionend', () => { part.composing = false; edit() })
     box.addEventListener('input', event => { if (!event.isComposing) edit() })
@@ -123,6 +123,7 @@ function sync(part, node) {
   if (role === 'meter') {
     if (box.value !== node.percent || !box.hasAttribute('value')) box.value = node.percent
   } else if (isText(role)) {
+    if (box.readOnly !== node.readOnly) box.readOnly = node.readOnly
     attribute(box, 'aria-invalid', node.feedback === 'error' ? 'true' : null)
     if (box.placeholder !== node.hint) box.placeholder = node.hint
     if (!part.composing && box.value !== text) {
@@ -235,7 +236,7 @@ function surface(root, route, upload, modal = false) {
       const {key, role} = node
       const tag = labels.has(key) ? 'label' : tags[role]
       let part = items.get(key)
-      if (part?.role !== role || part.box.localName !== tag) {
+      if (part?.role !== role || part.box.localName !== tag || part.model.readOnly !== node.readOnly) {
         part?.reader?.dispose()
         part?.scene?.dispose()
         part?.slider?.dispose()
@@ -365,7 +366,15 @@ export function mount(root, api, options = {}) {
     }
   }
 
-  const driver = new Driver(new Program(api, root.clientWidth, root.clientHeight), {
+  // The page can scroll. A modal has to fit in the viewport, including
+  // the border and margin reserved by .gui-dialog.
+  const dimensions = () => {
+    const w = root.clientWidth, h = root.clientHeight
+    const dw = Math.max(1, document.documentElement.clientWidth - 8)
+    const dh = Math.max(1, document.documentElement.clientHeight - 8)
+    return [w, h, dw < w ? dw : -1, dh < h ? dh : -1]
+  }
+  const driver = new Driver(new Program(api, ...dimensions()), {
     clock: () => performance.now(),
     animate(callback) {
       const id = requestAnimationFrame(callback)
@@ -378,16 +387,19 @@ export function mount(root, api, options = {}) {
     ...options,
     paint,
   })
-  const resize = new ResizeObserver(() => driver.resize(root.clientWidth, root.clientHeight))
+  const fit = () => driver.resize(...dimensions())
+  const resize = new ResizeObserver(fit)
   driver.start()
   const gamepad = connectGamepad(driver, options.gamepad,
     () => (overlay?.panel ?? page).padTarget(overlay?.key ?? -1))
   resize.observe(root)
+  window.addEventListener('resize', fit)
   return {
     driver,
     dispose() {
       gamepad?.dispose()
       resize.disconnect()
+      window.removeEventListener('resize', fit)
       driver.dispose()
       if (overlay) close()
       page.dispose()

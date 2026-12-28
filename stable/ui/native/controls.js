@@ -122,7 +122,7 @@ function create(node, send, root, upload, refresh) {
         refresh?.()
       }
       if (node.role === 'editor') {
-        slot.editor = editor(send, preedit)
+        slot.editor = editor(send, preedit, node.readOnly)
         w = slot.editor.widget
       } else {
         w = new Gtk.Entry()
@@ -372,6 +372,7 @@ function surface(route, upload, refresh, modal = false) {
       for (const n of nodes) {
         let slot = items.get(n.key)
         if (!slot || slot.node.role !== n.role || slot.node.selectable !== n.selectable ||
+            slot.node.readOnly !== n.readOnly ||
             (n.role === 'label' && labelRole(n) !== labelRole(slot.node))) {
           if (slot) release(slot)
           slot = create(n, (type, value) => {

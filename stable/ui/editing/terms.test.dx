@@ -1,0 +1,32 @@
+(import terms)
+(import std/array)
+(import std/text)
+
+(test "fold before removing repeated words, even when they are far apart"
+  (let words (terms/parse " Straße\tBlue\nSTRASSE blue  Moss  moss ")
+    (text/= (text/join words ",") "strasse,blue,moss")))
+
+(test "match all words in any order across fields without joining a field boundary"
+  (let line (terms/row 2 (lambda [i] (if (= i 0) "Otter Street" "Blue Straße")))
+    (and (terms/matches line (terms/parse "STRASSE  otter\nblue"))
+      (terms/matches line (terms/parse "  \t "))
+      (! (terms/matches line (terms/parse "streetblue")))
+      (! (terms/matches line (terms/parse "otter missing"))))))
+
+(test "an empty row accepts only an empty search"
+  (let line (terms/row 0 (lambda [_] (trap)))
+    (and (terms/matches line (terms/parse "")) (! (terms/matches line (terms/parse "x"))))))
+
+(test "sparse fields keep their boundaries, whitespace and final word"
+  (let line (terms/row 64 (lambda [i] (if (= i 1) "Moss" (if (= i 63) " Straße" ""))))
+    (and (terms/matches line (terms/parse "strasse moss"))
+      (terms/matches line (array/literal _ " strasse"))
+      (! (terms/matches line (array/literal _ "moss strasse"))))))
+
+(test "an empty field still contains the empty string"
+  (let/* [
+    (line (terms/row 64 (lambda [_] "")))
+    (empty (array/literal _ ""))]
+    (and (terms/matches line empty)
+      (! (terms/matches line (terms/parse "x")))
+      (! (terms/matches (terms/row -1 (lambda [_] (trap))) empty)))))

@@ -1,2 +1,2 @@
 ; Provides text selection, comparison, search and replacement.
-(library "editing" (expose prose find))
+(library "editing" (expose prose find terms))

@@ -11,12 +11,13 @@
 ; The application and its retained snapshots are values.
 (struct/private (Session M A) [
   (mut app (p/T M A)) (mut width i32/T) (mut height i32/T)
+  (mut dialog-width i32/T) (mut dialog-height i32/T)
   (mut frame (result/T (v/Frame A) v/Error))])
 
 ; Hides checked application callbacks behind an opaque session handle.
 ; Keep checked application callbacks inside the session.
 (struct/opaque T [
-  (resize (-> i32/T i32/T bool/T))
+  (resize (-> i32/T i32/T i32/T i32/T bool/T))
   (send (-> i32/T v/Event bool/T))
   (advance (-> i64/T bool/T))
   (animating (-> bool/T))
@@ -32,26 +33,32 @@
 
 (fn/private (redraw M A) [(s (Session M A))] bool/T :effects []
   (do
-    (set s frame (p/frame (get s app) (get s width) (get s height)))
+    (set s frame (p/frame (get s app) (get s width) (get s height)
+      :dialog-width (get s dialog-width) :dialog-height (get s dialog-height)))
     true))
 
 (fn/private (interrupt M A) [(state (r/State M A)) (events (array/T A)) (at i32/T)] (r/State M A) :effects []
   (if (= at (array/length events)) state
     (interrupt (r/send state (array/get events at)) events (+ at 1))))
 
-(fn/private (size M A) [(s (Session M A)) (w i32/T) (h i32/T)] bool/T :effects []
-  (if (and (= (get s width) w) (= (get s height) h)) false
-    (let/* [
-      (app (get s app))
-      (next (p/frame app w h))
-      (after (match next ((Ok frame) (get frame nodes)) (_ (array/literal _))))
-      (events (match (get s frame) ((Ok frame) (v/interrupt frame after)) (_ (array/literal _))))]
-      (do
-        (set s width w)
-        (set s height h)
-        (if (> (array/length events) 0)
-          (do (set s app (with app {state (interrupt (get app state) events 0)})) (redraw s))
-          (do (set s frame next) true))))))
+(fn/private (size M A) [(s (Session M A)) (w i32/T) (h i32/T) (dw i32/T) (dh i32/T)] bool/T :effects []
+  (let page (or (!= (get s width) w) (!= (get s height) h))
+    (if (and (! page) (= (get s dialog-width) dw) (= (get s dialog-height) dh)) false
+      (let/* [
+        (app (get s app))
+        (next (p/frame app w h :dialog-width dw :dialog-height dh))
+        (after (match next ((Ok frame) (get frame nodes)) (_ (array/literal _))))
+        (events (match (get s frame)
+          ((Ok frame) :when (or page (option/is-some (get frame dialog))) (v/interrupt frame after))
+          (_ (array/literal _))))]
+        (do
+          (set s width w)
+          (set s height h)
+          (set s dialog-width dw)
+          (set s dialog-height dh)
+          (if (> (array/length events) 0)
+            (do (set s app (with app {state (interrupt (get app state) events 0)})) (redraw s))
+            (do (set s frame next) true)))))))
 
 (fn/private (route M A) [(s (Session M A)) (key i32/T) (event v/Event)] bool/T :effects []
   (match (get s frame)
@@ -97,9 +104,9 @@
 
 ; Keeps the frame in dX so event delivery always uses the latest bindings.
 (fn (create M A) [(app (p/T M A)) (w i32/T) (h i32/T)] T :effects []
-  (let s (new Session app w h (p/frame app w h))
+  (let s (new Session app w h -1 -1 (p/frame app w h))
     (new T
-      (lambda [width height] (size s width height))
+      (lambda [width height dw dh] (size s width height dw dh))
       (lambda [key event] (route s key event))
       (lambda [now] (tick s now))
       (lambda [] (option/is-some (p/animation (get s app))))
@@ -123,7 +130,10 @@
         (_ ""))))))
 
 ; Changes surface dimensions, returning true when a frame is available.
-(fn resize [(app T) (w i32/T) (h i32/T)] bool/T (apply (get app resize) w h))
+; Omit the dialog limits to offer the whole surface on the next frame.
+(fn resize [(app T) (w i32/T) (h i32/T)
+  (dialog-width i32/T :default -1) (dialog-height i32/T :default -1)] bool/T
+  (apply (get app resize) w h dialog-width dialog-height))
 
 ; Routes an input event to an enabled control.
 (fn send [(app T) (key i32/T) (event v/Event)] bool/T (apply (get app send) key event))

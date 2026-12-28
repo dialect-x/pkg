@@ -1,0 +1,32 @@
+(import std/array)
+(import std/iter)
+(import std/text)
+(import std/unicode)
+
+; Stores the folded fields of one immutable entry for repeated queries.
+(struct/opaque Row [(fields (array/T text/T))])
+
+; Returns distinct case-folded words in order of first occurrence.
+(fn parse [(query text/T)] (array/T text/T) :effects []
+  (let words (iter/map (text/words (unicode/fold-case query)) (lambda [piece] (get piece value)))
+    (array/of-iter (iter/distinct words))))
+
+; Empty fields cannot contain a parsed word. Keep one slot for an all-empty
+; record so callers testing a literal empty string can still tell it from no fields.
+(fn/private fold [(out (array/T text/T)) (field (-> i32/T text/T :effects [])) (at i32/T) (used i32/T)] (array/T text/T)
+  (if (= at (array/length out))
+    (if (= used at) out
+      (match (array/slice out 0 (if (= used 0) 1 used)) ((Some fields) fields) (_ (trap))))
+    (let value (field at)
+      (if (text/= value "") (fold out field (+ at 1) used)
+        (do (array/set out used (unicode/fold-case value))
+          (fold out field (+ at 1) (+ used 1)))))))
+
+; Reads each field once and preserves the boundaries between them.
+(fn row [(count i32/T) (field (-> i32/T text/T :effects []))] Row :effects []
+  (new Row (fold (array/repeat "" (if (< count 0) 0 count)) field 0 0)))
+
+; Requires each query term to appear in some field, in any order.
+(fn matches [(entry Row) (words (array/T text/T))] bool/T :effects []
+  (array/all words (lambda [word]
+    (array/any (get entry fields) (lambda [value] (text/contains value word))))))

@@ -44,7 +44,7 @@
   (scale (option/T d/Info) :default (variant _ None)) (shortcut text/T :default "")
   (scene (option/T sc/View) :default (variant _ None)) (checker bool/T :default false)
   (canvas (option/T c/Info) :default (variant _ None))
-  (selection (option/T prose/Range) :default (variant _ None))
+  (selection (option/T prose/Range) :default (variant _ None)) (read-only bool/T :default false)
   (tabs (option/T tab/View) :default (variant _ None)) (panel i32/T :default -1)
   (horizontal bool/T :default false) (controls i32/T :default -1)
   (accept Format :default (variant _ Plain))])
@@ -60,6 +60,7 @@
   (Inspect sc/View (-> i32/T A :effects []))
   (Canvas (-> Event (option/T A) :effects []))
   (Select (-> tab/Event (option/T A) :effects []))
+  (Read (option/T A))
   (Change (-> text/T A :effects []) (option/T A) (option/T A)))
 
 ; Couples a presentation with its typed messages.
@@ -177,6 +178,28 @@
 (fn normalize-lines [(value text/T)] text/T :effects []
   (if (text/contains value "\r") (text/replace (text/replace value "\r\n" "\n") "\r" "\n") value))
 
+(fn/private (multiline A) [(key i32/T) (name text/T) (value text/T) (binding (Binding A))
+  (disabled bool/T) (focus bool/T) (focus-id i32/T) (selection (option/T prose/Range))
+  (label-key i32/T) (error-key i32/T)] (T A) :effects []
+  (let/* [
+    (body (normalize-lines value))
+    (range (match selection
+      ((Some r) :when (and (! disabled) (prose/valid body r)) selection)
+      (_ (variant option/T None))))]
+    (leaf key (new Info {role (variant Role Editor) tone (variant Tone Normal) name name text body
+      read-only (match binding ((Read _) true) (_ false))
+      label-key label-key error-key error-key disabled disabled selection range
+      focus (or focus (option/is-some range)) focus-id focus-id
+      feedback (if (>= error-key 0) (variant Feedback Error) (variant Feedback Neutral))}) binding)))
+
+; Displays selectable plain text with native scrolling and copying.
+; Uses the same newline normalization and focus requests as editor.
+; Declines edits at dispatch, including events sent directly by a host.
+(fn (reader A) [(key i32/T) (name text/T) (value text/T)
+  (focus bool/T :default false) (focus-id i32/T :default 0) (escape (option/T A) :optional)
+  (selection (option/T prose/Range) :default (variant _ None)) (label-key i32/T :default -1)] (T A) :effects []
+  (multiline key name value (variant Binding Read escape) false focus focus-id selection label-key -1))
+
 ; Creates a wrapping plain-text editor.
 ; Enter inserts a newline.
 ; Tab leaves the editor.
@@ -187,16 +210,9 @@
   (disabled bool/T :default false) (focus bool/T :default false) (focus-id i32/T :default 0) (escape (option/T A) :optional)
   (selection (option/T prose/Range) :default (variant _ None))
   (label-key i32/T :default -1) (error-key i32/T :default -1)] (T A) :effects []
-  (let/* [
-    (body (normalize-lines value))
-    (range (match selection
-      ((Some r) :when (and (! disabled) (prose/valid body r)) selection)
-      (_ (variant option/T None))))]
-    (leaf key (new Info {role (variant Role Editor) tone (variant Tone Normal) name name text body
-      label-key label-key error-key error-key disabled disabled selection range
-      focus (or focus (option/is-some range)) focus-id focus-id
-      feedback (if (>= error-key 0) (variant Feedback Error) (variant Feedback Neutral))})
-      (variant Binding Change (lambda [s] (edit (normalize-lines s))) (variant option/T None) escape))))
+  (multiline key name value
+    (variant Binding Change (lambda [s] (edit (normalize-lines s))) (variant option/T None) escape)
+    disabled focus focus-id selection label-key error-key))
 
 ; Shows progress as an integer percentage.
 (fn (meter A) [(key i32/T) (name text/T) (percent i32/T)] (T A) :effects []
@@ -260,17 +276,19 @@
 ; The row builder can resolve any valid absolute index.
 ; Reserve a taller pitch for stacked details.
 ; A pick can open the selected item immediately while arrow keys continue to browse without leaving the list.
+; Enable reselect to confirm a provisional selection when the user picks the highlighted row.
 (fn (listbox A) [(key i32/T) (name text/T) (count i32/T) (pitch i32/T)
   (cursor lb/Cursor) (make (-> i32/T lb/Item :effects [])) (change (-> lb/Change A :effects []))
   (disabled bool/T :default false) (focus bool/T :default false) (focus-id i32/T :default 0)
-  (stacked bool/T :default false) (open-on-pick bool/T :default false) (follow bool/T :default false)] (T A) :effects []
+  (stacked bool/T :default false) (open-on-pick bool/T :default false) (follow bool/T :default false)
+  (reselect bool/T :default false)] (T A) :effects []
   (fit (lambda [_ height]
     (let data (lb/window count pitch height cursor make :follow follow)
       (leaf key (new Info {role (variant Role Listbox) tone (if stacked (variant Tone Stacked) (variant Tone Normal))
         name name text "" disabled disabled focus focus focus-id focus-id listing data})
         (match data
           ((Some view) (variant Binding Browse (lambda [event]
-            (option/map (lb/respond view make event :open-on-pick open-on-pick) change))))
+            (option/map (lb/respond view make event :open-on-pick open-on-pick :reselect reselect) change))))
           (_ (variant Binding None))))))))
 
 ; Reserves a fixed number of logical pixels on the main axis.
@@ -362,6 +380,7 @@
     ((Inspect f pick) (variant Binding Inspect f (lambda [id] (wrap (pick id)))))
     ((Canvas route) (variant Binding Canvas (lambda [event] (option/map (route event) wrap))))
     ((Select route) (variant Binding Select (lambda [event] (option/map (route event) wrap))))
+    ((Read escape) (variant Binding Read (option/map escape wrap)))
     ((Change edit submit escape)
       (variant Binding Change (lambda [s] (wrap (edit s))) (option/map submit wrap) (option/map escape wrap)))))
 
@@ -439,6 +458,13 @@
     ((Some (Export render)) (variant option/T Some (render)))
     (_ (variant option/T None))))
 
+(fn/private (cancel A) [(frame (Frame A)) (escape (option/T A))] (option/T A) :effects []
+  (match escape
+    ((Some _) escape)
+    (_ (match (get frame dialog)
+      ((Some w) (dispatch frame (get w dismiss) (variant Event Invoke "Escape")))
+      (_ (variant option/T None))))))
+
 ; Resolves against the current frame.
 ; Misrouted and stale events have no effect.
 (fn (dispatch A) [(frame (Frame A)) (key i32/T) (event Event)] (option/T A) :effects []
@@ -465,15 +491,13 @@
       (match event ((Slide action) (route action)) (_ (variant option/T None))))
     ((Some (Inspect f pick)) (inspect f pick event))
     ((Some (Canvas route)) (route event))
+    ((Some (Read escape))
+      (match event ((Escape) (cancel frame escape)) (_ (variant option/T None))))
     ((Some (Change edit submit escape))
       (match event
         ((Edit value) (variant option/T Some (edit value)))
         ((Submit) submit)
-        ((Escape) (match escape
-          ((Some _) escape)
-          (_ (match (get frame dialog)
-            ((Some w) (dispatch frame (get w dismiss) (variant Event Invoke "Escape")))
-            (_ (variant option/T None))))))
+        ((Escape) (cancel frame escape))
         (_ (variant option/T None))))
     (_ (variant option/T None))))
 

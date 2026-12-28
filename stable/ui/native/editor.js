@@ -15,9 +15,9 @@ function offsets(text, {start, end}) {
 
 // The text view owns its selection and undo stack. Only replace its buffer
 // when the application supplies a different document or restores a value.
-export function editor(send, preedit) {
+export function editor(send, preedit, readOnly = false) {
   const widget = new Gtk.TextView({
-    wrap_mode:Gtk.WrapMode.WORD_CHAR, accepts_tab:false,
+    wrap_mode:Gtk.WrapMode.WORD_CHAR, accepts_tab:false, editable:!readOnly,
     left_margin:10, right_margin:10, top_margin:9, bottom_margin:9,
     pixels_below_lines:3, pixels_inside_wrap:3,
   })
@@ -25,7 +25,7 @@ export function editor(send, preedit) {
     child:widget, hscrollbar_policy:Gtk.PolicyType.NEVER, focusable:false,
   })
   const buffer = widget.buffer
-  buffer.enable_undo = true
+  buffer.enable_undo = !readOnly
   let composing = false, grouped = false, dirty = false, syncing = false, disposed = false
   let reveal = 0
   function cancelReveal() {
@@ -45,7 +45,7 @@ export function editor(send, preedit) {
   buffer.connect('end-user-action', () => { grouped = false; publish() })
   buffer.connect('changed', () => {
     cancelReveal()
-    if (syncing || disposed) return
+    if (syncing || disposed || readOnly) return
     dirty = true
     // An ungrouped set_text can emit an empty deletion before insertion.
     // Defer only that possible intermediate value. Grouped user edits and

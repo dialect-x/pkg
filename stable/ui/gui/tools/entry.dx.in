@@ -18,11 +18,12 @@
 (import std/utf16)
 
 ; Bump on incompatible changes to the private host record format.
-(fn bridge-version [] i32/T 5)
+(fn bridge-version [] i32/T 6)
 
 ; Mount another independent program instance.
 (fn init [(w i32/T) (h i32/T)] host/T (host/create (app/program) w h))
-(export "resize" host/resize)
+(fn resize [(app host/T) (w i32/T) (h i32/T) (dw i32/T) (dh i32/T)] bool/T
+  (host/resize app w h :dialog-width dw :dialog-height dh))
 (export "advance" host/advance)
 (export "animating" host/animating)
 (export "pulse" host/pulse)
@@ -313,11 +314,12 @@
         ((Some grid) (do (number w (get grid owner)) (flag w (get grid crosshair))))
         (_ ()))
       (field w (role n))
-      ; Only editors carry a UTF-16 range. A negative start means no request.
+      ; Text areas carry editability and an optional UTF-16 range.
       (match (get info role)
-        ((Editor) (match (get info selection)
-          ((Some span) (do (number w (get span start)) (number w (get span end))))
-          (_ (number w -1))))
+        ((Editor) (do (flag w (get info read-only))
+          (match (get info selection)
+            ((Some span) (do (number w (get span start)) (number w (get span end))))
+            (_ (number w -1)))))
         (_ ()))
       (field w (tone n))
       (field w (feedback n))

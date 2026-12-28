@@ -9,8 +9,8 @@ const sliderActions = ['begin','move','commit','cancel','value','back','forward'
 // The same bridge runs under GJS and the browser. Every handle owns a separate
 // runtime inside dX, including the current event bindings and timer queue.
 export class Program {
-  constructor(api, width, height) {
-    if (api['bridge-version']?.() !== 5)
+  constructor(api, width, height, dialogWidth = -1, dialogHeight = -1) {
+    if (api['bridge-version']?.() !== 6)
       throw new Error('GUI bridge version mismatch. Rebuild the module and host files together.')
     this.api = api
     this.page = new DataView(api.textPage.buffer)
@@ -20,6 +20,7 @@ export class Program {
     this.front = {}
     this.back = {}
     this.handle = api.init(width, height)
+    if (dialogWidth > 0 || dialogHeight > 0) this.resize(width, height, dialogWidth, dialogHeight)
   }
 
   unitsAt(at, length) {
@@ -160,6 +161,7 @@ export class Program {
         value:this.number(), owner:this.number()} : undefined
       const canvas = this.number() ? {owner:this.number(), crosshair:!!this.number()} : undefined
       const role = this.field()
+      const readOnly = role === 'editor' && !!this.number()
       const start = role === 'editor' ? this.number() : -1
       const selection = start < 0 ? undefined : {start, end:this.number()}
       const tone = this.field(), feedback = this.field(), accept = this.field()
@@ -178,7 +180,7 @@ export class Program {
         listing, rgb, scale, panel, tabs:role === 'tabs' ? this.tabs(api.tabs(n)) : undefined,
         horizontal, controls, scene:role === 'scene' ? this.scene(api.scene(n)) : undefined,
         canvas, checker, labelKey, errorKey, feedback, ...bounds, clip, name, text, hint,
-        disabled, focus:!!focusId, focusId, selection, selectable, checked, percent,
+        disabled, focus:!!focusId, focusId, selection, readOnly, selectable, checked, percent,
       }
     })
     // Keep only the visible rows from the last read of this surface.
@@ -255,7 +257,7 @@ export class Program {
     return !!this.api[result](this.handle, token)
   }
 
-  resize(w, h) { return !!this.api.resize(this.handle, w, h) }
+  resize(w, h, dw = -1, dh = -1) { return !!this.api.resize(this.handle, w, h, dw, dh) }
   advance(ms) { return !!this.api.advance(this.handle, BigInt(Math.floor(ms))) }
   get animating() { return !!this.api.animating(this.handle) }
   pulse(ms) { return coordinate(ms) && ms > 0 && !!this.api.pulse(this.handle, ms) }
@@ -288,7 +290,7 @@ export class Driver {
 
   start() { this.enqueue(() => true) }
   send(key, type, value) { this.enqueue(() => this.app.send(key, type, value)) }
-  resize(w, h) { this.enqueue(() => this.app.resize(w, h)) }
+  resize(w, h, dw, dh) { this.enqueue(() => this.app.resize(w, h, dw, dh)) }
 
   enqueue(apply) {
     if (this.closed) return

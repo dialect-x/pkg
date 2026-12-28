@@ -62,6 +62,13 @@ Build a tree of [controls](view.dx) with stable keys.
 Use `view/map` to embed a child that has its own messages.
 Use [host](host.dx) to send events to the same program in `main.test.dx`.
 
+Use `view/editor` for editable text or `view/reader` for text people can select and copy.
+Both preserve native selection on a retained key and display line breaks as LF.
+Give a new document its own key, even when the new text is identical.
+The reader takes no edit callback.
+A dialog can use its default Escape handling.
+The dialog callback receives the available width and height independently of a scrolling page.
+
 ## Use the dX library directly
 
 Grant [GUI](lib.dx) to a client that needs to compose a complete program.
@@ -83,6 +90,9 @@ dx fetch
 The client can now import `screen/view` or `screen/program`.
 Run `dx deps --json` to inspect the resolved libraries.
 Commit the manifest and lock together and use `dx fetch --locked` in a fresh checkout.
+The lock includes the transitive dependencies.
+For example, GUI uses Scene, which uses Frame.
+Updating a local checkout of the collection leaves the locked client at its existing commit.
 Add a direct grant for any other package whose modules you import.
 Use the generator when you need the browser or desktop host.
 
@@ -100,6 +110,17 @@ In the `readings` client change the two imports to `screen/view` and `screen/lay
     ((Ok frame)
       (match (v/dispatch frame 3 (variant v/Event Activate))
         ((Some 17) true)
+        (_ false)))
+    (_ false)))
+
+(test "a reader accepts Escape but leaves the displayed text unchanged"
+  (match (v/arrange (v/reader 4 "Location" "Strand\nLondon" :escape 18) (new l/Rect 0 0 240 96))
+    ((Ok frame)
+      (match (v/dispatch frame 4 (variant v/Event Edit "draft"))
+        ((None)
+          (match (v/dispatch frame 4 (variant v/Event Escape))
+            ((Some 18) true)
+            (_ false)))
         (_ false)))
     (_ false)))
 ```

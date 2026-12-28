@@ -46,15 +46,20 @@
     ((Some request) (request (get (get app state) model)))
     (_ (variant option/T None))))
 
-; Resolves the current view in logical pixels relative to the host surface.
-(fn (frame M A) [(app (T M A)) (width i32/T) (height i32/T)]
+; Resolves the page in logical pixels relative to its surface.
+; A host can provide less space for dialogs when the page extends past the viewport.
+(fn (frame M A) [(app (T M A)) (width i32/T) (height i32/T)
+  (dialog-width i32/T :default -1) (dialog-height i32/T :default -1)]
   (result/T (v/Frame A) v/Error) :effects []
   (let/* [
     (model (get (get app state) model))
     (page (try/result (v/arrange (apply (get app view) model width height)
       (new layout/Rect 0 0 width height))))
     (dialog (match (get app dialog)
-      ((Some render) (render model width height)) (_ (variant option/T None))))]
+      ((Some render) (render model
+        (if (and (> dialog-width 0) (< dialog-width width)) dialog-width width)
+        (if (and (> dialog-height 0) (< dialog-height height)) dialog-height height)))
+      (_ (variant option/T None))))]
     (match dialog
       ((Some active) (v/present page active))
       (_ (variant result/T Ok page)))))

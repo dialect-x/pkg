@@ -6,6 +6,8 @@ The package depends only on the dX standard library.
 [List box](listbox.dx) works out which rows to request from a large collection.
 Partially visible rows count.
 The end index is exclusive.
+When a filter temporarily highlights a fallback, use `:reselect true` in `listbox/respond` to confirm that item on a click.
+Pressing Up at the top still leaves the cursor alone.
 
 ```dx
 (import listbox)

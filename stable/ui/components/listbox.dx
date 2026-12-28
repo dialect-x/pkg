@@ -91,12 +91,12 @@
       (variant option/T None)
       (variant option/T Some (array/get (get view items) (- index first))))))
 
-(fn/private choose [(view View) (index i32/T) (item Item) (open bool/T)] (option/T Change)
+(fn/private choose [(view View) (index i32/T) (item Item) (open bool/T) (reselect bool/T)] (option/T Change)
   (let/* [
     (current (get view cursor))
     (offset (reveal index (get view pitch) (get current offset) (get view height)))]
     (if (or (< (get item key) 0)
-      (and (bool/! open) (= index (get current index)) (= offset (get current offset))))
+      (and (bool/! open) (bool/! reselect) (= index (get current index)) (= offset (get current offset))))
       (variant option/T None)
       (variant option/T Some (new Change
         (if open (variant Kind Opened) (variant Kind Selected)) (new Cursor index offset) (get item key))))))
@@ -114,8 +114,9 @@
 ; Resolves against the latest visible items.
 ; A key movement outside the window needs at most one extra row lookup.
 ; A stale pointer event never calls make.
+; Opt in to reselect when picking the current item confirms a provisional selection.
 (fn respond [(view View) (make (-> i32/T Item :effects [])) (action Event)
-  (open-on-pick bool/T :default false)] (option/T Change) :effects []
+  (open-on-pick bool/T :default false) (reselect bool/T :default false)] (option/T Change) :effects []
   (let/* [
     (cursor (get view cursor))
     (n (get view count))
@@ -129,11 +130,11 @@
               (variant option/T Some (new Change (variant Kind Scrolled) (with cursor {offset next}) -1)))))
         ((Pick index key)
           (match (mounted view index)
-            ((Some item) :when (= (get item key) key) (choose view index item open-on-pick))
+            ((Some item) :when (= (get item key) key) (choose view index item open-on-pick reselect))
             (_ (variant option/T None))))
         (_
           (let/* [
             (page (if (< h pitch) 1 (i32// h pitch)))
             (index (move action (get cursor index) (- n 1) page))
             (item (match (mounted view index) ((Some hit) hit) (_ (make index))))]
-            (choose view index item (match action ((Open) true) (_ false)))))))))
+            (choose view index item (match action ((Open) true) (_ false)) false)))))))

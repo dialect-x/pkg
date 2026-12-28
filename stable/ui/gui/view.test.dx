@@ -264,3 +264,21 @@
     (and (get span focus) (= (get span focus-id) 7) (get caret focus)
       (match (get span selection) ((Some r) (and (= (get r start) 2) (= (get r end) 4))) (_ false))
       (array/all ignored (lambda [info] (and (! (get info focus)) (option/is-none (get info selection))))))))
+
+(test "read-only text stays focusable, maps Escape and declines editing even with a selection"
+  (let/* [
+    (body (v/reader 8 "Excerpt" "A\r\n🌱\tZ\r"
+      :label-key 7 :selection (variant option/T Some (new prose/Range 2 4))
+      :escape (variant Change Discard)))
+    (f (match (v/arrange (v/map body (lambda [child] (variant Msg Child 83 child))) (new l/Rect 4 5 300 128))
+      ((Ok f) f) (_ (trap))))
+    (info (get (array/get (get f nodes) 0) info))]
+    (and (get info read-only) (get info focus) (! (get info disabled))
+      (match (get info role) ((Editor) true) (_ false))
+      (= (get info label-key) 7) (text/= (get info text) "A\n🌱\tZ\n")
+      (match (get info selection) ((Some span) (= (get span end) 4)) (_ false))
+      (option/is-none (v/dispatch f 8 (variant v/Event Edit "changed")))
+      (option/is-none (v/dispatch f 8 (variant v/Event Submit)))
+      (option/is-none (v/dispatch f 8 (variant v/Event Activate)))
+      (match (v/dispatch f 8 (variant v/Event Escape))
+        ((Some (Child 83 (Discard))) true) (_ false)))))

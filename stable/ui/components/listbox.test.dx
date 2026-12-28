@@ -4,6 +4,20 @@
 (fn/private item [(i i32/T)] lb/Item :effects []
   (new lb/Item {key i label "Row"}))
 
+(test "reselect confirms a mounted current pick but has no effect on navigation or stale picks"
+  (match (lb/window 8 30 90 (new lb/Cursor 0 0) item)
+    ((Some v)
+      (let pick (variant lb/Event Pick 0 0)
+        (and (option/is-none (lb/respond v item pick))
+          (option/is-none (lb/respond v item (variant lb/Event Pick 0 1) :reselect true))
+          (option/is-none (lb/respond v item (variant lb/Event Pick 5 5) :reselect true))
+          (option/is-none (lb/respond v item (variant lb/Event Up) :reselect true))
+          (match (lb/respond v item pick :reselect true)
+            ((Some c) (and (= (get c key) 0) (match (get c kind) ((Selected) true) (_ false)))) (_ false))
+          (match (lb/respond v item pick :open-on-pick true :reselect true)
+            ((Some c) (match (get c kind) ((Opened) true) (_ false))) (_ false)))))
+    (_ false)))
+
 (test "following reveals a clamped selection after size changes and leaves free scroll alone"
   (let at (lambda [(index i32/T) (offset i32/T) (h i32/T) (follow bool/T)]
     (match (lb/window 100 30 h (new lb/Cursor index offset) item :follow follow)
