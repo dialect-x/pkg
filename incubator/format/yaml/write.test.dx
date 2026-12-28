@@ -1,0 +1,141 @@
+(import config)
+(import std/array)
+(import std/json)
+(import std/text)
+(import std/u16-array :as units)
+
+(fn/private same [(a json/T) (b json/T)] bool/T
+  (match (json/write a)
+    ((Ok before) (match (json/write b) ((Ok after) (text/= before after)) (_ false)))
+    (_ false)))
+
+(fn/private renders [(value json/T) (expected text/T)] bool/T
+  (match (config/write value)
+    ((Ok source)
+      (and (text/= source expected)
+        (match (config/read source) ((Ok parsed) (same value parsed)) (_ false))))
+    (_ false)))
+
+(fn/private formats [(source text/T) (expected text/T)] bool/T
+  (match (json/read source)
+    ((Ok value) (renders value expected))
+    (_ false)))
+
+(test "keys keep their order and nested collections use two spaces per level"
+  (formats
+    "{\"z\":[1,{},[false,null],{\"x\":[],\"b\":-0.10e+4}],\"a\":{\"\":true}}"
+    "\"z\":\n  - 1\n  - {}\n  -\n    - false\n    - null\n  -\n    \"x\": []\n    \"b\": -0.10e+4\n\"a\":\n  \"\": true\n"))
+
+(test "root scalars and empty collections fit on a single line"
+  (and
+    (formats "null" "null\n")
+    (formats "true" "true\n")
+    (formats "-0" "-0\n")
+    (formats "[]" "[]\n")
+    (formats "{}" "{}\n")
+    (formats "\"\"" "\"\"\n")))
+
+(test "strings that look like YAML syntax or a number remain strings"
+  (formats
+    "{\"true\":\"false\",\"x: y\":\"# comment\",\"---\":[\"~\",\"null\",\"1e3\",\"{x: y}\",\"[]\",\" a \"]}"
+    "\"true\": \"false\"\n\"x: y\": \"# comment\"\n\"---\":\n  - \"~\"\n  - \"null\"\n  - \"1e3\"\n  - \"{x: y}\"\n  - \"[]\"\n  - \" a \"\n"))
+
+(test "quotes preserve literal escapes alongside line endings and supplementary characters"
+  (formats
+    "{\"\\\"🙂\\n\":\"\\t\\\\u0085\\r\\n\\u0000\"}"
+    "\"\\\"🙂\\n\": \"\\t\\\\u0085\\r\\n\\u0000\"\n"))
+
+(test "quote characters outside the printable range and Unicode line breaks"
+  (let s (ref/cast text/T (units/literal 127 128 133 159 160 8232 8233 65279 65534 65535))
+    (renders (variant _ String s)
+      "\"\\u007f\\u0080\\u0085\\u009f\u00a0\\u2028\\u2029\\ufeff\\ufffe\\uffff\"\n")))
+
+(fn/private field [(key text/T)] json/T
+  (variant _ Object (array/literal _ (new json/Member key (variant _ Null)))))
+
+(test "the implicit key budget counts Unicode scalars including quotes and escapes"
+  (let/* [
+    (emoji (text/repeat "🙂" 1022))
+    (escaped (text/format (text/repeat "a" 1020) "\n"))]
+    (and
+      (renders (field emoji) (text/format "\"" emoji "\": null\n"))
+      (renders (field escaped) (text/format (json/quote escaped) ": null\n"))
+      (match (config/write (field (text/format emoji "!"))) ((Err (KeyLimit)) true) (_ false))
+      (match (config/write (field (text/format escaped "a"))) ((Err (KeyLimit)) true) (_ false)))))
+
+(test "ASCII keys at the last two positions of the implicit key budget"
+  (let s (text/repeat "x" 1022)
+    (and
+      (renders (field s) (text/format "\"" s "\": null\n"))
+      (match (config/write (field (text/format s "x")))
+        ((Err (KeyLimit)) true) (_ false)))))
+
+(test "a long value has no key budget"
+  (let s (text/repeat "abc" 4096)
+    (renders (variant _ String s) (text/format "\"" s "\"\n"))))
+
+(test "a single control, quote or backslash must leave the plain ASCII path"
+  (and
+    (formats "\"\\\"\"" "\"\\\"\"\n")
+    (formats "\"\\\\\"" "\"\\\\\"\n")
+    (formats "\"\\u001f\"" "\"\\u001f\"\n")
+    (formats "\"\\u007f\"" "\"\\u007f\"\n")
+    (formats "\" ~\"" "\" ~\"\n")))
+
+(test "an extra YAML escape uses six characters in a key"
+  (let name (text/format (text/repeat "x" 1016) "\u0085")
+    (and
+      (renders (field name) (text/format "\"" (text/repeat "x" 1016) "\\u0085\": null\n"))
+      (match (config/write (field (text/format name "a")))
+        ((Err (KeyLimit)) true) (_ false)))))
+
+(test "unpaired surrogates fail at their original UTF-16 offsets in keys and values"
+  (and
+    (match (config/write (field (ref/cast text/T (units/literal 65 55296))))
+      ((Err (InvalidText 1)) true) (_ false))
+    (match (config/write (ref/cast text/T (units/literal 55296 56320 56320)))
+      ((Err (InvalidText 2)) true) (_ false))))
+
+(fn/private invalid-number [(s text/T) (offset i32/T)] bool/T
+  (match (config/write (variant json/T Number s))
+    ((Err (InvalidNumber i)) (= i offset))
+    (_ false)))
+
+(test "a programmatic number is exactly one token without surrounding whitespace"
+  (and
+    (invalid-number "" 0)
+    (invalid-number " 7" 0)
+    (invalid-number "1 " 1)
+    (invalid-number "1 2" 1)
+    (invalid-number "1e-" 3)
+    (invalid-number "00" 1)
+    (invalid-number "1\nx: y" 1)))
+
+(test "reject a nested duplicate after decoding the keys"
+  (match (json/read "[{\"a\":1,\"\\u0061\":2}]")
+    ((Ok value) (match (config/write value) ((Err (DuplicateKey "a")) true) (_ false)))
+    (_ false)))
+
+(test "the writer and reader share the 64 collection limit including empty containers"
+  (match (json/read (text/format (text/repeat "[" 63) "{}" (text/repeat "]" 63)))
+    ((Ok value)
+      (and
+        (match (config/write value)
+          ((Ok s) (match (config/read s) ((Ok result) (same value result)) (_ false)))
+          (_ false))
+        (match (config/write (variant json/T Array (array/literal _ value)))
+          ((Err (DepthLimit)) true) (_ false))))
+    (_ false)))
+
+(test "a cyclic array stops at the depth limit"
+  (let/* [
+    (a (array/literal json/T (variant _ Null)))
+    (value (variant json/T Array a))]
+    (do
+      (array/set a 0 value)
+      (match (config/write value) ((Err (DepthLimit)) true) (_ false)))))
+
+(test "shared children are emitted twice in order"
+  (let child (field "item")
+    (renders (variant _ Array (array/literal _ child child))
+      "-\n  \"item\": null\n-\n  \"item\": null\n")))

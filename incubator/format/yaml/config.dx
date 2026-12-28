@@ -1,11 +1,13 @@
 ; @module
-; Reads one YAML configuration document into ordered JSON values.
+; Reads and writes one YAML configuration document using ordered JSON values.
 
 (import std/array)
+(import std/hex)
 (import std/json)
 (import std/result)
 (import std/set)
 (import std/text)
+(import std/utf16)
 (import std/vector)
 
 ; Distinguishes malformed input, indentation errors and unsupported features.
@@ -370,3 +372,112 @@
     (_ (try/result (consume-marker p "...")))]
     (if (end p) (variant _ Ok value)
       (raise (error p (get p at) (if (marker p "---") (variant _ Unsupported) (variant _ Indentation)))))))
+
+; Reports a value that cannot be written as a YAML configuration document.
+; Text and number errors carry a zero-based UTF-16 offset within the offending token.
+; The key limit counts Unicode scalars in the quoted spelling, including both quotes.
+(enum WriteError (InvalidText i32/T) (InvalidNumber i32/T) (KeyLimit) (DuplicateKey text/T) (DepthLimit))
+
+(fn/private extra-escape [(s text/T) (i i32/T)] i32/T
+  (if (= i (text/code-unit-length s)) i
+    (match (text/code-unit-at s i)
+      ((:or (:range 127 159) 8232 8233 65279 65534 65535) i)
+      (_ (extra-escape s (+ i 1))))))
+
+; Escape controls, line separators and markers that JSON would leave in the source.
+(fn/private append-quoted [(out text/Builder) (quoted text/T) (start i32/T)] unit/T
+  (let at (extra-escape quoted start)
+    (if (and (= start 0) (= at (text/code-unit-length quoted))) (text/append out quoted)
+      (do
+        (if (< start at) (text/append out (text/slice-code-units quoted start at)) ())
+        (if (= at (text/code-unit-length quoted)) ()
+          (let c (text/code-unit-at quoted at)
+            (do
+              (text/append out "\\u")
+              (text/append out (hex/encode (byte-array/literal (i32/>>> c 8) (i32/& c 255))))
+              (append-quoted out quoted (+ at 1)))))))))
+
+(fn/private plain-ascii [(s text/T) (i i32/T)] bool/T
+  (if (= i (text/code-unit-length s)) true
+    (let c (text/code-unit-at s i)
+      (if (or (< c 32) (> c 126) (= c 34) (= c 92)) false
+        (plain-ascii s (+ i 1))))))
+
+; Plain ASCII needs no temporary string and contributes no surrogate pairs.
+(fn/private write-quoted [(out text/Builder) (s text/T) (key bool/T)] (result/T unit/T WriteError)
+  (let/* [
+    (start (text/builder-length out))
+    (pairs (if (plain-ascii s 0)
+      (do
+        (text/append out "\"")
+        (text/append out s)
+        (text/append out "\"")
+        0)
+      (let size (try/result (utf16/scalar-count (ref/cast u16-array/T s)) :map-error (variant/fn WriteError InvalidText))
+        (do
+          (append-quoted out (json/quote s) 0)
+          (- (text/code-unit-length s) size)))))
+    ; Escapes add only ASCII, so each original pair still represents a single character.
+    (width (- (text/builder-length out) start))]
+    (if (and key (> (- width pairs) 1024)) (raise (variant WriteError KeyLimit))
+      (variant _ Ok ()))))
+
+(fn/private number-token [(s text/T)] (result/T text/T WriteError)
+  (match (json/read-number s)
+    ((Ok n) :when (= (text/code-unit-length n) (text/code-unit-length s)) (variant _ Ok s))
+    ; Report the exact token boundary even when the reader would skip whitespace.
+    (_ (raise (variant WriteError InvalidNumber
+      (match (json/try-read-number-at s 0)
+        ((Ok token) (get token second))
+        ((Err at) at)))))))
+
+(fn/private line [(out text/Builder) (depth i32/T) (s text/T) (quoted bool/T :default false)]
+  (result/T unit/T WriteError)
+  (do
+    (if (> depth 0) (text/append out " ") ())
+    (if quoted (try/result (write-quoted out s false)) (text/append out s))
+    (text/append out "\n")
+    (variant _ Ok ())))
+
+(fn/private margin [(out text/Builder) (depth i32/T)] text/T
+  (do
+    (if (> depth 0) (text/append out "\n") ())
+    (text/repeat "  " depth)))
+
+(fn/private emit [(out text/Builder) (value json/T) (depth i32/T)] (result/T unit/T WriteError)
+  (match value
+    ((:or (Array _) (Object _)) :when (>= depth 64) (raise (variant WriteError DepthLimit)))
+    ((Array (:array)) (line out depth "[]"))
+    ((Object (:array)) (line out depth "{}"))
+    ((Null) (line out depth "null"))
+    ((Bool b) (line out depth (if b "true" "false")))
+    ((Number n) (line out depth (try/result (number-token n))))
+    ((String s) (line out depth s :quoted true))
+    ((Array items)
+      (let indent (margin out depth)
+        (array/try-for-each items (lambda [item]
+          (do
+            (text/append out indent)
+            (text/append out "-")
+            (emit out item (+ depth 1)))))))
+    ((Object members)
+      (let/* [
+        (indent (margin out depth))
+        (seen ((set/create text/T)))]
+        (array/try-for-each members (lambda [member]
+          (let name (get member key)
+            (if (! (set/insert seen name)) (raise (variant WriteError DuplicateKey name))
+              (do
+                (text/append out indent)
+                (try/result (write-quoted out name true))
+                (text/append out ":")
+                (emit out (get member value) (+ depth 1)))))))))))
+
+; Writes one block-style configuration document with a final line feed.
+; Preserves member order and JSON number tokens and quotes all keys and string values.
+; Rejects duplicate keys, keys longer than 1024 characters after quoting and more than 64 nested collections.
+(fn (write (Item json/Encode)) [(item Item)] (result/T text/T WriteError)
+  (let out (text/builder)
+    (do
+      (try/result (emit out (json/of item) 0))
+      (variant _ Ok (text/of-builder out)))))
