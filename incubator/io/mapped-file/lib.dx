@@ -1,0 +1,2 @@
+; Provides read-only views of a mapped file or an in-memory byte array.
+(library "mapped-file" (expose file view))

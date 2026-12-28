@@ -1,0 +1,70 @@
+; @module
+; Reads bounded ranges of a file or a byte array using signed 64-bit offsets.
+
+(import std/byte-array)
+(import std/option)
+
+; Borrows a contiguous byte range with its own zero-based offsets.
+(struct/opaque T [(start i64/T) (end i64/T)
+  (find (-> i64/T i64/T i32/T i64/T))
+  (copy (-> i64/T byte-array/T i32/T i32/T unit/T))])
+
+; Borrows a source of known size and traps if the size is negative.
+; Calls the supplied functions only on nonempty ranges inside that source.
+; @param find Returns the first absolute offset in [start, end) with the given byte or a negative value.
+; @param copy Copies exactly count bytes from an absolute offset into the array at the supplied index.
+(fn of-source [(size i64/T) (find (-> i64/T i64/T i32/T i64/T)) (copy (-> i64/T byte-array/T i32/T i32/T unit/T))] T
+  (if (i64/< size (i64/from-i32 0)) (trap)
+    (new T (i64/from-i32 0) size find copy)))
+
+(fn/private scan [(bytes byte-array/T) (at i32/T) (end i32/T) (value i32/T)] i64/T
+  (if (= at end) (i64/from-i32 -1)
+    (if (= (byte-array/get bytes at) value) (i64/from-i32 at)
+      (scan bytes (+ at 1) end value))))
+
+; Borrows an array without copying it.
+; Later changes to the array are visible through the view.
+(fn of-bytes [(bytes byte-array/T)] T
+  (of-source (i64/from-i32 (byte-array/length bytes))
+    (lambda [start end value] (scan bytes (i64/low-bits start) (i64/low-bits end) value))
+    (lambda [start out at count] (byte-array/copy out at bytes (i64/low-bits start) count))))
+
+; Counts the bytes in this view.
+(fn length [(v T)] i64/T (i64/- (get v end) (get v start)))
+
+; Borrows the bytes from start up to but excluding end, returning None for an invalid range.
+(fn slice [(v T) (start i64/T) (end i64/T)] (option/T T)
+  (if (and (i64/>= start (i64/from-i32 0)) (i64/<= start end) (i64/<= end (length v)))
+    (variant _ Some (new T (i64/+ (get v start) start) (i64/+ (get v start) end) (get v find) (get v copy)))
+    (variant _ None)))
+
+; Finds the first offset of a byte relative to the view.
+; Returns None for a missing byte or a value outside 0 through 255.
+(fn find-byte [(v T) (value i32/T)] (option/T i64/T)
+  (if (or (< value 0) (> value 255) (i64/= (get v start) (get v end))) (variant _ None)
+    (let found (apply (get v find) (get v start) (get v end) value)
+      (if (or (i64/< found (get v start)) (i64/>= found (get v end))) (variant _ None)
+        (variant _ Some (i64/- found (get v start)))))))
+
+(fn/private fits [(v T) (offset i64/T) (count i32/T)] bool/T
+  (and (i64/>= offset (i64/from-i32 0)) (>= count 0)
+    (i64/<= (i64/from-i32 count) (i64/- (length v) offset))))
+
+(fn/private copy [(v T) (offset i64/T) (out byte-array/T) (at i32/T) (count i32/T)] unit/T
+  (if (= count 0) ()
+    (apply (get v copy) (i64/+ (get v start) offset) out at count)))
+
+; Copies `count` bytes from `offset` into `out` starting at index `at`.
+; Returns false without writing if either range is invalid.
+(fn read-into [(v T) (offset i64/T) (out byte-array/T) (at i32/T) (count i32/T)] bool/T
+  (and (fits v offset count) (>= at 0) (<= count (- (byte-array/length out) at))
+    (do (copy v offset out at count) true)))
+
+; Copies exactly count bytes starting at offset or returns None for an invalid range.
+(fn read [(v T) (offset i64/T) (count i32/T)] (option/T byte-array/T)
+  (if (fits v offset count)
+    (let out (byte-array/create count)
+      (do
+        (copy v offset out 0 count)
+        (variant _ Some out)))
+    (variant _ None)))
