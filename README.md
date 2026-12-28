@@ -65,6 +65,21 @@ This includes [Color](stable/graphics/color) and [SVG](stable/format/svg) outsid
 The pipe preserves paths containing spaces or newlines.
 An empty search reports `No tests found` and exits with status 1 without running other suites.
 
+### Test a package and its consumers
+
+Use a development build of dX with [`--affected`](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#selecting-affected-packages) to check a change across subjects.
+Run these commands from the collection root after editing Frame.
+
+```sh
+dx deps --registry --affected stable/graphics/frame .
+dx deps --registry --affected stable/graphics/frame --print0 . | dx test --workspace . --files0-from -
+```
+
+Both commands select [Frame](stable/graphics/frame), [SVG](stable/format/svg), [Scene](stable/ui/scene) and [GUI](stable/ui/gui).
+GUI depends on Frame through Scene.
+Repeat `--affected` with another package directory to test the combined selection once.
+With v0.18.0, run the [whole collection](#test-the-collection) or pass those four directories to `dx test --workspace .`.
+
 ## Try a package
 
 With [dX](https://github.com/dialect-x/dx) on your path, run the package tests and its README example from this checkout.
