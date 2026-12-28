@@ -1,0 +1,81 @@
+(import draft)
+(import std/text)
+
+(test "surrogate pair ends on boundary then overflows"
+  (let d (draft/create 3)
+    (do (draft/begin d)
+      (and (match (draft/push d "😀") ((Ok _) true) (_ false))
+        (match (draft/push d "x") ((Err (Full)) true) (_ false))
+        (! (draft/writing d))
+        (text/= (draft/finish d) "")))))
+
+(test "repeated begin drops older text"
+  (let d (draft/create 4)
+    (do (draft/begin d)
+      (and (match (draft/push d "old") ((Ok _) true) (_ false))
+        (do (draft/begin d)
+          (and (match (draft/push d "new") ((Ok _) true) (_ false))
+            (text/= (draft/finish d) "new")))))))
+
+(test "negative limit"
+  (let d (draft/create -1)
+    (do (draft/begin d)
+      (and (match (draft/push d "x") ((Err (Full)) true) (_ false))
+        (! (draft/writing d))
+        (text/= (draft/finish d) "")))))
+
+(test "blank lines"
+  (let d (draft/create 3)
+    (do (draft/begin d)
+      (and (match (draft/push d "") ((Ok _) true) (_ false))
+        (match (draft/push d "") ((Ok _) true) (_ false))
+        (text/= (draft/finish d) "\n")))))
+
+(test "idle push fails without starting a draft"
+  (let d (draft/create 4)
+    (and (! (draft/writing d))
+      (match (draft/push d "x") ((Err (Idle)) true) (_ false))
+      (! (draft/writing d))
+      (text/= (draft/finish d) ""))))
+
+(test "a nonempty draft preserves leading spaces and literal commands"
+  (let d (draft/create 9)
+    (do (draft/begin d)
+      (and (draft/writing d)
+        (match (draft/push d " a ") ((Ok _) true) (_ false))
+        (match (draft/push d "/end") ((Ok _) true) (_ false))
+        (text/= (draft/finish d) " a \n/end")
+        (! (draft/writing d))
+        (text/= (draft/finish d) "")))))
+
+(test "discard empties the draft and allows reuse"
+  (let d (draft/create 4)
+    (do (draft/begin d)
+      (draft/push d "old")
+      (draft/discard d)
+      (and (! (draft/writing d))
+        (text/= (draft/finish d) "")
+        (do (draft/begin d)
+          (and (match (draft/push d "new") ((Ok _) true) (_ false))
+            (text/= (draft/finish d) "new")))))))
+
+(test "a blank line still costs one unit"
+  (let d (draft/create 0)
+    (do (draft/begin d)
+      (match (draft/push d "") ((Err (Full)) (! (draft/writing d))) (_ false)))))
+
+(test "an exact fit survives the finish operation"
+  (let d (draft/create 3)
+    (do (draft/begin d)
+      (and (match (draft/push d "😀") ((Ok _) true) (_ false))
+        (text/= (draft/finish d) "😀")))))
+
+(test "overflow cannot leak partial text into the next draft"
+  (let d (draft/create 3)
+    (do (draft/begin d)
+      (draft/push d "x")
+      (and (match (draft/push d "y") ((Err (Full)) true) (_ false))
+        (match (draft/push d "") ((Err (Idle)) true) (_ false))
+        (do (draft/begin d)
+          (and (match (draft/push d "ok") ((Ok _) true) (_ false))
+            (text/= (draft/finish d) "ok")))))))

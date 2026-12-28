@@ -1,0 +1,2 @@
+; Provides independent input helpers for line-oriented terminal clients.
+(library "terminal" (expose completion draft))
