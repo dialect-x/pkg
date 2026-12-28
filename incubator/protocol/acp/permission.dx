@@ -11,8 +11,8 @@
 ; Preserves the offered identifier, label and kind without interpreting them.
 (struct Option [(optionId text/T) (name text/T) (kind text/T)] :derive [json/Encode json/Decode])
 
-; Identifies the session, call and options. Keep the original params to inspect
-; the rest of the tool update before deciding how to respond.
+; Identifies the session, call and offered options.
+; Keep the original params to inspect the rest of the tool update before deciding.
 (struct Request
   [(sessionId text/T) (toolCall ToolRef) (options (array/T Option))]
   :derive [json/Encode json/Decode])
@@ -25,6 +25,7 @@
   (new jsonrpc/Response id (variant _ Ok (json/of (new Decision (json/of outcome))))))
 
 ; Reports the option the caller chose for this request.
+; The caller must verify that the ID matches exactly one offered option.
 (fn selected [(id jsonrpc/Id) (option text/T)] jsonrpc/Response
   (reply id (new Selected "selected" option)))
 

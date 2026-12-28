@@ -33,6 +33,11 @@
     ((Err _) true)
     (_ false)))
 
+(test "a numeric option identifier cannot stand in for the offered string"
+  (match ((json/read-as permission/Option) "{\"optionId\":4,\"name\":\"No\",\"kind\":\"reject_once\"}")
+    ((Err _) true)
+    (_ false)))
+
 (fn/private selected [(value json/T)] bool/T
   (and
     (match (json/field value "outcome") ((Some (String "selected")) true) (_ false))

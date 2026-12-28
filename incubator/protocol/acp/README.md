@@ -53,8 +53,7 @@ Unknown stop reasons fail decoding.
 
 ## Reply to a permission request
 
-For [`session/request_permission`](https://agentclientprotocol.com/protocol/v1/tool-calls#requesting-permission),
-decode the params as `permission/Request` to identify the session, tool call and offered options.
+Decode the params of [`session/request_permission`](https://agentclientprotocol.com/protocol/v1/tool-calls#requesting-permission) as `permission/Request` to identify the session, tool call and offered options.
 Keep the original params to inspect the full tool update.
 Encoding the record again writes only its declared fields and drops details such as the tool title and input.
 
@@ -62,7 +61,8 @@ The client checks the active turn and decides whether an offered option is appro
 Check that the chosen ID identifies exactly one option before using `permission/selected`.
 The encoder does not check the ID or make a decision.
 Use `permission/cancelled` when the turn is cancelled.
-Both functions take the ID of the incoming JSON-RPC request.
+Pass the incoming JSON-RPC request ID to both functions.
+The tool call ID identifies the operation within the session.
 
 ```dx
 (import permission)
