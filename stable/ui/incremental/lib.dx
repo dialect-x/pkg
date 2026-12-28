@@ -1,0 +1,3 @@
+; Maintains derived values for a single-threaded consumer.
+(library "incremental"
+  (expose graph))

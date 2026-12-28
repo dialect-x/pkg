@@ -1,0 +1,222 @@
+(import graph :as g)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(fn/private same [(a i32/T) (b i32/T)] bool/T (= a b))
+(fn/private plus [(a i32/T) (b i32/T)] i32/T (+ a b))
+(fn/private truth [(a bool/T) (b bool/T)] bool/T (if a b (bool/! b)))
+(fn/private number [(observer (g/Observer i32/T))] i32/T (option/value-or (g/read observer) -123))
+(fn/private (runs A) [(node (g/T A))] i32/T (i64/low-bits (get (g/stats node) computations)))
+
+(test "writes wait for demand and a shared diamond refreshes once per batch"
+  (let/* [
+    (x (g/input 3 same))
+    (y (g/input 1 same))
+    (total (g/map2 (g/watch x) (g/watch y) plus same))
+    (left (g/map total (lambda [n] (* 2 n)) same))
+    (right (g/map total (lambda [n] (+ n 5)) same))
+    (both (g/map2 left right plus same))
+    (one (g/observe both))
+    (two (g/observe total))
+    (before (runs total))
+    (start (number one))
+    (_ (g/set-input x 12))
+    (_ (g/set-input x 7))
+    (_ (g/set-input y 2))
+    (waiting (runs both))
+    (top (number two))
+    (after (number one))]
+    (and (= before 0) (= start 17) (= waiting 1) (= top 9) (= after 32)
+      (= (number one) 32) (= (runs total) 2) (= (runs both) 2))))
+
+(test "equal derived values stop propagation into another type"
+  (let/* [
+    (source (g/input 11 same))
+    (bucket (g/map (g/watch source) (lambda [n] (i32// n 10)) same))
+    (label (g/map bucket (lambda [n] (text/format "Group " n)) (lambda [a b] (text/= a b))))
+    (out (g/observe label))
+    (first (option/value-or (g/read out) ""))
+    (_ (g/set-input source 18))
+    (second (option/value-or (g/read out) ""))
+    (cut (runs label))
+    (_ (g/set-input source 23))
+    (third (option/value-or (g/read out) ""))]
+    (and (text/= first "Group 1") (text/= second first) (= cut 1)
+      (text/= third "Group 2") (= (runs label) 2) (= (runs bucket) 3))))
+
+(test "dormant branches have no subscribers and reactivation sees current inputs"
+  (let/* [
+    (show (g/input 0 same))
+    (flag (g/map (g/watch show) (lambda [n] (> n 0)) (lambda [a b] (if a b (bool/! b)))))
+    (x (g/input 4 same))
+    (y (g/input 7 same))
+    (left (g/map (g/watch x) (lambda [n] (+ n 1)) same))
+    (right (g/map (g/watch y) (lambda [n] (+ n 1)) same))
+    (chosen (g/choose flag left right same))
+    (out (g/observe chosen))
+    (start (number out))
+    (_ (g/set-input x 9))
+    (unused (and (= (number out) 8) (= (runs left) 0) (= (runs chosen) 1)))
+    (_ (g/set-input show 1))
+    (switched (number out))
+    (_ (g/set-input y 15))
+    (sleeping (= (get (g/stats right) demand) 0))
+    (_ (g/set-input show 0))]
+    (and (= start 8) unused (= switched 10) sleeping (= (number out) 16)
+      (= (runs left) 1) (= (runs right) 2))))
+
+(test "closing the last observer releases all live edges, including duplicate inputs"
+  (let/* [
+    (x (g/input 12 same))
+    (node (g/map2 (g/watch x) (g/watch x) plus same))
+    (a (g/observe node))
+    (b (g/observe node))
+    (first (number a))
+    (_ (g/close a))
+    (_ (g/close a))
+    (_ (g/set-input x 6))
+    (next (number b))
+    (_ (g/close b))
+    (inactive (= (get (g/stats (g/watch x)) demand) 0))
+    (_ (g/set-input x 7))
+    (fresh (g/observe node))]
+    (and (= first 24) (= next 12) (option/is-none (g/read a)) (option/is-none (g/read b))
+      inactive (= (number fresh) 14) (= (runs node) 3))))
+
+(test "a selector can also be one of its own choices"
+  (let/* [
+    (x (g/input true truth))
+    (no (g/input false truth))
+    (result (g/choose (g/watch x) (g/watch x) (g/watch no) truth))
+    (out (g/observe result))
+    (first (option/value-or (g/read out) false))
+    (_ (g/set-input x false))
+    (second (option/value-or (g/read out) true))
+    (_ (g/set-input x true))
+    (third (option/value-or (g/read out) false))
+    (_ (g/close out))]
+    (and first (bool/! second) third (= (get (g/stats (g/watch x)) demand) 0))))
+
+(test "returning to the previous input before a read cuts off the whole chain"
+  (let/* [
+    (x (g/input 19 same))
+    (value (g/map (g/watch x) (lambda [n] (- n 1)) same))
+    (out (g/observe value))
+    (first (number out))
+    (_ (g/set-input x 12))
+    (_ (g/set-input x 19))]
+    (and (= first 18) (= (number out) 18) (= (runs value) 1)
+      (i64/= (get (g/stats (g/watch x)) changes) (i64/from-i32 1)))))
+
+(fn/private chain [(n i32/T) (v (g/T i32/T))] (g/T i32/T)
+  (if (= n 0) v (chain (- n 1) (g/map v (lambda [x] (+ x 1)) same))))
+
+(test "deep graphs settle and release without growing the call stack"
+  (let/* [
+    (x (g/input 1 same))
+    (out (g/observe (chain 20000 (g/watch x))))
+    (first (number out))
+    (_ (g/set-input x 3))
+    (second (number out))
+    (_ (g/close out))]
+    (and (= first 20001) (= second 20003) (= (get (g/stats (g/watch x)) demand) 0))))
+
+(struct/private Count [(mut joins i32/T)])
+
+(test "a fixed balanced reduction reuses unchanged ranges"
+  (let/* [
+    (calls (new Count 0))
+    (numbers (array/init 1024 (lambda [i] (g/input i same))))
+    (combined (g/reduce (array/map numbers g/watch) (lambda [a b]
+      (do (set calls joins (+ 1 (get calls joins))) (+ a b))) same))]
+    (match combined
+      ((None) false)
+      ((Some root)
+        (let/* [
+          (out (g/observe root))
+          (first (number out))
+          (initial (get calls joins))
+          (_ (g/set-input (array/get numbers 513) 0))
+          (next (number out))]
+          (and (= first 523776) (= next (- first 513))
+            (= initial 1023) (= (- (get calls joins) initial) 10)))))))
+
+(test "reductions preserve operand order for odd sizes and describe the empty input"
+  (let/* [
+    (equal (lambda [(a text/T) (b text/T)] (text/= a b)))
+    (parts (array/literal text/T "east" " / " "north" " / " "west"))
+    (values (array/map parts (lambda [s] (g/watch (g/input s equal)))))
+    (join (lambda [(a text/T) (b text/T)] (text/format a b)))]
+    (and (option/is-none (g/reduce (array/literal (g/T text/T)) join equal))
+      (match (g/reduce values join equal)
+        ((Some v) (text/= (option/value-or (g/read (g/observe v)) "") "east / north / west"))
+        (_ false)))))
+
+(fn/private (requests A) [(node (g/T A))] i32/T (get (g/stats node) demand))
+
+(test "an equal nested switch detaches only its own edge while another reader remains live"
+  (let/* [
+    (f (g/input true truth))
+    (h (g/input true truth))
+    (outer (g/input true truth))
+    (a (g/input 10 same))
+    (b (g/input 10 same))
+    (c (g/input 99 same))
+    (inner (g/choose (g/watch f) (g/watch a) (g/watch b) same))
+    (sibling (g/choose (g/watch h) (g/watch a) (g/watch c) same))
+    (root (g/choose (g/watch outer) inner sibling same))
+    (r (g/observe root))
+    (s (g/observe sibling))
+    (both (lambda [] (and (= (requests inner) 1) (= (requests root) 1) (= (requests sibling) 1)
+      (= (requests (g/watch a)) 2) (= (requests (g/watch b)) 0) (= (requests (g/watch c)) 0))))
+    (initial (and (= (number r) 10) (= (number s) 10) (both)))
+    (revision (get (g/stats inner) changes))
+    (_ (g/set-input f false))
+    (switched (and (= (number r) 10) (= (number s) 10) (i64/= (get (g/stats inner) changes) revision)
+      (= (requests (g/watch a)) 1) (= (requests (g/watch b)) 1) (= (requests (g/watch c)) 0)))
+    (_ (g/set-input a 11))
+    (independent (and (get (g/stats sibling) dirty)
+      (bool/! (get (g/stats inner) dirty)) (bool/! (get (g/stats root) dirty))))
+    (_ (g/set-input a 12))
+    (_ (g/set-input b 20))
+    (_ (g/set-input b 21))
+    (flushed (and (= (number s) 12) (= (number r) 21)))
+    (_ (g/close r))
+    (remaining (and (= (requests root) 0) (= (requests inner) 0) (= (requests sibling) 1)
+      (= (requests (g/watch a)) 1) (= (requests (g/watch b)) 0) (= (number s) 12)))
+    (_ (g/close s))
+    (released (and (= (requests sibling) 0) (= (requests (g/watch a)) 0) (= (requests (g/watch c)) 0)
+      (= (requests (g/watch f)) 0) (= (requests (g/watch h)) 0) (= (requests (g/watch outer)) 0)))
+    (_ (g/set-input f true))
+    (_ (g/set-input a 30))
+    (_ (g/set-input b 40))
+    (again (g/observe root))
+    (other (g/observe sibling))
+    (reopened (and (= (number again) 30) (= (number other) 30) (both)))
+    (_ (g/close again))
+    (_ (g/close other))]
+    (and initial switched independent flushed remaining released reopened)))
+
+(test "closing a middle subscriber preserves both neighbours and allows resubscription"
+  (let/* [
+    (source (g/input 1 same))
+    (x (g/watch source))
+    (offset (lambda [(k i32/T)] (g/map x (lambda [n] (+ n k)) same)))
+    (first (g/observe (offset 10)))
+    (middle (offset 20))
+    (second (g/observe middle))
+    (last (g/observe (offset 30)))
+    (initial (and (= (number first) 11) (= (number second) 21) (= (number last) 31)))
+    (_ (g/close second))
+    (_ (g/set-input source 2))
+    (pair (and (= (requests x) 2) (= (number first) 12) (= (number last) 32)))
+    (_ (g/close first))
+    (_ (g/set-input source 3))
+    (single (and (= (requests x) 1) (= (number last) 33) (= (runs middle) 1)))
+    (again (g/observe middle))
+    (_ (g/set-input source 4))
+    (restored (and (= (requests x) 2) (= (number again) 24) (= (number last) 34)))
+    (_ (g/close last))
+    (_ (g/close again))]
+    (and initial pair single restored (option/is-none (g/read second)) (= (requests x) 0))))

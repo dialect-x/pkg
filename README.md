@@ -6,7 +6,8 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-The [stable packages](stable) pass their tests with dX v0.15.0, v0.16.0 and v0.17.0.
+The [stable packages](stable) pass their tests with dX v0.17.0.
+Stable packages outside UI have also been tested with v0.15.0 and v0.16.0.
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -18,6 +19,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. |
+| UI | [Incremental](stable/ui/incremental) updates derived values after changes to inputs. It also works without a user interface. | |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
 ### List packages offline
