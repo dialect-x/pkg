@@ -21,7 +21,7 @@ Never overwrite unknown local files.
 ## Verification
 
 Run the affected package first.
-With dX v0.16.0 or a development compiler on `PATH`, run these checks from the repository root before integrating.
+With dX v0.16.0 or later on `PATH`, run these checks from the repository root before integrating.
 
 ```sh
 dx fmt --check .

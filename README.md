@@ -6,7 +6,9 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-Browse [stable](stable) for packages tested with dX v0.15.0 and v0.16.0 or [incubator](incubator) for new APIs and packages that may need a development compiler.
+The [stable packages](stable) pass their tests with dX v0.15.0, v0.16.0 and v0.17.0.
+The [incubator](incubator) holds newer APIs.
+Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
 
 | Subject | Stable | Incubator |
@@ -118,8 +120,7 @@ Every reference to the [same package directory](https://github.com/dialect-x/dx/
 
 ### Review a new pin offline
 
-This example uses `dx deps --compare-lock`, introduced after v0.16.0.
-Use a [development build of dX](https://github.com/dialect-x/dx/blob/e0f6ad630bd01fbc1850a2c257e386520fe94430212682346c346ee8efb2dbf9/docs/guide/package-updates.md) for this step.
+With [dX v0.17.0](https://github.com/dialect-x/dx/releases/tag/v0.17.0) or later, use `dx deps --compare-lock` to see which packages an update affects.
 From the panels project above, save a separate copy of the lock you trust before making an update.
 
 ```sh
@@ -140,6 +141,7 @@ Only the fetch needs access to Git.
 The comparison shows two commits for Frame with the same digest and no files added or removed.
 That revision changed documentation outside Frame.
 Layout stays pinned and the pixel test still passes.
+The [shipping example](https://github.com/dialect-x/dx/blob/v0.17.0/docs/guide/package-updates.md) shows how to trace a change inside a dependency and replay the accepted lock in a fresh project.
 
 ## Add a package
 
