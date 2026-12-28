@@ -1,0 +1,2 @@
+; Reads a configuration subset of YAML into standard JSON values.
+(library "yaml" (expose config))
