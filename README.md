@@ -7,7 +7,7 @@ The containing directory is the path you give `dx fetch`.
 ## Find a package
 
 Use the current dX release to test the [stable packages](stable) together.
-This collection was checked with dX v0.18.0.
+This collection was checked with [dX v0.19.0](https://github.com/dialect-x/dx/releases/tag/v0.19.0).
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -43,7 +43,7 @@ The declarations are the package list, so adding a library needs no central inde
 
 ### Search across subjects
 
-With a development build of [dX that supports `--subject`](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#finding-a-package-by-subject), search from the collection root.
+With dX v0.19.0 or later, search from the collection root with [`--subject`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/dependencies.md#finding-a-package-by-subject).
 
 ```sh
 dx deps --registry --subject ui .
@@ -55,7 +55,7 @@ Use those exact directories in a [project that combines them](stable/ui#use-two-
 The command matches parent directory names and optional `@subject` lines in a library header.
 Earlier dX releases ignore the header labels when listing packages.
 
-With a development build that supports [`--files0-from`](https://github.com/dialect-x/dx/blob/main/docs/spec/tests.md#reading-test-paths), test every match from the collection root.
+Pipe the matching directories to [`dx test --files0-from -`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/tests.md#reading-test-paths) to test every match from the collection root.
 
 ```sh
 dx deps --registry --subject ui --print0 . | dx test --workspace . --files0-from -
@@ -67,7 +67,7 @@ An empty search reports `No tests found` and exits with status 1 without running
 
 ### Test a package and its consumers
 
-Use a development build of dX with [`--affected`](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#selecting-affected-packages) to check a change across subjects.
+With dX v0.19.0 or later, use [`--affected`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/dependencies.md#selecting-affected-packages) to check a change across subjects.
 Run these commands from the collection root after editing Frame.
 
 ```sh
