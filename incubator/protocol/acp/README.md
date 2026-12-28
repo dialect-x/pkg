@@ -99,12 +99,15 @@ It never opens a directory or a saved session.
 Use [metadata](metadata.dx) for [ACP v1 session titles](https://agentclientprotocol.com/protocol/v1/session-titles).
 Check `sessionCapabilities.title` before sending `metadata/rename`.
 The agent decodes the request as `metadata/Rename`, checks authorization and chooses which title to store.
-Display the `metadata/Title` returned by the agent. It can differ from the request.
+Display the `metadata/Title` returned by the agent.
+It can differ from the request.
 
 An agent can send a `session_info_update` independently of a rename.
 Route by session ID and update type before decoding `metadata/Patch`.
 A patch distinguishes an omitted field, a JSON null and a string.
-Omission keeps the previous value. Null clears it. A string replaces it.
+Omitting a field keeps its previous value.
+A JSON null clears it.
+A string replaces it.
 For example, the following notification clears the title without changing the last activity time.
 
 ```dx
@@ -130,5 +133,6 @@ For example, the following notification clears the title without changing the la
 
 With a named constructor, leave out a field to preserve it or write `title (variant _ Some "Build")` to replace it.
 A rename request and its response both require a string.
-Check the title and timestamp before display. The codec checks field types and ignores extra fields.
+Check the title and timestamp before display.
+The codec checks field types and ignores extra fields.
 The caller manages storage, capability negotiation and update order.
