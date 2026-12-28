@@ -1,0 +1,91 @@
+; @module
+; Encodes Agent Client Protocol v1 prompt turns without a transport.
+
+(import std/array)
+(import std/json)
+(import std/jsonrpc)
+(import std/result)
+(import std/text)
+
+; Identifies a session for cancellation.
+(struct Session [(sessionId text/T)] :derive [json/Encode json/Decode])
+
+; Carries ordered content blocks for one turn.
+(struct Prompt [(sessionId text/T) (prompt (array/T json/T))] :derive [json/Encode json/Decode])
+
+; Keeps a session update payload intact.
+(struct Update [(sessionId text/T) (update json/T)] :derive [json/Encode json/Decode])
+
+; Represents a text content block.
+(struct Text [(type text/T) (text text/T)] :derive [json/Encode json/Decode])
+
+; Carries one user or agent text chunk.
+(struct Message [(sessionUpdate text/T) (content Text)] :derive [json/Encode json/Decode])
+
+; Records why a prompt turn ended.
+(struct Done [(stopReason Stop)] :derive [json/Encode json/Decode])
+
+; Distinguishes terminal outcomes for a prompt.
+(enum Stop (Complete) (Refused) (Cancelled) (MaxTokens) (MaxRequests))
+
+; Returns the protocol spelling of a stop reason.
+(fn reason [(stop Stop)] text/T
+  (match stop
+    ((Complete) "end_turn")
+    ((Refused) "refusal")
+    ((Cancelled) "cancelled")
+    ((MaxTokens) "max_tokens")
+    ((MaxRequests) "max_turn_requests")))
+
+(fn/private encode [(stop Stop)] json/T
+  (json/of (reason stop)))
+
+(fn/private decode [(value json/T)] (result/T Stop json/DecodeError)
+  (match (try/result (json/decode-text value))
+    ("end_turn" (variant _ Ok (variant _ Complete)))
+    ("refusal" (variant _ Ok (variant _ Refused)))
+    ("cancelled" (variant _ Ok (variant _ Cancelled)))
+    ("max_tokens" (variant _ Ok (variant _ MaxTokens)))
+    ("max_turn_requests" (variant _ Ok (variant _ MaxRequests)))
+    (_ (raise (variant _ Validation "unknown ACP stop reason")))))
+
+(impl json/Encode Stop (encode encode))
+(impl json/Decode Stop (decode decode))
+
+; Only called with Prompt, Session and Update records.
+(fn/private (named (T json/Encode)) [(value T)] jsonrpc/Params
+  (match (json/of value)
+    ((Object fields) (variant _ Named fields))
+    (_ (trap))))
+
+; Builds a prompt request with an explicit block sequence.
+(fn request [(id jsonrpc/Id) (body Prompt)] jsonrpc/Request
+  (new jsonrpc/Request {id id method "session/prompt" params (named body)}))
+
+; Places a text block before any caller-supplied blocks.
+(fn prompt [(id jsonrpc/Id) (session text/T) (goal text/T)
+  (blocks (array/T json/T) :default (array/literal _))] jsonrpc/Request
+  (request id
+    (new Prompt session
+      (array/init (+ 1 (array/length blocks))
+        (lambda [i]
+          (if (= i 0)
+            (json/of (new Text "text" goal))
+            (array/get blocks (- i 1))))))))
+
+; Builds a cancellation notification for a session.
+(fn cancel [(session text/T)] jsonrpc/Request
+  (new jsonrpc/Request {method "session/cancel" params (named (new Session session))}))
+
+; Wraps an encodable update in a session notification.
+(fn (update (T json/Encode)) [(session text/T) (payload T)] jsonrpc/Request
+  (new jsonrpc/Request
+    {method "session/update" params (named (new Update session (json/of payload)))}))
+
+; Builds an agent text update.
+(fn message [(session text/T) (chunk text/T)] jsonrpc/Request
+  (update session (new Message "agent_message_chunk" (new Text "text" chunk))))
+
+; Builds a user text update.
+(fn user [(session text/T) (chunk text/T)] jsonrpc/Request
+  (update session (new Message "user_message_chunk" (new Text "text" chunk))))
