@@ -28,8 +28,9 @@
 (fn text-result [(body text/T) (failed bool/T :default false)] json/T
   (json/of (new TextEnvelope (blocks body) failed)))
 
-; Includes a JSON text fallback. The caller checks the schema and the
-; negotiated revision before passing a non-object value.
+; Pairs the original structured value with its JSON text at the time of the call.
+; Leave the value unchanged until the reply has been sent.
+; Check the output schema and negotiated revision before passing a non-object value.
 (fn structured-result [(value json/T) (failed bool/T :default false)] (result/T json/T json/WriteError)
   (let body (try/result (json/write value))
     (variant _ Ok (json/of (new StructuredEnvelope (blocks body) failed value)))))

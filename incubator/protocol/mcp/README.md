@@ -85,6 +85,8 @@ A missing or non-string URI or text gives `InvalidText`.
 A server can offer both a structured value and its JSON text to a client.
 `tool/structured-result` encodes the fallback before constructing the result.
 An invalid JSON number or cycle returns the original `json/WriteError`.
+The structured field keeps the supplied value, so changing an array or object after the call can make it disagree with the text.
+Finish editing the value before calling the builder and leave it unchanged until you send the reply.
 
 ```dx
 (import tool)
@@ -116,10 +118,8 @@ An invalid JSON number or cycle returns the original `json/WriteError`.
 ```
 
 Both builders set `isError` to false by default.
-For [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content),
-pass an object as the structured value.
-For [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content),
-other JSON values are also possible.
+For [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content), pass an object as the structured value.
+For [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content), other JSON values are also possible.
 Check the negotiated revision and output schema before sending.
 
 On receipt, check the result type, error flag and any structured value separately.

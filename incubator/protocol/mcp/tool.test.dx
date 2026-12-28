@@ -51,6 +51,16 @@
     ((Err (InvalidNumber _)) true)
     (_ false)))
 
+(test "a cyclic array returns a JSON write error"
+  (let/* [
+    (items (array/literal json/T (variant _ Null)))
+    (value (variant json/T Array items))]
+    (do
+      (array/set items 0 value)
+      (match (tool/structured-result value)
+        ((Err (Cycle)) true)
+        (_ false)))))
+
 (fn/private pack [(items (array/T json/T))] json/T (json/of (new Body items)))
 
 (test "all text blocks preserve order and empty strings"
@@ -64,6 +74,18 @@
     (json/of (new Block "image" "b")) (json/of (new Block "text" "c")))))
     ((Err (NotText)) true)
     (_ false)))
+
+(test "the first malformed block determines the error"
+  (let/* [
+    (bad-text (json/of (new MissingTextBlock "text")))
+    (image (json/of (new Block "image" "")))]
+    (and
+      (match (tool/text-content (pack (array/literal _ bad-text image)))
+        ((Err (InvalidText)) true)
+        (_ false))
+      (match (tool/text-content (pack (array/literal _ image bad-text)))
+        ((Err (NotText)) true)
+        (_ false)))))
 
 (test "text content accepts empty content"
   (match (tool/text-content (json/of (new Body (array/literal json/T))))
