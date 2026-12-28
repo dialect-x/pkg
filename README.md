@@ -55,9 +55,15 @@ Use those exact directories in a [project that combines them](stable/ui#use-two-
 The command matches parent directory names and optional `@subject` lines in a library header.
 Earlier dX releases ignore the header labels when listing packages.
 
-With a development build of dX, [pass the matching directories to `dx test`](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#passing-package-directories-to-another-command) using `--print0`.
-The `ui` selection includes [Color](stable/graphics/color) and [SVG](stable/format/svg) outside the UI directories.
-Keep an empty search result separate from a call to `dx test` with no paths, which would test the entire collection.
+With a development build that supports [`--files0-from`](https://github.com/dialect-x/dx/blob/main/docs/spec/tests.md#reading-test-paths), test every match from the collection root.
+
+```sh
+dx deps --registry --subject ui --print0 . | dx test --workspace . --files0-from -
+```
+
+This includes [Color](stable/graphics/color) and [SVG](stable/format/svg) outside the UI directories.
+The pipe preserves paths containing spaces or newlines.
+An empty search reports `No tests found` and exits with status 1 without running other suites.
 
 ## Try a package
 
