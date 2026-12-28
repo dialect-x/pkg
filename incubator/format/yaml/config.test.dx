@@ -1,0 +1,174 @@
+(import config)
+(import std/json)
+(import std/text)
+(import std/u16-array :as units)
+
+(fn/private reads [(source text/T) (expected text/T)] bool/T
+  (match (config/read source)
+    ((Ok value)
+      (match (json/write value)
+        ((Ok actual) (text/= actual expected))
+        (_ false)))
+    (_ false)))
+
+(test "plain URL with port and fragment before a separated comment"
+  (reads
+    "url: https://example.com:8080/path#frag # comment\n"
+    "{\"url\":\"https://example.com:8080/path#frag\"}"))
+
+(test "single-quoted key and value"
+  (reads
+    "'a:b': 'it''s # fine'\n"
+    "{\"a:b\":\"it's # fine\"}"))
+
+(test "double-quoted escape and literal colon-space"
+  (reads
+    "value: \"line\\n: text\"\n"
+    "{\"value\":\"line\\n: text\"}"))
+
+(test "sequence of compact mappings with CRLF and Unicode"
+  (reads
+    "items:\r\n  - name: alpha\r\n    note: café\r\n  - name: beta\r\n    note: naïve\r\n"
+    "{\"items\":[{\"name\":\"alpha\",\"note\":\"café\"},{\"name\":\"beta\",\"note\":\"naïve\"}]}"))
+
+(test "empty documents and blank comments produce null"
+  (and (reads "" "null") (reads "   # comment\r\n  \n" "null") (reads "--- # open\n...\n" "null")))
+
+(test "one document accepts CR endings, comments and arbitrary consistent indentation"
+  (reads
+    "---\rserver:\r    address: ::1\r    port: 8080\r    # next field\r    tags: []\r... # end\r"
+    "{\"server\":{\"address\":\"::1\",\"port\":8080,\"tags\":[]}}"))
+
+(test "missing values, bare sequence entries and indentless sequences"
+  (reads
+    "disabled:\nitems:\n- value\n- # absent\n-\n  name: second\nother: {}\n"
+    "{\"disabled\":null,\"items\":[\"value\",null,{\"name\":\"second\"}],\"other\":{}}"))
+
+(test "compact sequences can nest with a multi-column margin"
+  (reads "- - a\n  - b\n- - 1\n  - -5\n" "[[\"a\",\"b\"],[1,-5]]"))
+
+(test "flow collections permit trailing separators and adjacent JSON keys"
+  (reads
+    "list: [first, {name: 'a, ] }', \"flag\":true}, [1, 2,],] # end\n"
+    "{\"list\":[\"first\",{\"name\":\"a, ] }\",\"flag\":true},[1,2]]}"))
+
+(test "keeps source order and numeric spelling without narrowing to a host number"
+  (reads
+    "{big: 123456789012345678901, small: -0.123E+15, untyped: 001, date: 2026-12-28}"
+    "{\"big\":123456789012345678901,\"small\":-0.123E+15,\"untyped\":\"001\",\"date\":\"2026-12-28\"}"))
+
+(test "only unquoted values resolve null and booleans"
+  (reads
+    "[Null, null, NULL, ~, True, false, TRUE, False, FALSE, true, 'null', \"TRUE\", yes, on]"
+    "[null,null,null,null,true,false,true,false,false,true,\"null\",\"TRUE\",\"yes\",\"on\"]"))
+
+(test "keys are text and repeated keys in different mappings are independent"
+  (reads "- true: one\n  '': two\n- true: three" "[{\"true\":\"one\",\"\":\"two\"},{\"true\":\"three\"}]"))
+
+(test "plain text keeps internal spaces, adjacent hashes, apostrophes and colon runs"
+  (reads "value: don't  trim\tme, a:b#c   # comment\n" "{\"value\":\"don't  trim\\tme, a:b#c\"}"))
+
+(test "double quotes decode surrogate pairs while single quotes keep escapes literal"
+  (reads "[\"\\uD83D\\uDE42\", '\\n', '', \"\"]" "[\"🙂\",\"\\\\n\",\"\",\"\"]"))
+
+(test "a repeated block key reports its second spelling after decoding"
+  (match (config/read "options:\n  one: 1\n  \"\\u006fne\": 2\n")
+    ((Err {line 3 column 3 kind (DuplicateKey "one")}) true)
+    (_ false)))
+
+(test "a repeated flow key reports a UTF-16 column after a supplementary scalar"
+  (match (config/read "row: {🙂: 1, '🙂': 2}")
+    ((Err {line 1 column 14 kind (DuplicateKey "🙂")}) true)
+    (_ false)))
+
+(fn/private rejects [(source text/T)] bool/T
+  (match (config/read source) ((Err _) true) (_ false)))
+
+(test "a tab cannot indent a child"
+  (match (config/read "a:\r\n \tb: 1")
+    ((Err {line 2 column 2 kind (Indentation)}) true)
+    (_ false)))
+
+(test "misaligned, unexpected and mixed siblings fail"
+  (and
+    (rejects "a:\n   foo: x\n  bar: y")
+    (rejects "- foo\n - bar")
+    (rejects "a: 1\n  b: 2")
+    (rejects "a: 1\n- 2")
+    (rejects "a: b: c")
+    (rejects "'a':b")))
+
+(test "rejects invalid and missing quotes and unseparated comments"
+  (and
+    (rejects "'open")
+    (rejects "value: \"open")
+    (rejects "\"\\uD800\"")
+    (rejects "\"\\q\"")
+    (rejects "'word'#comment")
+    (rejects "[a]#comment")
+    (rejects "'word' more")))
+
+(test "flow collections reject misplaced separators and missing values"
+  (and
+    (rejects "[1,,2]") (rejects "[,]") (rejects "{a: }")
+    (rejects "{a: 1 b: 2}") (rejects "{a: [1}") (rejects "[a,\n b]") (rejects "[x] y")))
+
+(test "rejects directives, tags, anchors, aliases and extra documents"
+  (and
+    (rejects "%YAML 1.2\n---\n1") (rejects "key: !!str 123")
+    (rejects "a: &mark one\nb: *mark") (rejects "*other")
+    (rejects "---\n---") (rejects "a: 1\n---\n2") (rejects "1\n...\n2")))
+
+(test "rejects raw control characters and unpaired surrogates even inside comments"
+  (and
+    (rejects (ref/cast text/T (units/literal 35 0)))
+    (rejects (ref/cast text/T (units/literal 35 55296)))
+    (rejects (ref/cast text/T (units/literal 57343)))))
+
+(test "the nesting budget counts block and flow collections together"
+  (let/* [
+    (value (text/format (text/repeat "[" 63) "0" (text/repeat "]" 63)))
+    (source (text/format "- " value))]
+    (and
+      (reads source (text/format "[" value "]"))
+      (match (config/read (text/format "- " source))
+        ((Err {line 1 column 67 kind (DepthLimit)}) true)
+        (_ false)))))
+
+(test "literal bodies preserve blank lines and indented comment text"
+  (reads
+    "note: | # instructions\r\n  do: this\r\n  # still text\r\n\r\n  end\r\n\r\nnext: true\r\n"
+    "{\"note\":\"do: this\\n# still text\\n\\nend\\n\",\"next\":true}"))
+
+(test "folded text keeps paragraph boundaries and more-indented lines"
+  (reads
+    "note: >\n  first\n  second\n\n  third\n    code\n\n  last\n"
+    "{\"note\":\"first second\\nthird\\n  code\\n\\nlast\\n\"}"))
+
+(test "a compact mapping uses its own margin for the next literal"
+  (reads "- |+\n  aa\n\n- k: >-\n    b\n    c\n" "[\"aa\\n\\n\",{\"k\":\"b c\"}]"))
+
+(test "either indicator order strips only the requested indentation"
+  (reads "a: |2-\n    a\nb:\n  |-2\n    b\n" "{\"a\":\"  a\",\"b\":\"  b\"}"))
+
+(test "the final line need not have a line break"
+  (and (reads "|\n  last" "\"last\"") (reads ">\n  first\n  last" "\"first last\"")))
+
+(test "empty content clips to an empty string and keep preserves blank lines"
+  (reads "a: |\n\nb: |+\n\n\nc: >-\n" "{\"a\":\"\",\"b\":\"\\n\\n\",\"c\":\"\"}"))
+
+(test "blocks reject misaligned content, invalid indicators and adjacent comments"
+  (and (rejects "k: |\n    first\n   second\n") (rejects "|\n   \n  first\n")
+    (rejects "k: |0") (rejects "k: >++") (rejects "k: |# comment")
+    (rejects "quote: > text") (rejects "k: |2\n x\n")))
+
+(test "a byte order mark is separate from the first key"
+  (reads (ref/cast text/T (units/literal 65279 97 58 32 49)) "{\"a\":1}"))
+
+(test "a flow document cannot conceal a second decoded key"
+  (match (config/read "{'a': 1, \"\\u0061\": 2}")
+    ((Err {kind (DuplicateKey "a")}) true)
+    (_ false)))
+
+(test "blocks reject malformed UTF-16 in content"
+  (rejects (ref/cast text/T (units/literal 124 10 32 32 55296))))
