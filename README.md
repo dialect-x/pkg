@@ -16,6 +16,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
 | Graphics | [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | |
+| Protocol | | [MCP](incubator/protocol/mcp) builds and checks request metadata, discovery and complete results. |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. |
 | UI | [GUI](stable/ui/gui) runs one program in a browser and a GTK window. [Incremental](stable/ui/incremental) updates derived values on demand in UI and command-line programs. | |

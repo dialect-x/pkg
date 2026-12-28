@@ -1,0 +1,2 @@
+; Provides pure MCP request metadata, discovery and result helpers.
+(library "mcp" (expose revision))
