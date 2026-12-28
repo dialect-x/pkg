@@ -1,0 +1,102 @@
+(import layout :as l)
+(import input)
+(import std/array)
+(import std/equal)
+(import std/option)
+
+(test "contain handles odd margins, tall art, exact and extreme aspect ratios"
+  (and (equal/same (l/contain 321 301 3 2) (new l/Rect 0 43 321 214))
+    (equal/same (l/contain 320 301 2 3) (new l/Rect 60 0 200 301))
+    (equal/same (l/contain 96 64 3 2) (new l/Rect 0 0 96 64))
+    (equal/same (l/contain 17 20 1 2147483647) (new l/Rect 8 0 1 20))
+    (equal/same (l/contain 2147483647 2147483647 2147483647 2147483646)
+      (new l/Rect 0 0 2147483647 2147483646))
+    (equal/same (l/contain 96 64 0 2) (new l/Rect 0 0 0 0))))
+
+(fn/private button [(id i32/T)] (l/Tree i32/T)
+  (variant l/Tree Button id id))
+
+(fn/private inspector [(offset i32/T)] (array/T (l/Box i32/T))
+  (let tree (variant l/Tree Split (variant l/Axis Horizontal) 3 2 3
+    (button 1) (variant l/Tree Rows 100000 10 offset (lambda [index] (button (+ 2 index)))))
+    (l/arrange tree (new l/Rect 7 11 103 20))))
+
+(test "inspector shares space after gaps and excludes a row flush with the far edge"
+  (let rows (inspector 0)
+    (and (= (array/length rows) 3)
+      (equal/same (get (array/get rows 0) bounds) (new l/Rect 7 11 40 20))
+      (equal/same (get (array/get rows 1) bounds) (new l/Rect 50 11 60 10))
+      (= (l/hit rows 46 11) 1) (= (l/hit rows 47 11) -1)
+      (= (l/hit rows 50 21) 3) (= (l/hit rows 110 30) -1)
+      (= (l/hit rows 50 31) -1))))
+
+(test "partial rows retain full bounds, clipped targets and stable logical keys"
+  (let rows (inspector 25)
+    (and (= (array/length rows) 4)
+      (equal/same (get (array/get rows 1) bounds) (new l/Rect 50 6 60 10))
+      (equal/same (get (array/get rows 1) clip) (new l/Rect 50 11 60 5))
+      (= (l/hit rows 50 10) -1) (= (l/hit rows 50 11) 4)
+      (= (l/hit rows 50 30) 6) (= (l/hit rows 50 31) -1))))
+
+(fn/private pair [(a i32/T) (b i32/T)] (array/T (l/Box i32/T))
+  (l/arrange (variant l/Tree Split (variant l/Axis Vertical) 0 1 1 (button a) (button b))
+    (new l/Rect 0 0 20 40)))
+
+(test "focus and capture follow keys across reorder and disappear on unmount"
+  (let/* [
+    (down (input/press (input/empty) (pair 1 2) 8 2 3))
+    (moved (input/reconcile down (pair 2 1)))
+    (gone (input/reconcile moved (pair 2 3)))]
+    (and (= (get moved focus) 1) (= (get moved capture) 1)
+      (= (get gone focus) -1) (= (get gone capture) -1) (= (get gone owner) -1))))
+
+(test "a second pointer cannot steal or release a press and release outside cancels"
+  (let/* [
+    (boxes (pair 1 2))
+    (down (input/press (input/empty) boxes 7 1 1))
+    (blocked (input/press down boxes 8 1 30))
+    (other (input/release blocked boxes 8 1 1))
+    (outside (input/release down boxes 7 1 30))
+    (inside (input/release down boxes 7 1 1))]
+    (and (= (get (get other state) owner) 7)
+      (option/is-none (get other message)) (option/is-none (get outside message))
+      (= (get (get outside state) capture) -1)
+      (= (option/value-or (get inside message) -1) 1))))
+
+(test "a stack rounds cumulative boundaries instead of compounding earlier rounding"
+  (let/* [
+    (slots (array/literal _
+      (new l/Slot (variant l/Size Share 3) (button 1))
+      (new l/Slot (variant l/Size Share 2) (button 2))
+      (new l/Slot (variant l/Size Share 3) (button 3))))
+    (tree (variant l/Tree Stack (variant l/Axis Horizontal) 1 slots))
+    (bounds (l/arrange tree (new l/Rect 7 11 7 20)))]
+    (and (equal/same (get (array/get bounds 0) bounds) (new l/Rect 7 11 1 20))
+      (equal/same (get (array/get bounds 1) bounds) (new l/Rect 9 11 2 20))
+      (equal/same (get (array/get bounds 2) bounds) (new l/Rect 12 11 2 20)))))
+
+(test "half-open edges and intersection remain correct at the signed coordinate limit"
+  (let/* [
+    (r (new l/Rect 2147483640 5 18 2))
+    (boxes (l/arrange (button 3) r))]
+    (and (= (l/hit boxes 2147483647 5) 3)
+      (equal/same (l/intersect r (new l/Rect 2147483645 4 5 2)) (new l/Rect 2147483645 5 5 1))
+      (equal/same (l/intersect r (new l/Rect -100 5 100 2)) (new l/Rect 2147483640 5 0 2)))))
+
+(fn/private hidden [(_ i32/T) (_ i32/T)] (l/Tree i32/T) :effects [] (trap))
+
+(test "fit builds at clipped size and skips hidden children"
+  (let/* [
+    (visible (variant l/Tree Fit (lambda [width height] (button (+ (* width 100) height)))))
+    (tree (variant l/Tree Stack (variant l/Axis Vertical) 0 (array/literal _
+      (new l/Slot (variant l/Size Pixels 90) visible)
+      (new l/Slot (variant l/Size Pixels 10) (variant l/Tree Fit hidden)))))
+    (view (new l/Rect 10 5 32 41))
+    (boxes (l/arrange tree view))]
+    (and (= (array/length boxes) 1) (= (l/hit boxes 10 45) 3241)
+      (equal/same (get (array/get boxes 0) bounds) view))))
+
+(test "a nested list past its last pixel stays empty when clipped"
+  (let tree (variant l/Tree Rows 1 32 9 (lambda [_]
+    (variant l/Tree Rows 10 10 2147483647 (lambda [i] (button i)))))
+    (= (array/length (l/arrange tree (new l/Rect 0 0 100 30))) 0)))

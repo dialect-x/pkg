@@ -1,0 +1,21 @@
+(import std/text)
+
+; Describes one named application action.
+; Keep the key stable as the model changes.
+(struct (T A) [(key i32/T) (label text/T) (msg A)
+  (shortcut text/T :default "") (disabled bool/T :default false)])
+
+(fn/private letter [(s text/T) (prefix text/T)] bool/T
+  (let at (text/code-unit-length prefix)
+    (and (= (text/code-unit-length s) (+ at 1)) (text/starts-with s prefix)
+      (>= (text/code-unit-at s at) 65) (<= (text/code-unit-at s at) 90))))
+
+; Checks canonical shortcuts while leaving unmodified printable text to the input method.
+; Mod is the platform primary modifier.
+; An empty string has no binding.
+(fn valid [(s text/T)] bool/T :effects []
+  (or (text/= s "") (text/= s "Escape") (text/= s "Delete")
+    (letter s "Mod+") (letter s "Mod+Shift+")
+    (and (= (text/code-unit-length s) 2) (text/starts-with s "F")
+      (>= (text/code-unit-at s 1) 49) (<= (text/code-unit-at s 1) 57))
+    (text/= s "F10") (text/= s "F11") (text/= s "F12")))

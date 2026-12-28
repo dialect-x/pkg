@@ -1,0 +1,69 @@
+(import std/hex :as h)
+(import std/text)
+(import std/option)
+
+; Selects a channel of an opaque 24-bit color packed in red, green, blue order.
+(enum Channel (Red) (Green) (Blue))
+
+(fn/private unit [(channel Channel)] i32/T
+  (match channel ((Red) 65536) ((Green) 256) ((Blue) 1)))
+
+; Reads one component as a value from 0 to 255.
+(fn level [(rgb i32/T) (channel Channel)] i32/T :effects []
+  (i32/& (i32// (i32/& rgb 16777215) (unit channel)) 255))
+
+; Clamps an integer component, preserving both neighboring channels.
+(fn replace [(rgb i32/T) (channel Channel) (value i32/T)] i32/T :effects []
+  (let next (if (< value 0) 0 (if (> value 255) 255 value))
+    (+ (i32/& rgb 16777215) (* (- next (level rgb channel)) (unit channel)))))
+
+(fn/private digit [(rgb i32/T) (scale i32/T)] text/T
+  (let index (i32/% (i32// rgb scale) 16)
+    (text/slice "0123456789ABCDEF" index (+ index 1))))
+
+; Formats an opaque RGB value with a leading # and six uppercase digits.
+(fn hex [(color i32/T)] text/T :effects []
+  (let rgb (i32/& color 16777215)
+    (text/format "#" (digit rgb 1048576) (digit rgb 65536) (digit rgb 4096)
+      (digit rgb 256) (digit rgb 16) (digit rgb 1))))
+
+; Accepts exactly six ASCII hex digits with an optional # and outer whitespace.
+(fn parse [(raw text/T)] (option/T i32/T) :effects []
+  (let/* [
+    (s (text/trim raw))
+    (start (if (text/starts-with s "#") 1 0))]
+    (if (!= (- (text/code-unit-length s) start) 6) (variant option/T None)
+      (match (h/read-u64 s :start start)
+        ((Ok n) (variant option/T Some (i64/low-bits n)))
+        (_ (variant option/T None))))))
+
+; Newton's method on y^5 = square.
+; The nonlinear branch starts at code 11, so the root stays above 0.38.
+; Ten steps from 1 suffice for all 245 codes.
+(fn/private fifth [(square f64/T) (y f64/T) (left i32/T)] f64/T
+  (if (= left 0) y
+    (let y2 (f64/* y y)
+      (fifth square (f64// (f64/+ (f64/* (f64/literal 4.0) y)
+        (f64// square (f64/* y2 y2))) (f64/literal 5.0)) (- left 1)))))
+
+; Expand an sRGB byte.
+; In the upper branch x^2.4 = x^2 times the fifth root of x^2.
+(fn/private linear [(code i32/T)] f64/T
+  (let value (f64// (f64/from-i32 code) (f64/literal 255.0))
+    (if (<= code 10) (f64// value (f64/literal 12.92))
+      (let/* [
+        (x (f64// (f64/+ value (f64/literal 0.055)) (f64/literal 1.055)))
+        (square (f64/* x x))]
+        (f64/* square (fifth square (f64/literal 1.0) 10))))))
+
+(fn/private luminance [(rgb i32/T)] f64/T
+  (f64/+ (f64/+ (f64/* (f64/literal 0.2126) (linear (level rgb (variant Channel Red))))
+    (f64/* (f64/literal 0.7152) (linear (level rgb (variant Channel Green)))))
+    (f64/* (f64/literal 0.0722) (linear (level rgb (variant Channel Blue))))))
+
+; Calculates unrounded WCAG contrast for two opaque sRGB colors.
+(fn contrast [(first i32/T) (second i32/T)] f64/T :effects []
+  (let/* [
+    (a (f64/+ (luminance first) (f64/literal 0.05)))
+    (b (f64/+ (luminance second) (f64/literal 0.05)))]
+    (f64// (f64/max a b) (f64/min a b))))

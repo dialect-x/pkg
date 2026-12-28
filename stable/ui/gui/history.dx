@@ -1,0 +1,41 @@
+(import std/list)
+
+; Stores editable snapshots independently of the host, pending effects and selections.
+; All values, including their reachable arrays, must be immutable snapshots.
+(struct/opaque (T A) [(depth i32/T) (past (list/T A)) (current A) (future (list/T A))])
+
+; Limits the number of undo steps.
+; Nonpositive limits disable history.
+(fn (create A) [(initial A) (depth i32/T)] (T A) :effects []
+  (new T (if (< depth 0) 0 depth) (list/empty) initial (list/empty)))
+
+; Reads the current snapshot.
+(fn (value A) [(state (T A))] A :effects [] (get state current))
+
+; Reports whether an earlier snapshot is available.
+(fn (can-undo A) [(state (T A))] bool/T :effects []
+  (match (get state past) ((Empty) false) (_ true)))
+
+; Reports whether a previously undone edit is available.
+(fn (can-redo A) [(state (T A))] bool/T :effects []
+  (match (get state future) ((Empty) false) (_ true)))
+
+; Records one committed edit.
+; A no-op keeps the redo branch intact.
+(fn (record A) [(state (T A)) (next A) (same (-> A A bool/T :effects []))] (T A) :effects []
+  (let now (value state)
+    (if (same now next) state
+      (new T (get state depth) (list/take (list/prepend now (get state past)) (get state depth))
+        next (list/empty)))))
+
+; Steps back one edit, preserving the previous cursor.
+(fn (undo A) [(state (T A))] (T A) :effects []
+  (match (get state past)
+    ((Empty) state)
+    ((Link prior rest) (with state {past rest current prior future (list/prepend (value state) (get state future))}))))
+
+; Reapplies one undone edit.
+(fn (redo A) [(state (T A))] (T A) :effects []
+  (match (get state future)
+    ((Empty) state)
+    ((Link later rest) (with state {past (list/prepend (value state) (get state past)) current later future rest}))))

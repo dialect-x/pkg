@@ -1,0 +1,72 @@
+(import find)
+(import std/option)
+(import std/text)
+
+(fn/private span [(s find/T) (a i32/T) (b i32/T)] bool/T
+  (match (find/current s)
+    ((Some r) (and (= (get r start) a) (= (get r end) b)))
+    (_ false)))
+
+(test "an empty needle, an empty body or a mismatch has no cursor"
+  (and (option/is-none (find/current (find/next (find/open "abc" ""))))
+    (= (find/index (find/previous (find/open "" "needle"))) -1)
+    (= (find/count (find/open "a" "aa")) 0)
+    (= (find/count (find/open "abc" "ABC")) 0)
+    (= (find/count (find/open "é" "é")) 0)))
+
+(test "non-overlapping matches wrap from both ends and leave retained cursors untouched"
+  (let/* [
+    (s (find/open "🍎aaaaa" "aa"))
+    (a (find/next s))
+    (b (find/previous s))]
+    (and (= (find/count s) 2) (text/= (find/query s) "aa")
+      (span (find/next a) 4 6) (span (find/previous a) 4 6)
+      (span (find/previous b) 2 4) (span (find/next b) 2 4)
+      (span a 2 4) (span b 4 6) (option/is-none (find/current s)))))
+
+(test "literal punctuation, spaces, newlines and supplementary text keep their original width"
+  (let s (find/open " $.*🌿\n $.*🌿\n" " $.*🌿\n")
+    (and (= (find/count s) 2) (span (find/previous s) 7 14))))
+
+(test "single units after supplementary text keep absolute offsets through a final miss"
+  (let s (find/open "🌱éaé　🌱" "é")
+    (and (= (find/count s) 2) (span (find/next s) 2 3) (span (find/previous s) 4 5)
+      (= (find/count (find/open "🌱" "é")) 0))))
+
+(test "a dense document can navigate back to front without growing the call stack"
+  (let s (find/open (text/repeat "a" 262144) "a")
+    (and (= (find/count s) 262144) (span (find/previous s) 262143 262144)
+      (span (find/next (find/previous s)) 0 1))))
+
+(test "a single change retains the second literal range and leaves the original cursor intact"
+  (let/* [
+    (s (find/open "🌿.$ + .$" ".$"))
+    (last (find/previous s))]
+    (and (option/is-none (find/replace s (variant find/Scope Current) "x" 10))
+      (option/is-none (find/replace last (variant find/Scope Current) "🌍!" 9))
+      (match (find/replace last (variant find/Scope Current) "🌍!" 10)
+        ((Some {value text before {start a end b} after {start c end d}})
+          (and (text/= text "🌿.$ + 🌍!") (= a 7) (= b 9) (= c 7) (= d 10)))
+        (_ false))
+      (span last 7 9))))
+
+(test "replacing all uses the original non-overlapping set even when a replacement is another match"
+  (let s (find/open "aaaaa" "aa")
+    (and (match (find/replace (find/previous s) (variant find/Scope All) "aa$1" 9)
+      ((Some r) (and (text/= (get r value) "aa$1aa$1a") (= (get (get r after) start) 0)
+        (= (get (get r after) end) 4)))
+      (_ false))
+      (match (find/replace s (variant find/Scope All) "" 1)
+        ((Some r) (and (text/= (get r value) "a") (= (get (get r after) end) 0)))
+        (_ false))
+      (option/is-none (find/replace (find/open "" "") (variant find/Scope All) "x" 100)))))
+
+(test "reject a result larger than a signed length before allocating or multiplying at 32 bits"
+  (let/* [
+    (many (text/repeat "a" 65536))
+    (s (find/open many "a"))]
+    (and (option/is-none (find/replace s (variant find/Scope All) many 2147483647))
+      (option/is-none (find/replace s (variant find/Scope All) "" -1))
+      (match (find/replace s (variant find/Scope All) "" 0)
+        ((Some r) (text/= (get r value) ""))
+        (_ false)))))

@@ -1,0 +1,29 @@
+(import scrub :as s)
+
+(test "preview stays outside history and only the owner may commit"
+  (let/* [
+    (initial (s/create 24 100))
+    (preview (s/drag (s/drag (s/begin initial 7) 7 11) 7 16))
+    (other (s/commit (s/drag (s/begin preview 8) 8 50) 8))
+    (saved (s/commit other 7))
+    (old (s/undo saved))]
+    (and (= (s/value initial) 24) (= (s/value other) 40) (= (s/value saved) 40)
+      (= (s/value old) 24) (bool/! (s/can-undo old)) (= (s/value (s/redo old)) 40))))
+
+(test "cancel, lost capture and zero-net drags leave no undo entry"
+  (let/* [
+    (initial (s/create 6 100))
+    (preview (s/drag (s/begin initial 2) 2 -12))
+    (back (s/commit (s/drag preview 2 0) 2))
+    (cancelled (s/cancel preview))]
+    (and (= (s/value preview) 0) (= (s/value cancelled) 6)
+      (bool/! (s/can-undo cancelled)) (bool/! (s/can-undo back))
+      (= (s/value (s/commit cancelled 2)) 6))))
+
+(test "keyboard commits clamp to bounds and new edits invalidate redo"
+  (let/* [
+    (old (s/create 8 100))
+    (typed (s/enter old 200))
+    (newer (s/enter (s/undo typed) 30))]
+    (and (= (s/value typed) 100) (= (s/value newer) 30)
+      (bool/! (s/can-redo newer)) (= (s/value (s/undo newer)) 8))))

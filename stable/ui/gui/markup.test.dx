@@ -1,0 +1,18 @@
+(import std/array)
+(import markup :as m)
+(import std/text)
+
+(test "an SVG title contains only character data"
+  (and (text/= (m/title "") "")
+    (text/= (m/title "</title><path d=\"x\"/>&'水🌊")
+      "&lt;/title&gt;&lt;path d=&quot;x&quot;/&gt;&amp;&apos;水🌊")
+    (text/= (m/title "a\t\nb\rc]]>") "a\t\nb\rc]]&gt;")
+    (text/= (m/title "&amp;") "&amp;amp;")))
+
+(test "long scalar spans survive escapes exactly"
+  (let s (text/repeat "a🌊" 32768)
+    (text/= (m/title (text/format s "&✨" s)) (text/format s "&amp;✨" s))))
+
+(test "lossy conversion is limited to XML forbidden scalars"
+  (let raw (text/from-code-units (array/literal i32/T 0 1 8 9 10 11 12 13 14 31 32 65533 65534 65535) 0 14)
+    (text/= (m/title raw) "���\t\n��\r�� ���")))

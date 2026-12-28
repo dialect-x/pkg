@@ -24,6 +24,7 @@ Run the affected package first.
 With dX v0.16.0 or later on `PATH`, run these checks from the repository root before integrating.
 
 ```sh
+dx fetch --locked stable/ui/gui
 dx fmt --check .
 dx test stable incubator
 dx test --markdown stable incubator

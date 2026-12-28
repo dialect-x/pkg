@@ -1,0 +1,83 @@
+(import command :as k)
+(import view :as v)
+(import layout :as l)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(test "shortcuts have one spelling and leave ordinary typing alone"
+  (and (k/valid "") (k/valid "Mod+Z") (k/valid "Mod+Shift+A") (k/valid "Delete")
+    (k/valid "Escape") (k/valid "F1") (k/valid "F12")
+    (bool/! (k/valid "F0")) (bool/! (k/valid "F13")) (bool/! (k/valid "F02"))
+    (bool/! (k/valid "a")) (bool/! (k/valid "Mod+")) (bool/! (k/valid "Mod+z"))
+    (bool/! (k/valid "Mod+Shift+💡")) (bool/! (k/valid "Shift+Mod+R"))))
+
+(fn/private box [] l/Rect (new l/Rect 0 0 280 420))
+
+(fn/private action [(key i32/T) (shortcut text/T) (disabled bool/T)] (v/T i32/T)
+  (v/action (new k/T key "Undo" 5 shortcut disabled)))
+
+(test "button and shortcut share the currently enabled message including child mapping"
+  (let/* [
+    (live (v/map (action 9 "Mod+Z" false) (lambda [n] (+ n 10))))
+    (disabled (action 9 "Mod+Z" true))
+    (changed (action 9 "Mod+U" false))
+    (invoke (variant v/Event Invoke "Mod+Z"))]
+    (and
+      (match (v/arrange live (box))
+        ((Ok frame)
+          (and (match (v/dispatch frame 9 invoke) ((Some 15) true) (_ false))
+            (match (v/dispatch frame 9 (variant v/Event Activate)) ((Some 15) true) (_ false))
+            (option/is-none (v/dispatch frame 8 invoke))
+            (option/is-none (v/dispatch frame 9 (variant v/Event Invoke "")))))
+        (_ false))
+      (match (v/arrange disabled (box)) ((Ok frame) (option/is-none (v/dispatch frame 9 invoke))) (_ false))
+      (match (v/arrange changed (box)) ((Ok frame) (option/is-none (v/dispatch frame 9 invoke))) (_ false)))))
+
+(test "reject malformed accelerators and ambiguous enabled commands"
+  (let/* [
+    (a (v/fill (action 1 "Mod+Z" false)))
+    (b (v/fill (action 2 "Mod+Z" false)))
+    (c (v/fill (action 3 "Mod+Z" true)))]
+    (and
+      (match (v/arrange (action 4 "X" false) (box)) ((Err (InvalidShortcut 4)) true) (_ false))
+      (match (v/arrange (v/row (array/literal _ a b)) (box)) ((Err (InvalidShortcut 2)) true) (_ false))
+      (match (v/arrange (v/row (array/literal _ a c)) (box)) ((Ok _) true) (_ false)))))
+
+(fn/private page [] (v/Frame i32/T)
+  (match (v/arrange (action 1 "Mod+Z" false) (box)) ((Ok f) f) (_ (trap))))
+
+(fn/private dialog [(body (v/T i32/T))] (v/Dialog i32/T)
+  (new v/Dialog 30 "Review" 260 100 body))
+
+(test "a modal scope exposes only its own targets and keeps the background for display"
+  (let body (v/row (array/literal _
+    (v/fill (action 2 "Mod+Z" false)) (v/fill (v/button 3 "Cancel" 7 :shortcut "Escape" :focus true))))
+    (match (v/present (page) (dialog body))
+      ((Ok f)
+        (and (= (array/length (get f targets)) 2)
+          (option/is-none (v/dispatch f 1 (variant v/Event Activate)))
+          (option/is-none (v/dispatch f 1 (variant v/Event Invoke "Mod+Z")))
+          (match (v/dispatch f 3 (variant v/Event Invoke "Escape")) ((Some 7) true) (_ false))
+          (match (get f dialog)
+            ((Some w) (and (= (get w dismiss) 3) (text/= (get w title) "Review")
+              (= (get (array/get (get w background) 0) key) 1)))
+            (_ false))))
+      (_ false))))
+
+(test "a dialog needs its own keys and an enabled Escape command"
+  (and
+    (match (v/present (page) (dialog (action 1 "Escape" false))) ((Err (Duplicate 1)) true) (_ false))
+    (match (v/present (page) (dialog (action 2 "" false))) ((Err (InvalidDialog 30)) true) (_ false))
+    (match (v/present (page) (dialog (action 2 "Escape" true))) ((Err (InvalidDialog 30)) true) (_ false))))
+
+(test "Escape in a modal field gives its editor first refusal"
+  (let body (v/column (array/literal _
+    (v/fill (v/field 5 "Name" "" (lambda [_] 8) :escape 10))
+    (v/fill (v/field 6 "City" "" (lambda [_] 9)))
+    (v/fill (action 7 "Escape" false))))
+    (match (v/present (page) (dialog body))
+      ((Ok f)
+        (and (match (v/dispatch f 5 (variant v/Event Escape)) ((Some 10) true) (_ false))
+          (match (v/dispatch f 6 (variant v/Event Escape)) ((Some 5) true) (_ false))))
+      (_ false))))

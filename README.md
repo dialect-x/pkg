@@ -6,7 +6,8 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-The [stable packages](stable) pass their tests and documentation examples with dX v0.15.0, v0.16.0 and v0.17.0.
+The [stable packages](stable) pass their tests and documentation examples with dX v0.17.0.
+The other stable packages also passed with v0.15.0 and v0.16.0 before GUI joined the collection.
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -18,7 +19,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. |
-| UI | [Incremental](stable/ui/incremental) updates derived values on demand in UI and command-line programs. | |
+| UI | [GUI](stable/ui/gui) runs one program in a browser and a GTK window. [Incremental](stable/ui/incremental) updates derived values on demand in UI and command-line programs. | |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
 ### List packages offline
@@ -143,6 +144,19 @@ The comparison shows two commits for Frame with the same digest and no files add
 That revision changed documentation outside Frame.
 Layout stays pinned and the pixel test still passes.
 The [shipping example](https://github.com/dialect-x/dx/blob/v0.17.0/docs/guide/package-updates.md) shows how to trace a change inside a dependency and replay the accepted lock in a fresh project.
+
+## Test the collection
+
+[GUI](stable/ui/gui) uses a pinned version of [Layout](stable/graphics/layout).
+Install it once in a new checkout before running the collection tests.
+The remaining checks can run offline.
+
+```sh
+dx fetch --locked stable/ui/gui
+dx fmt --check .
+dx test stable incubator
+dx test --markdown stable incubator
+```
 
 ## Add a package
 

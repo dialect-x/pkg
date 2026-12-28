@@ -1,0 +1,68 @@
+(import pane :as p)
+(import slider :as d)
+(import std/option)
+
+(fn/private limits [] p/Limits (new p/Limits 280 200 240 160 16))
+
+(fn/private fit [(state p/T) (w i32/T) (h i32/T)] p/View
+  (p/layout state (limits) w h))
+
+(fn/private move [(s p/T) (w i32/T) (h i32/T) (event d/Event)] p/T
+  (let v (fit s w h)
+    (match (get v scale)
+      ((Some info) (match (d/respond info event) ((Some c) (p/adjust s v c)) (_ s)))
+      (_ s))))
+
+(test "right and left remember one preferred width and bottom remembers its own height"
+  (let/* [
+    (s (p/create (variant p/Side Right) 270 175))
+    (right (fit s 900 600))
+    (left (fit (p/dock s (variant p/Side Left)) 900 600))
+    (forced (fit s 320 480))
+    (low (fit s 320 300))
+    (front (fit (p/switch s) 320 300))]
+    (and (match (get right mode) ((Split (Right)) true) (_ false)) (= (get right leading) 614)
+      (match (get left mode) ((Split (Left)) true) (_ false)) (= (get left leading) 270)
+      (match (get forced mode) ((Split (Bottom)) true) (_ false)) (= (get forced leading) 289)
+      (match (get low mode) ((Main) true) (_ false))
+      (match (get front mode) ((Inspector) true) (_ false))
+      (= (get (fit s 900 600) leading) 614))))
+
+(test "exact fit is fixed and one pixel less picks a usable alternative"
+  (let/* [
+    (s (p/create (variant p/Side Right) 270 175))
+    (exact (fit s 536 300))
+    (smaller (fit s 535 300))
+    (next (fit s 537 300))]
+    (and (= (get exact leading) 280) (option/is-none (get exact scale))
+      (match (get exact mode) ((Split (Right)) true) (_ false))
+      (match (get smaller mode) ((Main) true) (_ false))
+      (match (get next scale) ((Some scale) (and (d/valid scale) (= (get scale value) 280))) (_ false)))))
+
+(test "drag changes only a draft and cancel keeps the unclamped preference"
+  (let/* [
+    (s (p/create (variant p/Side Right) 420 187))
+    (begin (move s 600 500 (variant d/Event Start 0 304)))
+    (drag (move begin 600 500 (variant d/Event Move 0 500)))
+    (wrong (move drag 600 500 (variant d/Event Finish 1 314)))
+    (cancel (move wrong 600 500 (variant d/Event Abort 0)))
+    (commit (move drag 600 500 (variant d/Event Finish 0 310)))]
+    (and (= (get (fit drag 600 500) leading) 344)
+      (= (get wrong owner) 0) (= (get wrong width) 420)
+      (= (get cancel owner) -1) (= (get (fit cancel 900 600) leading) 464)
+      (= (get commit width) 274) (= (get commit owner) -1)
+      (= (get commit height) 187) (= (get (fit s 900 600) leading) 464))))
+
+(test "keyboard adjusts the physical leading edge in every orientation"
+  (let/* [
+    (s (p/create (variant p/Side Right) 270 175))
+    (a (move s 800 500 (variant d/Event Forward)))
+    (b (move (p/dock a (variant p/Side Left)) 800 500 (variant d/Event PageDown)))
+    (c (move (p/dock b (variant p/Side Bottom)) 800 500 (variant d/Event Last)))]
+    (and (= (get a width) 269) (= (get b width) 259) (= (get c height) 160) (= (get c width) 259))))
+
+(test "impossible combined minima do not wrap into a fake split"
+  (let/* [
+    (bad (new p/Limits 2000000000 2000000000 2000000000 2000000000 16))
+    (s (p/create (variant p/Side Left) 300 200))]
+    (match (get (p/layout s bad 2147483647 2147483647) mode) ((Main) true) (_ false))))

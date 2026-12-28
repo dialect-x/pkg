@@ -1,0 +1,74 @@
+(import gui/color :as c)
+(import gui/program :as p)
+(import gui/scrub :as s)
+(import gui/slider :as d)
+(import gui/view :as v)
+(import std/array)
+(import std/text)
+
+; Only the opacity has an undo history.
+(struct Model [(color i32/T) (dark bool/T) (opacity s/T)])
+
+; Preset and background choices are independent of pointer transactions.
+(enum Msg (Pick i32/T) (Toggle) (Slide d/Change) (Undo) (Redo))
+
+; Blue over white at half opacity.
+(fn initial [] Model :effects [] (new Model 616922 false (s/create 50 100)))
+
+; Expose the gesture boundary to a parent that can switch pages.
+(fn dragging [(m Model)] bool/T :effects [] (>= (get (get m opacity) owner) 0))
+
+; The slider owns preview, cancel and commit. Undo moves one committed step.
+(fn update [(msg Msg) (m Model)] Model :effects []
+  (let value (get m opacity)
+    (match msg
+      ((Pick hue) (with m {color hue}))
+      ((Toggle) (with m {dark (! (get m dark))}))
+      ((Slide change) (with m {opacity (d/edit value change)}))
+      ((Undo) (with m {opacity (s/undo value)}))
+      ((Redo) (with m {opacity (s/redo value)})))))
+
+; Mix encoded sRGB bytes with nearest-integer rounding.
+(fn/private mix [(m Model)] i32/T
+  (let/* [
+    (percent (s/value (get m opacity)))
+    (base (if (get m dark) 856343 16777215))
+    (apply-channel (lambda [(ch c/Channel)]
+      (i32// (+ 50 (+ (* (c/level (get m color) ch) percent)
+        (* (c/level base ch) (- 100 percent)))) 100)))]
+    (+ (* 65536 (apply-channel (variant c/Channel Red)))
+      (+ (* 256 (apply-channel (variant c/Channel Green))) (apply-channel (variant c/Channel Blue))))))
+
+(fn/private pick [(m Model) (key i32/T) (name text/T) (rgb i32/T)] (v/Slot Msg)
+  (v/fill (v/choice key name (variant Msg Pick rgb) (= rgb (get m color)) :disabled (dragging m))))
+
+; A lazy download captures the latest committed result.
+(fn body [(m Model)] (v/T Msg) :effects []
+  (let/* [
+    (color (mix m))
+    (state (get m opacity))
+    (value (s/value state))
+    (busy (dragging m))
+    (scale (new d/Info 0 100 1 value (get state owner)))]
+    (v/column (array/literal _
+      (v/fill (v/sample 30 (c/hex color) color))
+      (v/fixed 38 (v/row (array/literal _
+        (pick m 31 "Blue" 616922) (pick m 32 "Green" 1736503) (pick m 33 "Violet" 8540383)) :gap 6))
+      (v/fixed 36 (v/toggle 34 "Dark background" (get m dark) (variant Msg Toggle) :disabled busy))
+      (v/fixed 24 (v/label 35 (text/format "Opacity  " value "%" (if busy "    Esc to cancel" ""))))
+      (v/fixed 36 (v/slider 36 "Opacity" scale (lambda [event] (variant Msg Slide event))))
+      (v/fixed 40 (v/row (array/literal _
+        (v/fill (v/button 37 "Undo" (variant Msg Undo) :name "Undo opacity" :shortcut "Mod+Z"
+          :disabled (or busy (! (s/can-undo state)))))
+        (v/fill (v/button 38 "Redo" (variant Msg Redo) :name "Redo opacity" :shortcut "Mod+Shift+Z"
+          :disabled (or busy (! (s/can-redo state)))))
+        (v/fill (v/download 39 "Export" (variant v/Format Css)
+          (lambda [] (text/format ":root { --tint: " (c/hex color) "; }\n")) :disabled busy))) :gap 6))) :gap 8)))
+
+(fn/private view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
+  (v/column (array/literal _
+    (v/fixed 40 (v/label 1 "Blend" :tone (variant v/Tone Heading)))
+    (v/fill (body m))) :gap 12))
+
+; Mount the stand-alone blend tool.
+(fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view))

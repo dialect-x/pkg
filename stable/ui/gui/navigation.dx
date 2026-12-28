@@ -1,0 +1,127 @@
+(import controller :as c)
+(import host)
+(import listbox :as lb)
+(import slider :as d)
+(import tabs :as tabs)
+(import view :as v)
+(import std/array)
+(import std/equal)
+(import std/option)
+
+; Proposes one action in a snapshot of the active controls.
+(enum Intent (Ignore) (Focus i32/T) (Send i32/T v/Event))
+
+; Requests a focus change within the active scope.
+; Changed requires a repaint.
+(enum Result (Ignored) (Focus i32/T) (Changed))
+
+; File actions require a direct gesture on the toolkit's own control.
+(fn/private available [(node v/Node)] bool/T
+  (let/* [
+    (box (get node clip))
+    (info (get node info))]
+    (and (> (get box width) 0) (> (get box height) 0) (! (get info disabled))
+      (match (get info role)
+        ((Button) true) ((Toggle) true) ((Field) true) ((Editor) true) ((Listbox) true)
+        ((Slider) true) ((Scene) true) ((Tabs) true) ((Separator) true)
+        (_ false)))))
+
+(fn/private captured [(node v/Node)] bool/T
+  (match (get (get node info) scale)
+    ((Some data) (>= (get data owner) 0))
+    (_ (match (get (get node info) canvas) ((Some grid) (>= (get grid owner) 0)) (_ false)))))
+
+(fn/private browse [(key c/Key)] lb/Event
+  (match key
+    ((Up) (variant _ Up)) ((Down) (variant _ Down))
+    ((Left) (variant _ PageUp)) ((Right) (variant _ PageDown))
+    ((First) (variant _ Home)) ((Last) (variant _ End))
+    (_ (variant _ Open))))
+
+(fn/private adjust [(key c/Key) (split bool/T)] d/Event
+  (match key
+    ((Left) (variant _ Backward)) ((Right) (variant _ Forward))
+    ((Up) (if split (variant _ Backward) (variant _ PageUp)))
+    ((Down) (if split (variant _ Forward) (variant _ PageDown)))
+    ((First) (variant _ First)) (_ (variant _ Last))))
+
+(fn/private backward [(key c/Key)] bool/T
+  (match key ((Up) true) ((Left) true) ((Previous) true) (_ false)))
+
+(fn/private horizontal [(key c/Key)] bool/T
+  (match key ((Left) true) ((Right) true) (_ false)))
+
+(fn/private edge [(key c/Key)] bool/T
+  (match key ((First) true) ((Last) true) (_ false)))
+
+(fn/private confirm [(node v/Node)] Intent
+  (let key (get node key)
+    (match (get (get node info) role)
+      ((Field) (variant Intent Send key (variant _ Submit)))
+      ((Listbox) (variant Intent Send key (variant _ Browse (variant _ Open))))
+      ((Button) (variant Intent Send key (variant _ Activate)))
+      ((Toggle) (variant Intent Send key (variant _ Activate)))
+      ((Scene) (variant Intent Send key (variant _ Activate)))
+      (_ (variant _ Ignore)))))
+
+(fn/private dismiss [(dialog (option/T v/Window)) (nodes (array/T v/Node)) (focus i32/T)] Intent
+  (match (array/find nodes (lambda [n] (= (get n key) focus)))
+    ((Some n) :when (match (get (get n info) role) ((Field) true) ((Editor) true) (_ false))
+      (variant Intent Send focus (variant _ Escape)))
+    (_ (match dialog
+      ((Some w) (variant Intent Send (get w dismiss) (variant _ Invoke "Escape")))
+      (_ (variant _ Ignore))))))
+
+(fn/private move [(nodes (array/T v/Node)) (at i32/T) (key c/Key)] Intent
+  (let/* [
+    (node (array/get nodes at))
+    (target (get node key))
+    (info (get node info))
+    (count (array/length nodes))
+    (step (if (backward key) (- count 1) 1))
+    (neighbor (get (array/get nodes (i32/% (+ at step) count)) key))]
+    (match key
+      ((Confirm) (confirm node))
+      ((Next) (variant _ Focus neighbor))
+      ((Previous) (variant _ Focus neighbor))
+      (_ (match (get info role)
+        ((Listbox) (variant Intent Send target (variant _ Browse (browse key))))
+        ((Slider) (variant Intent Send target (variant _ Slide (adjust key false))))
+        ; A divider moves perpendicular to the bar.
+        ((Separator) :when (or (edge key) (! (equal/same (horizontal key) (get info horizontal))))
+          (variant Intent Send target (variant _ Slide (adjust key true))))
+        ((Tabs) :when (or (edge key) (horizontal key))
+          (variant Intent Send target (variant _ Select (match key
+            ((Left) (variant tabs/Event Previous)) ((Right) (variant tabs/Event Next))
+            ((First) (variant tabs/Event First)) (_ (variant tabs/Event Last))))))
+        (_ :when (edge key) (variant _ Ignore))
+        (_ (variant _ Focus neighbor)))))))
+
+; Resolves one control against the current frame.
+; Use -1 for no focus.
+; Back dismisses only a field or the current modal.
+; Losing a target never turns a pending confirmation into activation of its replacement.
+(fn route [(nodes (array/T v/Node)) (dialog (option/T v/Window)) (focus i32/T) (button c/Key)]
+  Intent :effects []
+  (match button
+    ((Idle) (variant _ Ignore))
+    ((Blocked) (variant _ Ignore))
+    (_ :when (array/any nodes captured) (variant _ Ignore))
+    (_ (let/* [
+      (items (array/filter nodes available))
+      (count (array/length items))]
+      (match button
+        ((Back) (dismiss dialog items focus))
+        (_ :when (= count 0) (variant _ Ignore))
+        (_ (match (array/find-index items (lambda [n] (= focus (get n key))))
+          ((Some at) (move items at button))
+          ((None) :when (and (>= focus 0) (match button ((Confirm) true) (_ false))) (variant _ Ignore))
+          (_ (variant _ Focus (get (array/get items (if (backward button) (- count 1) 0)) key))))))))))
+
+; Resolves and dispatches input synchronously.
+; Hosts handle only explicit focus requests.
+(fn handle [(app host/T) (focus i32/T) (button c/Key)] Result
+  (match (route (host/nodes app) (host/dialog app) focus button)
+    ((Ignore) (variant Result Ignored))
+    ((Focus key) (variant Result Focus key))
+    ((Send key event) (if (host/send app key event) (variant Result Changed) (variant Result Ignored)))))

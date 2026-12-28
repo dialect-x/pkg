@@ -1,0 +1,20 @@
+(import gui/program :as p)
+(import gui/view :as v)
+(import std/array)
+
+; A single toggle changes the sign.
+(enum Msg (Switch))
+
+(fn/private update [(msg Msg) (busy bool/T)] bool/T :effects []
+  (match msg ((Switch) (bool/! busy))))
+
+(fn/private view [(busy bool/T) (width i32/T) (height i32/T)] (v/T Msg) :effects []
+  (v/column (array/literal _
+    (v/fixed 56 (v/label 1 "Studio" :tone (variant v/Tone Heading)))
+    (v/fill (v/label 2 (if busy "Busy" "Free") :tone (variant v/Tone Readout)))
+    (v/fixed 56 (v/toggle 3 "Do not disturb" busy (variant Msg Switch))))
+    :gap 12))
+
+; The shared host requests a new program on every mount.
+(fn program [] (p/T bool/T Msg) :effects []
+  (p/sandbox false update view))

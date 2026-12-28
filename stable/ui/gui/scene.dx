@@ -1,0 +1,55 @@
+(import layout :as l)
+(import std/array)
+(import std/option)
+(import std/set)
+
+; Describes one rectangle in back-to-front drawing order.
+; A layer may contain many rectangles.
+; RGBA stores the red channel in the low byte, with unpremultiplied components.
+(struct Rect [(key i32/T) (bounds l/Rect) (rgba i32/T)])
+
+; Supplies clipped paint data and distinct visible layers in order of first appearance.
+(struct View [(items (array/T Rect)) (keys (array/T i32/T)) (selected i32/T)])
+
+; Creates one shape from conventional RGB and a separate opacity byte.
+(fn rect [(key i32/T) (x i32/T) (y i32/T) (width i32/T) (height i32/T)
+  (rgb i32/T) (alpha i32/T :default 255)] Rect :effects []
+  (let/* [
+    (a (if (< alpha 0) 0 (if (> alpha 255) 255 alpha)))
+    (r (i32/& (i32/>>> rgb 16) 255))
+    (b (i32/<< (i32/& rgb 255) 16))]
+    (new Rect key (new l/Rect x y width height) (+ (i32/<< a 24) (+ r (+ (i32/& rgb 0xff00) b))))))
+
+; Checks dimensions before sampling a frame.
+(fn supported [(width i32/T) (height i32/T)] bool/T :effects []
+  (and (> width 0) (> height 0) (<= width 16384) (<= height 16384)))
+
+; Clips the scene once for drawing, pointer input and keyboard navigation.
+(fn prepare [(width i32/T) (height i32/T) (items (array/T Rect)) (selected i32/T)]
+  (option/T View) :effects []
+  (if (or (! (supported width height)) (> (array/length items) 3276)
+    (array/any items (lambda [r] (< (get r key) 0)))) (variant option/T None)
+    (let/* [
+      (viewport (new l/Rect 0 0 width height))
+      (visible (array/filter-map items (lambda [r]
+        (let box (l/intersect (get r bounds) viewport)
+          (if (and (> (get box width) 0) (> (get box height) 0) (!= (i32/>>> (get r rgba) 24) 0))
+            (variant option/T Some (with r {bounds box})) (variant option/T None))))))
+      (seen ((set/create i32/T)))
+      (keys (array/filter-map visible (lambda [r]
+        (let key (get r key)
+          (if (set/insert seen key) (variant option/T Some key) (variant option/T None))))))]
+      (variant option/T Some (new View visible keys selected)))))
+
+; Returns the topmost nontransparent layer or -1 outside the artwork.
+(fn hit [(data View) (x i32/T) (y i32/T)] i32/T :effects []
+  (array/fold (get data items) -1 (lambda [key r]
+    (if (l/contains (get r bounds) x y) (get r key) key))))
+
+; Moves keyboard activation to the next visible layer, wrapping at the end.
+(fn next [(data View)] i32/T :effects []
+  (let/* [
+    (keys (get data keys))
+    (n (array/length keys))
+    (at (array/find-index keys (lambda [key] (= key (get data selected)))))]
+    (if (= n 0) -1 (array/get keys (i32/% (+ (option/value-or at -1) 1) n)))))

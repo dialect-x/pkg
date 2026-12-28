@@ -1,0 +1,56 @@
+(import effect :as e)
+(import runtime :as r)
+(import host)
+(import program :as p)
+(import view :as v)
+(import std/array)
+(import std/text)
+
+(fn/private view [(m i32/T) (w i32/T) (h i32/T)] (v/T i32/T) :effects []
+  (v/row (array/literal _
+    (v/fill (v/button 1 "Add" 1))
+    (v/fill (v/label (if (< w 100) 1 2) (text/format m))))))
+
+(fn/private sample [] (p/T i32/T i32/T)
+  (p/sandbox 0 (lambda [n m] (+ n m)) view))
+
+(fn/private value [(app host/T)] text/T
+  (get (get (array/get (host/nodes app) 1) info) text))
+
+(test "mounts from one immutable program stay independent and leave old frames intact"
+  (let/* [
+    (app (sample))
+    (a (host/create app 110 40))
+    (b (host/create app 120 40))
+    (before (host/nodes a))
+    (changed (host/send a 1 (variant v/Event Activate)))]
+    (and changed (text/= (value a) "1") (text/= (value b) "0")
+      (text/= (get (get (array/get before 1) info) text) "0")
+      (= (get (get app state) model) 0)
+      (bool/! (host/resize a 110 40)) (bool/! (host/send a 2 (variant v/Event Activate))))))
+
+(test "a malformed frame cannot deliver messages and reports its duplicate key"
+  (let a (host/create (sample) 90 60)
+    (and (text/= (host/error a) "Duplicate control key 1")
+      (= (array/length (host/nodes a)) 0)
+      (bool/! (host/send a 1 (variant v/Event Activate)))
+      (host/resize a 120 60) (text/= (host/error a) "") (text/= (value a) "0"))))
+
+
+(fn/private loading [] (p/T i32/T e/Reply)
+  (p/element (r/command 0 (r/perform 99 (variant e/Operation Read) (lambda [reply] reply)))
+    (lambda [msg count] (r/stay (+ count 1))) (lambda [_] (array/literal _))
+    (lambda [n _w _h] (v/label 1 (text/format n)))))
+
+(test "the host claims a job once and ignores unexpected or replayed replies"
+  (let a (host/create (loading) 200 40)
+    (match (host/take a)
+      ((Some job)
+        (let token (get job token)
+          (and (= (get job key) 99)
+            (match (host/take a) ((None) true) (_ false))
+            (bool/! (host/complete a (i64/from-i32 42) (variant e/Reply Failed)))
+            (host/complete a token (variant e/Reply Missing))
+            (bool/! (host/complete a token (variant e/Reply Missing)))
+            (text/= (get (get (array/get (host/nodes a) 0) info) text) "1"))))
+      (_ false))))

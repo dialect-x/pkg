@@ -1,0 +1,34 @@
+(import main)
+(import gui/host)
+(import gui/program :as p)
+(import gui/runtime :as r)
+(import gui/view :as v)
+(import std/array)
+(import std/text)
+
+(fn/private sign [(app host/T)] text/T
+  (get (get (array/get (host/nodes app) 1) info) text))
+
+(test "an activation can be replayed from the same immutable snapshot"
+  (let app (main/program)
+    (match (p/frame app 340 460)
+      ((Err _) false)
+      ((Ok frame)
+        (match (v/dispatch frame 3 (variant v/Event Activate))
+          ((None) false)
+          ((Some msg)
+            (let/* [
+              (start (get app state))
+              (busy (r/send start msg))]
+              (and (get busy model) (get (r/send start msg) model)
+                (! (get (r/send busy msg) model)) (! (get start model))))))))))
+
+(test "only the activated mount changes and resizing retains its state"
+  (let/* [
+    (a (host/create (main/program) 340 460))
+    (b (host/create (main/program) 520 520))]
+    (and (text/= (sign a) "Free")
+      (! (host/send a 2 (variant v/Event Activate)))
+      (host/send a 3 (variant v/Event Activate)) (text/= (sign a) "Busy")
+      (host/resize a 520 520) (text/= (sign a) "Busy")
+      (text/= (sign b) "Free"))))

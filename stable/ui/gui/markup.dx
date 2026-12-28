@@ -1,0 +1,21 @@
+(import std/text)
+
+(fn/private copy [(s text/T) (start i32/T) (at i32/T) (out text/Builder)] unit/T :effects []
+  (if (= at (text/code-unit-length s))
+    (text/append out (text/slice s start at))
+    (let/* [
+      (c (text/code-unit-at s at))
+      (entity (match c
+        (38 "&amp;") (60 "&lt;") (62 "&gt;") (34 "&quot;") (39 "&apos;")
+        (_ :when (or (and (< c 32) (!= c 9) (!= c 10) (!= c 13)) (= c 65534) (= c 65535)) "�")
+        (_ "")))]
+      (if (text/= entity "") (copy s start (+ at 1) out)
+        (do
+          (text/append out (text/slice s start at))
+          (text/append out entity)
+          (copy s (+ at 1) (+ at 1) out))))))
+
+; Encodes plain Unicode as XML 1.0 character data for an SVG title.
+(fn title [(s text/T)] text/T :effects []
+  (let out (text/builder)
+    (do (copy s 0 0 out) (text/of-builder out))))

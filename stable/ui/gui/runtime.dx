@@ -1,0 +1,198 @@
+(import effect)
+(import std/array)
+(import std/option)
+(import std/queue)
+(import std/map)
+
+; Defines a headless activation target.
+(struct (Element Msg) [(press Msg)])
+
+; Lifts a child activation into its parent protocol.
+(fn (map A B) [(element (Element A)) (wrap (-> A B))] (Element B) :effects [(call wrap)]
+  (new Element (wrap (get element press))))
+
+; Describes a local service call, queued message, deferred request or cancellation.
+(enum (Cmd Msg)
+  (Call i32/T (-> i32/T Msg :effects []))
+  (Emit Msg)
+  (Perform i32/T effect/Operation (-> effect/Reply Msg :effects []))
+  (Cancel i32/T))
+
+; Calls the deterministic service supplied by the program.
+(fn (request A) [(id i32/T) (reply (-> i32/T A :effects []))] (Cmd A) :effects []
+  (variant Cmd Call id reply))
+
+; Schedules a message after the current update.
+(fn (emit A) [(msg A)] (Cmd A) :effects [] (variant Cmd Emit msg))
+
+; Requests a host operation.
+; The same key replaces any older request.
+(fn (perform A) [(key i32/T) (operation effect/Operation) (reply (-> effect/Reply A :effects []))]
+  (Cmd A) :effects []
+  (variant Cmd Perform key operation reply))
+
+; Stops waiting for the result of a deferred command.
+(fn (cancel A) [(key i32/T)] (Cmd A) :effects [] (variant Cmd Cancel key))
+
+; Pairs the updated model with its ordered requests.
+(struct (Step Model Msg) [(model Model) (commands (array/T (Cmd Msg)))])
+
+; Finishes an update without requesting work.
+(fn (stay Model Msg) [(model Model)] (Step Model Msg) :effects []
+  (new Step model (array/literal _)))
+
+; Finishes an update with one command.
+(fn (command M A) [(model M) (cmd (Cmd A))] (Step M A) :effects []
+  (new Step model (array/literal _ cmd)))
+
+; Specifies a recurring timer with a unique key and a positive period in logical ticks.
+(struct (Sub Msg) [(key i32/T) (period i32/T) (tick Msg)])
+
+; Lifts a request without executing it.
+(fn (map-cmd A B) [(cmd (Cmd A)) (wrap (-> A B :effects []))] (Cmd B) :effects []
+  (match cmd
+    ((Call id reply) (request id (lambda [n] (wrap (reply n)))))
+    ((Emit msg) (emit (wrap msg)))
+    ((Perform key op reply) (perform key op (lambda [result] (wrap (reply result)))))
+    ((Cancel key) (cancel key))))
+
+; Lifts a timer while retaining its schedule identity.
+(fn (map-sub A B) [(sub (Sub A)) (wrap (-> A B :effects []))] (Sub B) :effects []
+  (new Sub (get sub key) (get sub period) (wrap (get sub tick))))
+
+; Combines a pure update, a subscription declaration and a local service.
+; Deferred requests use take and complete.
+(struct (Program Model Msg) [
+  (update (-> Msg Model (Step Model Msg) :effects []))
+  (subscriptions (-> Model (array/T (Sub Msg)) :effects []))
+  (service (-> i32/T i32/T :effects []))])
+
+; Pairs a scheduled subscription with its next absolute deadline.
+(struct (Timer Msg) [(sub (Sub Msg)) (due i64/T)])
+
+; Captures a replay snapshot with pending completions and the ordered request log.
+(struct (State Model Msg) [
+  (program (Program Model Msg)) (model Model) (now i64/T)
+  (timers (array/T (Timer Msg))) (pending (queue/T Msg)) (trace (queue/T i32/T))
+  (effects (effect/T Msg)) (rejected i32/T)])
+
+; Preserve the original deadline only for an unchanged cadence.
+(fn/private (schedule A) [(clock i64/T) (prior (map/T i32/T (Timer A))) (sub (Sub A))] (Timer A) :effects []
+  (let period (get sub period)
+    (match (map/get prior (get sub key))
+      ((Some timer) :when (= (get (get timer sub) period) period) (with timer {sub sub}))
+      (_ (new Timer sub (i64/+ clock (i64/from-i32 period)))))))
+
+; Valid declarations keep their order.
+; A bad period cannot reserve a key.
+(fn/private (reconcile M A) [(state (State M A)) (subs (array/T (Sub A)))] (State M A) :effects []
+  (let/* [
+    (previous ((map/create i32/T (Timer A))))
+    (_ (array/for-each (get state timers)
+      (lambda [timer] (map/put previous (get (get timer sub) key) timer))))
+    (seen ((map/create i32/T bool/T)))
+    (active (array/filter-map subs (lambda [sub]
+      (let key (get sub key)
+        (if (or (<= (get sub period) 0) (map/contains seen key))
+          (variant option/T None)
+          (do (map/put seen key true) (variant option/T Some (schedule (get state now) previous sub))))))))]
+    (with state {timers active rejected (- (array/length subs) (array/length active))})))
+
+(fn/private (issue M A) [(state (State M A)) (cmd (Cmd A))] (State M A) :effects []
+  (match cmd
+    ((Call id reply)
+      (let response (apply (get (get state program) service) id)
+        (with state {pending (queue/push (get state pending) (reply response))
+          trace (queue/push (get state trace) id)})))
+    ((Emit msg) (with state {pending (queue/push (get state pending) msg)}))
+    ((Perform key op reply) (with state {effects (effect/issue (get state effects) key op reply)}))
+    ((Cancel key) (with state {effects (effect/cancel (get state effects) key)}))))
+
+(fn/private (install M A) [(state (State M A)) (step (Step M A))] (State M A) :effects []
+  (let/* [
+    (model (get step model))
+    (subs (apply (get (get state program) subscriptions) model))
+    (next (if (= (array/length subs) 0)
+      (with state {model model timers (array/literal _) rejected 0})
+      (reconcile (with state {model model}) subs)))]
+    (array/fold (get step commands) next issue)))
+
+(fn/private (drain M A) [(state (State M A))] (State M A) :effects []
+  (match (queue/pop (get state pending))
+    ((None) state)
+    ((Some item)
+      (let step (apply (get (get state program) update) (get item first) (get state model))
+        (drain (install (with state {pending (get item second)}) step))))))
+
+; Installs initial subscriptions and drains initialization commands.
+(fn (start M A) [(program (Program M A)) (initial (Step M A))] (State M A) :effects []
+  (let state (new State program (get initial model) (i64/from-i32 0) (array/literal _) (queue/empty) (queue/empty) (effect/empty) 0)
+    (drain (install state initial))))
+
+; Processes a message and all resulting completions in FIFO order.
+(fn (send M A) [(state (State M A)) (msg A)] (State M A) :effects []
+  (drain (with state {pending (queue/push (get state pending) msg)})))
+
+; Pairs a job with the state to install before running it.
+(struct (Claim M A) [(state (State M A)) (job effect/Job)])
+
+; Claims one deferred command, or None when the host can sleep.
+(fn (take M A) [(state (State M A))] (option/T (Claim M A)) :effects []
+  (option/map (effect/take (get state effects)) (lambda [next]
+    (new Claim (with state {effects (get next state)}) (get next job)))))
+
+; Accepts a completion exactly once against the latest state of this instance.
+(fn (complete M A) [(state (State M A)) (token i64/T) (reply effect/Reply)] (State M A) :effects []
+  (match (effect/complete (get state effects) token reply)
+    ((None) state)
+    ((Some next) (send (with state {effects (get next state)}) (get next message)))))
+
+; The first declaration wins a tie.
+; Reconcile again after every delivery.
+(fn/private (earlier A) [(best (option/T (Timer A))) (timer (Timer A))] (option/T (Timer A)) :effects []
+  (match best
+    ((None) (variant option/T Some timer))
+    ((Some old) (if (i64/< (get timer due) (get old due)) (variant option/T Some timer) best))))
+
+(fn/private (reschedule A) [(fired (Sub A)) (timer (Timer A))] (Timer A) :effects []
+  (if (= (get fired key) (get (get timer sub) key))
+    (with timer {due (i64/+ (get timer due) (i64/from-i32 (get fired period)))})
+    timer))
+
+; Returns the next deadline, if any.
+; An absent deadline means the host needs no timer or animation frame.
+(fn (deadline M A) [(state (State M A))] (option/T i64/T) :effects []
+  (option/map (array/fold (get state timers) (variant option/T None) earlier)
+    (lambda [timer] (get timer due))))
+
+(fn/private (advance-clock M A) [(state (State M A)) (end i64/T) (budget i32/T)] (State M A) :effects []
+  (let timers (get state timers)
+    (match (array/fold timers (variant option/T None) earlier)
+      ((Some timer) :when (i64/<= (get timer due) end)
+        (if (<= budget 0) state
+          (let/* [
+            (sub (get timer sub))
+            (next (array/map timers (lambda [t] (reschedule sub t))))
+            (ready (with state {now (get timer due) timers next}))]
+            (advance-clock (send ready (get sub tick)) end (- budget 1)))))
+      (_ (with state {now end})))))
+
+; Advances an absolute clock within the supplied timer delivery budget.
+; Repeat with the same target while a deadline remains due.
+; Reserve room for one more period.
+(fn (advance-to M A) [(state (State M A)) (target i64/T) (budget i32/T)] (State M A) :effects []
+  (let limit (i64/literal "9223372034707292160")
+    (if (i64/< target (get state now)) state
+      (advance-clock state (if (i64/> target limit) limit target) budget))))
+
+; Advances a short replay clock, ignoring attempts to rewind.
+(fn (advance M A) [(state (State M A)) (target i32/T)] (State M A) :effects []
+  (advance-to state (i64/from-i32 target) 2147483647))
+
+; Adapts a model-only update to the same FIFO interpreter.
+(fn (sandbox M A) [(update (-> A M M :effects [])) (initial M)] (State M A) :effects []
+  (start (new Program
+    (lambda [msg model] (stay (update msg model)))
+    (lambda [_] (array/literal _))
+    (lambda [n] n))
+    (stay initial)))

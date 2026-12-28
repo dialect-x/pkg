@@ -1,0 +1,23 @@
+(import history :as h)
+(import std/text)
+
+(test "a bounded history drops exactly the oldest entries and retains earlier cursors"
+  (let/* [
+    (first (h/record (h/create "A" 2) "B" (lambda [a b] (text/= a b))))
+    (latest (h/record (h/record first "C" (lambda [a b] (text/= a b))) "D" (lambda [a b] (text/= a b))))
+    (old (h/undo (h/undo latest)))]
+    (and (text/= "A" (h/value (h/undo first))) (text/= "B" (h/value (h/undo old)))
+      (! (h/can-undo old)) (h/can-redo old)
+      (text/= "D" (h/value (h/redo (h/redo (h/redo old))))))))
+
+(test "a no-op retains redo and a different edit branches"
+  (let/* [
+    (edited (h/record (h/create 2 1) 3 (lambda [a b] (= a b))))
+    (same (h/record (h/undo edited) 2 (lambda [a b] (= a b))))
+    (branch (h/record same 4 (lambda [a b] (= a b))))]
+    (and (= 3 (h/value (h/redo same))) (! (h/can-redo branch))
+      (= 4 (h/value (h/redo branch))) (= 2 (h/value (h/undo branch))))))
+
+(test "a disabled history still replaces the current value"
+  (let next (h/record (h/create 7 -1) 9 (lambda [a b] (= a b)))
+    (and (! (h/can-undo next)) (= 9 (h/value (h/undo next))))))

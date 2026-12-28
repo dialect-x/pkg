@@ -1,0 +1,22 @@
+(import svg)
+(import scene :as s)
+(import std/array)
+(import std/option)
+(import std/text)
+(import std/xml)
+
+(test "SVG clips, removes transparent pieces and keeps an escaped title and opacity"
+  (match (svg/render "Room </title> & 🌊" 320 180 (array/literal _
+    (s/rect 0 -12 0 42 100 0x0080ff)
+    (s/rect 1 5 1 20 60 0x000000 :alpha 0)
+    (s/rect 2 300 160 60 42 0x112233 :alpha 128)))
+    ((Some data) (and
+      (text/contains data "<title>Room &lt;/title&gt; &amp; 🌊</title>")
+      (text/contains data "<rect x=\"0\" y=\"0\" width=\"30\" height=\"100\" fill=\"#0080FF\"/>")
+      (! (text/contains data "#000000"))
+      (text/contains data "<rect x=\"300\" y=\"160\" width=\"20\" height=\"20\" fill=\"#112233\" fill-opacity=\"0.50196\"/>")
+      (match (xml/tokenize data) ((Ok _) true) (_ false))))
+    (_ false)))
+
+(test "invalid frames cannot create SVG"
+  (option/is-none (svg/render "" 0 180 (array/literal _))))

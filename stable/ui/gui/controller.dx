@@ -1,0 +1,79 @@
+(import std/equal)
+
+; Represents one button, no button or a blocked sample.
+; Report Blocked for a chord or invalid input.
+(enum Key (Idle) (Up) (Down) (Left) (Right) (Previous) (Next) (First) (Last) (Confirm) (Back) (Blocked)
+  :derive [equal/Eq])
+
+; Records a button and axes in the range -1000 to 1000.
+; Right and down are positive.
+; Focus and scope identify the current control and dialog, or -1 if absent.
+(struct Sample [(key Key) (x i32/T :default 0) (y i32/T :default 0)
+  (focus i32/T :default -1) (scope i32/T :default -1)])
+
+; Tracks one connected controller independently.
+(struct/opaque T [(held Key) (event Key) (delay i32/T) (focus i32/T) (scope i32/T)])
+
+; Resets the cursor on attachment, disconnection or window deactivation.
+(fn create [] T :effects [] (new T (variant Key Blocked) (variant Key Idle) -1 -1 -1))
+
+; Returns one action from the last sample.
+; Idle means no action.
+(fn event [(t T)] Key :effects [] (get t event))
+
+; Drops a queued action if focus or the dialog changed before dispatch.
+(fn at [(t T) (focus i32/T) (scope i32/T)] Key :effects []
+  (if (and (= focus (get t focus)) (= scope (get t scope))) (get t event) (variant Key Idle)))
+
+; Returns milliseconds until the next repeat, or -1 when no timer is needed.
+(fn delay [(t T)] i32/T :effects [] (get t delay))
+
+(fn/private direction [(k Key)] bool/T
+  (match k ((Up) true) ((Down) true) ((Left) true) ((Right) true) (_ false)))
+
+; A stick engages at 60% and releases at 35%.
+; At a diagonal, keep the current direction until the other axis leads it by 15 percentage points.
+(fn/private stick [(held Key) (x i32/T) (y i32/T)] Key
+  (let/* [
+    (h (if (< x 0) (- 0 x) x))
+    (v (if (< y 0) (- 0 y) y))
+    (across (if (< x 0) (variant Key Left) (variant Key Right)))
+    (along (if (< y 0) (variant Key Up) (variant Key Down)))]
+    (match held
+      (_ :when (and (equal/same held across) (> h 350) (or (< v 600) (< v (+ h 150)))) held)
+      (_ :when (and (equal/same held along) (> v 350) (or (< h 600) (< h (+ v 150)))) held)
+      (_ :when (and (>= h 600) (> h v)) across)
+      (_ :when (>= v 600) along)
+      (_ (variant Key Idle)))))
+
+(fn/private hold [(t T) (ms i32/T)] T
+  (let remaining (get t delay)
+    (if (or (< remaining 0) (< ms remaining))
+      (with t {event (variant _ Idle) delay (if (< remaining 0) -1 (- remaining ms))})
+      (with t {event (get t held) delay (- 100 (i32/% (- ms remaining) 100))}))))
+
+; Interprets a sample with elapsed milliseconds since the previous sample.
+; A delayed poll delivers at most one movement and retains the repeat phase.
+; Changing the focused key or dialog during a hold requires a neutral sample.
+(fn step [(t T) (s Sample) (ms i32/T)] T :effects []
+  (let/* [
+    (x (get s x))
+    (y (get s y))
+    (key (get s key))
+    (held (get t held))
+    (center (and (>= x -350) (<= x 350) (>= y -350) (<= y 350)))
+    (idle (variant Key Idle))
+    (blocked (variant Key Blocked))]
+    (match key
+      (_ :when (or (< ms 0) (< x -1000) (> x 1000) (< y -1000) (> y 1000)
+        (equal/same key blocked) (and (! center) (! (equal/same key idle)))) (create))
+      ((Idle) :when center (new T idle idle -1 (get s focus) (get s scope)))
+      (_ :when (or (equal/same held blocked)
+        (and (! (equal/same held idle))
+          (or (!= (get t focus) (get s focus)) (!= (get t scope) (get s scope))))) (create))
+      (_ (let next (if center key (stick held x y))
+        (match next
+          (_ :when (equal/same held next) (hold t ms))
+          (_ :when (or (equal/same held idle) (and (direction held) (direction next)))
+            (new T next next (if (direction next) 400 -1) (get s focus) (get s scope)))
+          (_ (create))))))))

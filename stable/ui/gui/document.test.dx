@@ -1,0 +1,76 @@
+(import document :as d)
+(import effect :as e)
+(import runtime :as r)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(fn/private writer [] d/T
+  (d/open 8 (variant option/T None)))
+
+(fn/private write [(step (r/Step d/T e/Reply)) (expected (option/T text/T)) (value text/T)] bool/T
+  (let jobs (get step commands)
+    (and (= (array/length jobs) 1)
+      (match (array/get jobs 0)
+        ((Perform 8 (Write old s) _)
+          (and (text/= s value)
+            (match expected
+              ((None) (option/is-none old))
+              ((Some base) (match old ((Some prior) (text/= base prior)) (_ false))))))
+        (_ false)))))
+
+(fn/private quiet [(step (r/Step d/T e/Reply))] bool/T
+  (= (array/length (get step commands)) 0))
+
+(test "a burst starts one write then publishes only the latest revision"
+  (let/* [
+    (first (d/edit (writer) "alpha"))
+    (second (d/edit (get first model) "beta"))
+    (third (d/edit (get second model) "gamma"))
+    (next (d/complete (get third model) (variant e/Reply Stored)))
+    (done (d/complete (get next model) (variant e/Reply Stored)))]
+    (and (write first (variant option/T None) "alpha")
+      (quiet second) (quiet third) (write next (variant option/T Some "alpha") "gamma")
+      (quiet done) (quiet (d/edit (get done model) "gamma"))
+      (match (d/status (get done model)) ((Synced) true) (_ false)))))
+
+(test "undo while saving restores the prior document after the receipt"
+  (let/* [
+    (start (d/open 8 (variant option/T Some "before")))
+    (sent (get (d/edit start "after") model))
+    (undo (d/edit sent "before"))
+    (restore (d/complete (get undo model) (variant e/Reply Stored)))]
+    (and (quiet undo) (write restore (variant option/T Some "after") "before"))))
+
+(test "failure needs explicit retry and conflict never retries against newer contents"
+  (let/* [
+    (before (variant option/T Some "a"))
+    (sent (get (d/edit (d/open 8 before) "b") model))
+    (failure (get (d/complete sent (variant e/Reply Failed)) model))
+    (more (d/edit failure "c"))
+    (retry (d/retry (get more model)))
+    (blocked (d/complete (get retry model) (variant e/Reply Conflict)))]
+    (and (quiet more) (write retry before "c") (quiet blocked)
+      (match (d/status (get blocked model)) ((Conflict) true) (_ false))
+      (quiet (d/edit (get blocked model) "d")) (quiet (d/retry (get blocked model))))))
+
+(test "missing and empty contents stay distinct and a denied writer stays local"
+  (let/* [
+    (empty (d/edit (writer) ""))
+    (denied (d/complete (get empty model) (variant e/Reply Denied)))]
+    (and (write empty (variant option/T None) "")
+      (quiet (d/edit (d/open 8 (variant option/T Some "")) ""))
+      (match (d/status (get denied model)) ((Denied) true) (_ false))
+      (quiet (d/retry (get denied model))) (quiet (d/edit (get denied model) "x")))))
+
+(test "recovery sees the last acknowledged text even when the newest write conflicts"
+  (let/* [
+    (first (d/edit (writer) "one"))
+    (second (d/edit (get first model) "two"))
+    (next (d/complete (get second model) (variant e/Reply Stored)))
+    (failed (d/complete (get next model) (variant e/Reply Conflict)))
+    (edit (d/edit (get failed model) "three"))]
+    (and (option/is-none (d/baseline (get second model)))
+      (text/= (option/value-or (d/baseline (get next model)) "") "one")
+      (text/= (option/value-or (d/baseline (get edit model)) "") "one")
+      (quiet edit))))

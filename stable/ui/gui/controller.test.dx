@@ -1,0 +1,112 @@
+(import controller :as c)
+(import std/equal)
+
+(fn/private button [(k c/Key)] c/Sample (new c/Sample {key k}))
+(fn/private stick [(x i32/T) (y i32/T)] c/Sample (new c/Sample {key (variant _ Idle) x x y y}))
+(fn/private ready [] c/T (c/step (c/create) (stick 0 0) 0))
+(fn/private sent [(t c/T) (k c/Key)] bool/T (equal/same (c/event t) k))
+(fn/private silent [(t c/T)] bool/T (sent t (variant _ Idle)))
+
+(test "queued input belongs to one focused key in one scope"
+  (let action (c/step (ready) (new c/Sample {key (variant _ Confirm) focus 4 scope 17}) 1)
+    (and (equal/same (c/at action 4 17) (variant _ Confirm))
+      (equal/same (c/at action 4 -1) (variant _ Idle))
+      (equal/same (c/at action 7 17) (variant _ Idle))
+      (equal/same (c/at (c/create) -1 -1) (variant _ Idle)))))
+
+(test "attachment and reconnect require a neutral sample before action"
+  (let/* [
+    (press (button (variant _ Confirm)))
+    (held (c/step (c/create) press 42))
+    (noise (c/step held (stick 351 0) 8))
+    (blocked (c/step noise press 1))
+    (center (c/step blocked (stick -350 350) 1))
+    (acted (c/step center press 1))]
+    (and (silent held) (silent noise) (silent blocked) (silent center)
+      (sent acted (variant _ Confirm)) (= (c/delay acted) -1)
+      (silent (c/step (c/create) (stick 990 0) 1000)))))
+
+(test "stick uses separate engagement and release thresholds and stable diagonals"
+  (let/* [
+    (near (c/step (ready) (stick 599 -599) 1))
+    (down (c/step near (stick 600 600) 1))
+    (drift (c/step down (stick 799 650) 10))
+    (swap (c/step drift (stick 800 650) 20))
+    (hold (c/step swap (stick 351 0) 10))
+    (rest (c/step hold (stick 350 0) 1))
+    (left (c/step rest (stick -1000 0) 3))
+    (up (c/step left (stick 0 -600) 2))]
+    (and (silent near) (sent down (variant _ Down))
+      (silent drift) (= (c/delay drift) 390)
+      (sent swap (variant _ Right)) (silent hold) (= (c/delay hold) 390)
+      (silent rest) (= (c/delay rest) -1)
+      (sent left (variant _ Left)) (sent up (variant _ Up)))))
+
+(test "held movement coalesces missed repeats and keeps the original phase"
+  (let/* [
+    (sample (button (variant _ Down)))
+    (start (c/step (ready) sample 333))
+    (waiting (c/step start sample 399))
+    (tick (c/step waiting sample 1))
+    (late (c/step tick sample 277))
+    (next (c/step late sample 23))
+    (huge (c/step start sample 2147483647))]
+    (and (sent start (variant _ Down)) (= (c/delay start) 400)
+      (silent waiting) (= (c/delay waiting) 1)
+      (sent tick (variant _ Down)) (= (c/delay tick) 100)
+      (sent late (variant _ Down)) (= (c/delay late) 23)
+      (sent next (variant _ Down)) (= (c/delay next) 100)
+      (sent huge (variant _ Down)) (= (c/delay huge) 53)
+      (silent (c/step huge sample 0))
+      (sent (c/step waiting sample 1) (variant _ Down)))))
+
+(fn/private once [(k c/Key)] bool/T
+  (let/* [
+    (s (button k))
+    (first (c/step (ready) s 1))
+    (held (c/step first s 5000))
+    (changed (c/step held (stick 900 0) 1))
+    (later (c/step changed (stick 0 0) 1))]
+    (and (sent first k) (= (c/delay first) -1)
+      (silent held) (silent changed) (sent (c/step later s 0) k))))
+
+(test "accept, back and focus traversal require a fresh press"
+  (and (once (variant _ Confirm)) (once (variant _ Back))
+    (once (variant _ First)) (once (variant _ Last)) (once (variant _ Next)) (once (variant _ Previous))))
+
+(fn/private blocked [(s c/Sample) (ms i32/T)] bool/T
+  (let/* [
+    (t (c/step (ready) s ms))
+    (pressed (button (variant _ Confirm)))]
+    (and (silent t) (= (c/delay t) -1) (silent (c/step t pressed 1))
+      (sent (c/step (c/step t (stick 0 0) 1) pressed 1) (variant _ Confirm)))))
+
+(test "invalid axes and chords clear repeats and cannot turn into a button press"
+  (and (blocked (stick -2147483648 0) 0) (blocked (stick 0 1001) 0)
+    (blocked (stick 0 0) -1) (blocked (button (variant _ Blocked)) 3)
+    (blocked (new c/Sample {key (variant _ Confirm) x -351}) 3)))
+
+(test "a held movement cannot jump to another control or dialog"
+  (let/* [
+    (s (new c/Sample {key (variant _ Left) focus 20}))
+    (t (c/step (ready) s 0))
+    (blur (c/step t (with s {focus 21}) 400))
+    (modal (c/step t (with s {scope 20}) 400))]
+    (and (sent t (variant _ Left)) (silent blur) (silent modal)
+      (silent (c/step blur s 5000)) (silent (c/step modal s 5000))
+      (sent (c/step t s 400) (variant _ Left)))))
+
+; Compare an irregular poll stream with a fixed series of absolute deadlines.
+(fn/private sweep [(t c/T) (now i32/T) (due i32/T) (n i32/T)] bool/T
+  (if (= n 0) true
+    (let/* [
+      (span (i32/% (* n 307) 823))
+      (at (+ now span))
+      (next (c/step t (button (variant _ Right)) span))
+      (fire (>= at due))
+      (deadline (if fire (* (+ (i32// at 100) 1) 100) due))]
+      (and (if fire (sent next (variant _ Right)) (silent next))
+        (= (c/delay next) (- deadline at)) (sweep next at deadline (- n 1))))))
+
+(test "an irregular polling schedule keeps the absolute repeat deadlines"
+  (sweep (c/step (ready) (button (variant _ Right)) 0) 0 400 4096))

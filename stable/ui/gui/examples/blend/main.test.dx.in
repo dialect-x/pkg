@@ -1,0 +1,33 @@
+(import main)
+(import gui/host)
+(import gui/slider :as d)
+(import gui/view :as v)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(fn/private shows [(app host/T) (hex text/T)] bool/T
+  (array/any (host/nodes app) (lambda [n]
+    (and (= (get n key) 30) (text/= (get (get n info) text) hex)))))
+
+(fn/private slide [(app host/T) (event d/Event)] bool/T
+  (host/send app 36 (variant v/Event Slide event)))
+
+(fn/private press [(app host/T) (key i32/T)] bool/T
+  (host/send app key (variant v/Event Activate)))
+
+(test "preview stays private and undo treats a drag as one opacity change"
+  (let a (host/create (main/program) 280 400)
+    (and (shows a "#84B4ED") (! (press a 37))
+      (slide a (variant d/Event Start 2 80)) (shows a "#3A87E1")
+      (option/is-none (host/file a 39)) (! (press a 34))
+      (slide a (variant d/Event Abort 2)) (shows a "#84B4ED")
+      (slide a (variant d/Event Start 3 35)) (slide a (variant d/Event Move 3 80))
+      (slide a (variant d/Event Finish 3 100)) (shows a "#0969DA")
+      (press a 37) (shows a "#84B4ED") (press a 38) (shows a "#0969DA")
+      (slide a (variant d/Event First)) (shows a "#FFFFFF")
+      (press a 34) (shows a "#0D1117")
+      (press a 33) (slide a (variant d/Event Value 50)) (shows a "#48317B")
+      (match (host/file a 39)
+        ((Some file) (text/= (get file contents) ":root { --tint: #48317B; }\n"))
+        (_ false)))))

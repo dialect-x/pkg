@@ -1,0 +1,72 @@
+(import prose)
+(import std/array)
+(import std/iter)
+(import std/option)
+(import std/text)
+
+(test "a preview collapses ASCII whitespace and preserves other text"
+  (and (text/= (prose/preview "   \n\t" 20) "")
+    (text/= (prose/preview " \tWater\r\n\n plants   today " 18) "Water plants today")
+    (text/= (prose/preview "  زهرة\n🌱  " 8) "زهرة 🌱")
+    (text/= (prose/preview "a b" 4) "a b")))
+
+(test "short previews include the ellipsis in their budget and leave no space before it"
+  (and (text/= (prose/preview "one two" 5) "one…")
+    (text/= (prose/preview "one two" 6) "one t…")
+    (text/= (prose/preview "one two" 7) "one two")
+    (text/= (prose/preview "ab" 1) "…")
+    (text/= (prose/preview "a" 1) "a")
+    (text/= (prose/preview "a" 0) "")
+    (text/= (prose/preview "a" -1) "")))
+
+(test "a boundary never splits a supplementary character"
+  (and (text/= (prose/preview "🌏 ok" 2) "…")
+    (text/= (prose/preview "a🌏bc" 3) "a…")
+    (text/= (prose/preview "a🌏bc" 4) "a🌏…")
+    (text/= (prose/preview "a🌏bc" 5) "a🌏bc")))
+
+(test "a long first word and distant whitespace preserve the exact-fit boundary"
+  (let/* [
+    (value (text/format "ab" (text/repeat " " 32768) "🌱"))
+    (word (text/repeat "z" 65536))]
+    (and (text/= (prose/preview (text/format value (text/repeat "\t" 32768)) 5) "ab 🌱")
+      (text/= (prose/preview (text/format value word) 5) "ab…")
+      (text/= (prose/preview word 4) "zzz…"))))
+
+(test "the draft count follows text/words across separators, scripts and supplementary characters"
+  (array/all (array/literal text/T "" " \t\r\n" "word" "one two  three" "🌍🌱🌍" "हिन्दी　東京" "A B C"
+    "💌\t🚲\n小城\u000bПривет\u000cمرحبا\r\n" "έ\t   three, four.  ")
+    (lambda [s] (= (prose/word-count s) (iter/fold (text/words s) 0 (lambda [n _] (+ n 1)))))))
+
+(test "a large draft does not grow the call stack"
+  (= (prose/word-count (text/repeat "a b " 65536)) 131072))
+
+(fn/private difference [(before text/T) (after text/T) (start i32/T) (end i32/T)] bool/T
+  (match (prose/changes before after)
+    ((Some r) (and (= (get r start) start) (= (get r end) end) (prose/valid after r)))
+    (_ false)))
+
+(test "one changed span covers separated edits and a deletion leaves a caret"
+  (and (option/is-none (prose/changes "" ""))
+    (option/is-none (prose/changes "🌏\nMap" "🌏\nMap"))
+    (difference "abcde" "abXde" 2 3) (difference "abcde" "aXcYe" 1 4)
+    (difference "keep" "" 0 0) (difference "ab 🌏" "ab" 2 2)
+    (difference "" "🌏" 0 2) (difference "🌏🌏" "🌏z🌏" 2 3)
+    (difference "Trip 🌏" "Trip 🌍" 5 7)
+    (difference "𐀀!" "𐐀!" 0 2)
+    (difference "a🌏!" "a!🌏!" 1 2)))
+
+(test "range endpoints must lie on UTF-16 boundaries in the supplied text"
+  (let value "a🌏!"
+    (and (prose/valid value (new prose/Range 0 4))
+      (prose/valid value (new prose/Range 1 3))
+      (prose/valid value (new prose/Range 4 4))
+      (! (prose/valid value (new prose/Range 1 2)))
+      (! (prose/valid value (new prose/Range 2 3)))
+      (! (prose/valid value (new prose/Range -1 0)))
+      (! (prose/valid value (new prose/Range 3 2)))
+      (! (prose/valid value (new prose/Range 3 5))))))
+
+(test "scan large shared prefixes and suffixes without a recursive stack"
+  (let s (text/repeat "🌏" 65535)
+    (difference (text/format s "x" s) (text/format s "🦋" s) 131070 131072)))

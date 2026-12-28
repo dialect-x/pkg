@@ -1,0 +1,28 @@
+(import main)
+(import gui/host)
+(import gui/view :as v)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(fn/private click [(app host/T) (key i32/T)] bool/T
+  (host/send app key (variant v/Event Activate)))
+
+(fn/private percent [(app host/T)] i32/T
+  (match (array/find (host/nodes app) (lambda [n] (= (get n key) 58)))
+    ((Some n) (get (get n info) percent)) (_ (trap))))
+
+(test "modal isolation, cancellation and clearing respect the selected colors"
+  (let a (host/create (main/program) 248 360)
+    (and (= (percent a) 75)
+      (click a 50) (= (percent a) 50)
+      (match (host/file a 62)
+        ((Some f) (text/= (get f contents) ":root {\n  --green: #1A7F37;\n  --violet: #8250DF;\n}\n"))
+        (_ false))
+      (click a 61) (option/is-some (host/dialog a))
+      (! (click a 50)) (option/is-none (host/file a 62))
+      (host/send a 73 (variant v/Event Invoke "Escape"))
+      (= (percent a) 50) (click a 61) (click a 74)
+      (= (percent a) 0) (! (click a 61)) (option/is-none (host/file a 62))
+      (click a 60) (= (percent a) 100) (! (click a 60))
+      (option/is-some (host/file a 62)))))

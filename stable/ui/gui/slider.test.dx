@@ -1,0 +1,74 @@
+(import slider :as d)
+(import view :as v)
+(import layout :as l)
+(import std/option)
+(import scrub :as s)
+
+(enum Msg (Edit i32/T d/Change))
+
+(fn/private frame [(scale d/Info) (locked bool/T :default false)] (v/Frame Msg)
+  (let control (v/slider 3 "Angle" scale (lambda [c] c) :disabled locked)
+    (match (v/arrange (v/map control (lambda [c] (variant Msg Edit 93 c))) (new l/Rect 0 0 200 44))
+      ((Ok f) f) (_ (trap)))))
+
+(fn/private input [(scale d/Info) (event d/Event)] (option/T d/Change)
+  (match (v/dispatch (frame scale) 3 (variant v/Event Slide event))
+    ((Some (Edit 93 c)) (variant option/T Some c))
+    (_ (variant option/T None))))
+
+(fn/private invalid [(scale d/Info)] bool/T
+  (match (v/arrange (v/slider 23 "Invalid" scale (lambda [c] c)) (new l/Rect 2 3 230 32))
+    ((Err (InvalidSlider 23)) true) (_ false)))
+
+(test "reject invalid ranges, steps, off-grid values and overflowing spans before mounting"
+  (and (invalid (new d/Info 2 2 1 2 -1)) (invalid (new d/Info 4 2 1 4 -1))
+    (invalid (new d/Info -4 5 0 0 -1)) (invalid (new d/Info 0 10 3 0 -1))
+    (invalid (new d/Info -8 8 2 1 -1)) (invalid (new d/Info 0 8 2 10 -1))
+    (invalid (new d/Info -2147483648 2147483647 1 0 -1))
+    (invalid (new d/Info 0 255 1 240 -2))))
+
+(test "keyboard actions clamp to endpoints and do not wrap at the signed bounds"
+  (let/* [
+    (scale (new d/Info -10 90 2 6 -1))
+    (high (new d/Info 0 2147483647 1 2147483646 -1))
+    (low (new d/Info -2147483648 -1 1 -2147483647 -1))]
+    (and
+      (match (input scale (variant d/Event Forward)) ((Some {phase (Set) value 8}) true) (_ false))
+      (match (input scale (variant d/Event PageDown)) ((Some {value -10}) true) (_ false))
+      (match (input scale (variant d/Event First)) ((Some {value -10}) true) (_ false))
+      (match (input scale (variant d/Event Last)) ((Some {value 90}) true) (_ false))
+      (match (input high (variant d/Event PageUp)) ((Some {value 2147483647}) true) (_ false))
+      (match (input low (variant d/Event PageDown)) ((Some {value -2147483648}) true) (_ false))
+      (option/is-none (input (with scale {value -10}) (variant d/Event Backward)))
+      (option/is-none (v/dispatch (frame scale true) 3 (variant v/Event Slide (variant d/Event Last)))))))
+
+(test "only the captured pointer can change or finish the preview"
+  (let/* [
+    (free (new d/Info -12 12 4 0 -1))
+    (busy (with free {owner 5}))]
+    (and
+      (match (input free (variant d/Event Start 5 -10))
+        ((Some {phase (Begin) owner 5 value -8}) true) (_ false))
+      (match (input busy (variant d/Event Move 5 999))
+        ((Some {phase (Preview) value 12}) true) (_ false))
+      (match (input busy (variant d/Event Finish 5 0))
+        ((Some {phase (Commit) value 0}) true) (_ false))
+      (match (input busy (variant d/Event Abort 5)) ((Some {phase (Cancel)}) true) (_ false))
+      (option/is-none (input free (variant d/Event Start -1 3)))
+      (option/is-none (input free (variant d/Event Finish 5 3)))
+      (option/is-none (input busy (variant d/Event Finish 6 3)))
+      (option/is-none (input busy (variant d/Event Abort 6)))
+      (option/is-none (input busy (variant d/Event Forward)))
+      (option/is-none (input busy (variant d/Event Start 6 0))))))
+
+(test "the scrub adapter commits the final value once and cancel discards the preview"
+  (let/* [
+    (base (s/create 24 255))
+    (start (d/edit base (new d/Change (variant d/Phase Begin) 3 12)))
+    (moved (d/edit start (new d/Change (variant d/Phase Preview) 3 60)))
+    (saved (d/edit moved (new d/Change (variant d/Phase Commit) 3 100)))
+    (cancel (d/edit moved (new d/Change (variant d/Phase Cancel) 3 60)))]
+    (and (= (s/value moved) 60) (bool/! (s/can-undo moved))
+      (= (s/value saved) 100) (= (s/value (s/undo saved)) 24)
+      (bool/! (s/can-undo (s/undo saved))) (= (s/value cancel) 24)
+      (bool/! (s/can-undo cancel)))))

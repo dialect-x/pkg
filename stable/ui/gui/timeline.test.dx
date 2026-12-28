@@ -1,0 +1,74 @@
+(import timeline :as t)
+
+(fn/private moving [(mode t/Mode)] t/T (t/play (t/create 5 24 mode)))
+
+(test "accumulated fractions survive pause and reach the exact second"
+  (let/* [
+    (a (moving (variant t/Mode Loop)))
+    (b (t/advance a 41))
+    (idle (t/pause b))
+    (c (t/advance (t/play (t/advance idle 240)) 1))
+    (d (t/advance c 958))]
+    (and (= (get b frame) 0) (= (get b remainder) 984) (= (get c frame) 1) (= (get c remainder) 8)
+      (= (get d frame) 4) (= (get d remainder) 0) (get d playing)
+      (= (get a frame) 0) (= (get (t/advance c -12) remainder) 8))))
+
+(test "once stops at the last frame and restarts from zero"
+  (let/* [
+    (a (t/advance (moving (variant t/Mode Once)) 166))
+    (b (t/advance a 1))
+    (c (t/play b))]
+    (and (= (get a frame) 3) (get a playing) (= (get b frame) 4)
+      (bool/! (get b playing)) (= (get b remainder) 0) (get c playing) (= (get c frame) 0))))
+
+(test "bounce changes direction on arrival and skips complete cycles"
+  (let/* [
+    (a (t/play (t/create 5 10 (variant t/Mode Bounce))))
+    (b (t/advance a 400))
+    (c (t/advance b 210))
+    (d (t/advance c 190))
+    (e (t/advance a 2147483647))]
+    (and (= (get b frame) 4) (get b backward) (= (get c frame) 2) (get c backward)
+      (= (get d frame) 0) (bool/! (get d backward))
+      (= (get e frame) 4) (get e backward) (= (get e remainder) 470))))
+
+(test "large spans use wide edges and one frame stays idle"
+  (let/* [
+    (a (t/play (t/create 2147483647 1000 (variant t/Mode Bounce))))
+    (b (t/advance a 2147483647))
+    (c (t/advance b 2147483647))
+    (still (t/play (t/create 0 0 (variant t/Mode Loop))))]
+    (and (= (get b frame) 2147483645) (get b backward) (= (get c frame) 2) (bool/! (get c backward))
+      (bool/! (get still playing)) (= (get (t/advance still 900) frame) 0))))
+
+; Independent one-millisecond simulation. At most one frame boundary per call.
+(fn/private step [(a t/T)] t/T
+  (let/* [
+    (sum (+ (get a remainder) (get a fps)))
+    (last (- (get a count) 1))
+    (n (+ (get a frame) (if (get a backward) -1 1)))
+    (next (with a {frame n remainder (- sum 1000)}))]
+    (if (bool/! (get a playing)) a
+      (if (< sum 1000) (with a {remainder sum})
+        (match (get a mode)
+          ((Once) (if (= n last) (with next {playing false remainder 0}) next))
+          ((Loop) (if (> n last) (with next {frame 0}) next))
+          ((Bounce) (with next {backward (or (= n last) (and (get a backward) (> n 0)))})))))))
+
+(fn/private compare [(start t/T) (expected t/T) (ms i32/T)] bool/T
+  (let actual (t/advance start ms)
+    (and (= (get expected frame) (get actual frame))
+      (= (get expected remainder) (get actual remainder))
+      (if (get expected playing) (get actual playing) (bool/! (get actual playing)))
+      (if (get expected backward) (get actual backward) (bool/! (get actual backward)))
+      (or (= ms 2300) (compare start (step expected) (+ ms 1))))))
+
+(fn/private cases [(mode t/Mode)] bool/T
+  (let/* [
+    (a (t/play (t/create 7 59 mode)))
+    (b (t/play (t/seek (t/create 2 999 mode) 4)))
+    (c (t/advance a 173))]
+    (and (compare a a 0) (compare b b 0) (compare c c 0))))
+
+(test "large advances agree with 20709 independently simulated timestamps"
+  (and (cases (variant t/Mode Once)) (cases (variant t/Mode Loop)) (cases (variant t/Mode Bounce))))

@@ -1,0 +1,56 @@
+(import scene :as s)
+(import layout :as l)
+(import view :as v)
+(import std/array)
+(import std/option)
+
+(fn/private sample [(_w i32/T) (_h i32/T)] (array/T s/Rect) :effects []
+  (array/literal _
+    (s/rect 30 -10 -10 70 40 0xabcdef)
+    (s/rect 20 10 5 100 8 0x102030 :alpha 200)
+    (s/rect 18 2 4 20 20 0x012345 :alpha 0)
+    (s/rect 16 2147483645 0 8 20 0xaaaaaa)
+    (s/rect 30 18 7 3 12 0xeecc44)))
+
+(test "scene clips in paint order, discards invisible shapes and preserves exact bytes"
+  (match (s/prepare 40 20 (sample 40 20) 20)
+    ((Some data)
+      (let/* [
+        (items (get data items))
+        (a (array/get items 0))
+        (b (array/get items 1))]
+        (and (= (array/length items) 3)
+          (= (get (get a bounds) x) 0) (= (get (get a bounds) height) 20)
+          (= (get (get b bounds) width) 30) (= (get b rgba) -936370160)
+          (= (s/hit data 11 7) 20) (= (s/hit data 20 9) 30)
+          (= (s/hit data 21 9) 20) (= (s/hit data 39 13) 30)
+          (= (s/hit data 40 13) -1) (= (s/hit data 39 20) -1)
+          (= (s/hit data -1 0) -1)
+          (= (s/next data) 30) (= (s/next (with data {selected 30})) 20)
+          (= (s/next (with data {selected 999})) 30))))
+    (_ false)))
+
+(test "reject untrusted sizes and identities before calling a sampler"
+  (let a (s/rect 1 0 0 1 1 0)
+    (and (option/is-none (s/prepare 1 1 (array/init 3277 (lambda [_] a)) 0))
+      (option/is-none (s/prepare 1 1 (array/literal _ (with a {key -1})) 0))
+      (match (v/arrange (v/scene 9 "Sample" -1 (lambda [_ _] (trap)) (lambda [id] id))
+        (new l/Rect 0 0 16385 5))
+        ((Err (InvalidScene 9)) true) (_ false)))))
+
+(test "mapped scene responds to keyboard and local half-open pixels only when enabled"
+  (let/* [
+    (box (new l/Rect 24 48 40 20))
+    (canvas (v/map (v/scene 9 "Sample" 30 sample (lambda [id] id)) (lambda [id] (+ 2 id))))
+    (locked (v/scene 9 "Locked" 30 sample (lambda [id] id) :disabled true))]
+    (and
+      (match (v/arrange canvas box)
+        ((Ok f)
+          (and
+            (match (v/dispatch f 9 (variant v/Event Activate)) ((Some 22) true) (_ false))
+            (match (v/dispatch f 9 (variant v/Event Inspect 18 7)) ((Some 32) true) (_ false))
+            (option/is-none (v/dispatch f 9 (variant v/Event Inspect 41 4)))
+            (option/is-none (v/dispatch f 9 (variant v/Event Submit)))))
+        (_ false))
+      (match (v/arrange locked box)
+        ((Ok f) (option/is-none (v/dispatch f 9 (variant v/Event Activate)))) (_ false)))))

@@ -1,0 +1,266 @@
+(import view :as v)
+(import input)
+(import prose)
+(import layout :as l)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(enum Change (Name text/T) (Save) (Discard) (Flag))
+(enum Msg (Child i32/T Change) (Close))
+
+(fn/private form [(locked bool/T)] (v/T Change)
+  (v/column (array/literal _
+    (v/fixed 24 (v/label 1 "Profile" :tone (variant v/Tone Heading)))
+    (v/fixed 40 (v/field 2 "Name" "Amal" (lambda [s] (variant Change Name s))
+      :submit (variant Change Save) :escape (variant Change Discard)))
+    (v/fixed 36 (v/toggle 3 "Visible" true (variant Change Flag)))
+    (v/fill (v/button 4 "Save" (variant Change Save) :disabled locked)))
+    :gap 8))
+
+(fn/private page [(locked bool/T)] (v/T Msg)
+  (v/row (array/literal _
+    (v/fill (v/map (form locked) (lambda [child] (variant Msg Child 17 child))))
+    (v/fixed 96 (v/button 5 "Close" (variant Msg Close)))) :gap 12))
+
+(fn/private frame [(locked bool/T)] (v/Frame Msg)
+  (match (v/arrange (page locked) (new l/Rect 8 4 340 164))
+    ((Ok scene) scene)
+    ((Err _) (trap))))
+
+(test "one arrangement drives geometry, semantics and the keyboard order"
+  (let/* [
+    (scene (frame true))
+    (controls (get scene targets))
+    (nodes (get scene nodes))
+    (focus (input/traverse (input/empty) controls false))
+    (last (input/traverse focus controls true))]
+    (and (= (array/length nodes) 5) (= (array/length controls) 3)
+      (= (get focus focus) 2) (= (get last focus) -1)
+      (= (get (input/traverse (input/empty) controls true) focus) 5)
+      (= (get (get (array/get nodes 1) bounds) width) 232)
+      (= (get (get (array/get nodes 3) bounds) height) 40)
+      (text/= (get (get (array/get nodes 1) info) name) "Name")
+      (get (get (array/get nodes 2) info) checked)
+      (get (get (array/get nodes 3) info) disabled)
+      (= (l/hit controls 8 4) -1) (= (l/hit controls 8 36) 2)
+      (= (l/hit controls 8 145) -1) (= (l/hit controls 252 145) 5))))
+
+(test "mapping a whole form lifts edits, submission, escape and toggles"
+  (let scene (frame false)
+    (and
+      (match (v/dispatch scene 2 (variant v/Event Edit "水"))
+        ((Some (Child 17 (Name s))) (text/= s "水")) (_ false))
+      (match (v/dispatch scene 2 (variant v/Event Submit))
+        ((Some (Child 17 (Save))) true) (_ false))
+      (match (v/dispatch scene 2 (variant v/Event Escape))
+        ((Some (Child 17 (Discard))) true) (_ false))
+      (match (v/dispatch scene 3 (variant v/Event Activate))
+        ((Some (Child 17 (Flag))) true) (_ false))
+      (match (v/dispatch scene 5 (variant v/Event Activate))
+        ((Some (Close)) true) (_ false))
+      (option/is-none (v/dispatch scene 2 (variant v/Event Activate)))
+      (option/is-none (v/dispatch scene 1 (variant v/Event Activate)))
+      (option/is-none (v/dispatch scene 5 (variant v/Event Edit "x"))))))
+
+(test "disabling a captured control clears runtime identity and ignores stale activation"
+  (let/* [
+    (down (input/press (input/empty) (get (frame false) targets) 4 10 150))
+    (locked (frame true))
+    (gone (input/reconcile down (get locked targets)))]
+    (and (= (get down capture) 4) (= (get gone capture) -1) (= (get gone focus) -1)
+      (option/is-none (v/dispatch locked 4 (variant v/Event Activate))))))
+
+(test "invalid identities are reported before the renderer receives a frame"
+  (let/* [
+    (box (new l/Rect 0 0 160 100))
+    (same (v/button 9 "Same" (variant Msg Close)))
+    (duplicate (v/column (array/literal _ (v/fill same) (v/fill same))))]
+    (and
+      (match (v/arrange duplicate box) ((Err (Duplicate 9)) true) (_ false))
+      (match (v/arrange (v/button -1 "No" (variant Msg Close)) box)
+        ((Err (Negative -1)) true) (_ false)))))
+
+(fn/private child [(i i32/T)] (v/T Change)
+  (if (or (< i 60000) (> i 60002)) (trap)
+    (v/button i "Pin" (variant Change Flag))))
+
+(test "mapping a virtual list builds only the visible children and clips both ends"
+  (let tree (v/pad 3 2
+    (v/map (v/rows 100000 20 1200015 child) (lambda [msg] (variant Msg Child 8 msg))))
+    (match (v/arrange tree (new l/Rect 4 5 112 39))
+      ((Ok f)
+        (let targets (get f targets)
+          (and (= (array/length targets) 3)
+            (= (get (get (array/get targets 0) clip) height) 5)
+            (= (get (get (array/get targets 2) clip) height) 10)
+            (= (l/hit targets 7 6) -1) (= (l/hit targets 7 7) 60000)
+            (= (l/hit targets 112 41) 60002) (= (l/hit targets 113 41) -1)
+            (match (v/dispatch f 60002 (variant v/Event Activate))
+              ((Some (Child 8 (Flag))) true) (_ false)))))
+      (_ false))))
+
+(fn/private mixed [] (v/T Msg)
+  (v/row (array/literal _
+    (v/fixed 22 (v/button 1 "A" (variant Msg Close)))
+    (v/fill (v/meter 2 "Done" 103) :weight 2)
+    (v/fill (v/label 3 "42")) (v/fixed 18 (v/button 4 "B" (variant Msg Close)))) :gap 2))
+
+(test "the last share receives the remainder and fixed controls clip when space is scarce"
+  (match (v/arrange (mixed) (new l/Rect 0 0 105 30))
+    ((Ok f) (let nodes (get f nodes)
+      (and (= (get (get (array/get nodes 1) info) percent) 100)
+        (= (get (get (array/get nodes 1) bounds) width) 39)
+        (= (get (get (array/get nodes 2) bounds) width) 20)
+        (= (get (get (array/get nodes 3) bounds) x) 87)
+        (match (v/arrange (mixed) (new l/Rect 0 0 32 30))
+          ((Ok small)
+            (let items (get small nodes)
+              (and (= (array/length items) 2)
+                (= (get (get (array/get items 1) clip) width) 4)
+                (= (get (get (array/get items 1) bounds) width) 18))))
+          (_ false)))))
+    (_ false)))
+
+(test "an exhausted inset mounts no sliver even for an odd viewport"
+  (match (v/arrange (v/pad 8 0 (mixed)) (new l/Rect 0 0 15 30))
+    ((Ok f) (= (array/length (get f nodes)) 0)) (_ false)))
+
+(test "huge positive weights do not overflow the denominator"
+  (let tree (v/row (array/literal _
+    (v/fill (v/button 3 "A" (variant Msg Close)) :weight 2147483647)
+    (v/fill (v/button 4 "B" (variant Msg Close)) :weight 2147483647)
+    (v/fill (v/button 5 "C" (variant Msg Close)) :weight 2147483647)))
+    (match (v/arrange tree (new l/Rect 0 0 91 40))
+      ((Ok f) (and (= (l/hit (get f targets) 29 0) 3)
+        (= (l/hit (get f targets) 30 0) 4)
+        (= (l/hit (get f targets) 60 0) 5))) (_ false))))
+
+(test "zero pitch and empty rows mount no controls"
+  (let viewport (new l/Rect 0 0 80 20)
+    (and
+      (= (array/length (l/arrange (v/rows 100 0 0 child) viewport)) 0)
+      (= (array/length (l/arrange (v/rows -1 8 0 child) viewport)) 0))))
+
+(test "reordering preserves key identity and dispatches the new binding"
+  (let/* [
+    (box (new l/Rect 0 0 60 100))
+    (other (v/fill (v/button 7 "Close" (variant Msg Close))))
+    (a (v/fill (v/button 1 "Pin" (variant Msg Child 8 (variant Change Flag)))))
+    (b (v/fill (v/button 1 "Unpin" (variant Msg Child 9 (variant Change Flag)))))]
+    (match (v/arrange (v/row (array/literal _ a other)) box)
+      ((Ok before)
+        (let down (input/press (input/empty) (get before targets) 3 2 4)
+          (match (v/arrange (v/row (array/literal _ other b)) box)
+            ((Ok after)
+              (let reconciled (input/reconcile down (get after targets))
+                (and (= (get reconciled focus) 1) (= (get reconciled capture) 1)
+                  (match (get (input/release reconciled (get after targets) 3 52 4) message)
+                    ((Some (Press (Child 9 (Flag)))) true) (_ false)))))
+            (_ false))))
+      (_ false))))
+
+(test "choice buttons mirror their selection and checked preferences keep ordinary text"
+  (let/* [
+    (tree (v/column (array/literal _
+      (v/fill (v/choice 1 "Open" (variant Change Save) true))
+      (v/fill (v/choice 2 "Done" (variant Change Discard) false))
+      (v/fill (v/toggle 3 "Do not disturb" true (variant Change Flag)))
+      (v/fill (v/status 4 "List changed" (variant v/Feedback Attention))))))
+    (parent (v/map tree (lambda [msg] (variant Msg Child 7 msg))))]
+    (match (v/arrange parent (new l/Rect 0 0 320 176))
+      ((Ok f)
+        (let/* [
+          (info (array/map (get f nodes) (lambda [n] (get n info))))
+          (selected (array/get info 0))
+          (other (array/get info 1))
+          (toggle (array/get info 2))]
+          (and (get selected checked) (get selected selectable)
+            (match (get selected tone) ((Selected) true) (_ false))
+            (bool/! (get other checked)) (get other selectable)
+            (get toggle checked) (bool/! (get toggle selectable))
+            (match (get toggle tone) ((Normal) true) (_ false))
+            (match (get (array/get info 3) feedback) ((Attention) true) (_ false))
+            (match (v/dispatch f 2 (variant v/Event Activate)) ((Some (Child 7 (Discard))) true) (_ false))
+            (option/is-none (v/dispatch f 4 (variant v/Event Activate))))))
+      (_ false))))
+
+(fn/private files [(locked bool/T)] (v/T Change)
+  (v/column (array/literal _
+    (v/fixed 20 (v/sample 3 "#336699" 3368601))
+    (v/fixed 40 (v/download 4 "Export" (variant v/Format Css)
+      (lambda [] (if locked (trap) "body {}")) :disabled locked)))))
+
+(test "only a visible enabled download can create an export, even through a mapped view"
+  (let scene (lambda [(locked bool/T) (h i32/T)]
+    (match (v/arrange (v/map (files locked) (lambda [child] (variant Msg Child 1 child)))
+      (new l/Rect 0 0 240 h))
+      ((Ok f) f) (_ (trap))))
+    (let open (scene false 60)
+      (and (option/is-none (v/file (scene true 60) 4))
+        (option/is-none (v/file (scene false 20) 4))
+        (option/is-none (v/file open 3))
+        (option/is-none (v/dispatch open 4 (variant v/Event Activate)))
+        (match (v/file open 4)
+          ((Some {format (Css) contents s}) (text/= s "body {}"))
+          (_ false))))))
+
+(test "uploads accept only bounded text or an explicit failure on the currently enabled button"
+  (let/* [
+    (make (lambda [(locked bool/T)]
+      (let up (v/upload 18 "Open" (variant v/Format Json) (lambda [data]
+        (match data ((Some text) (variant Change Name text)) (_ (variant Change Discard)))) :disabled locked)
+        (match (v/arrange (v/map up (lambda [msg] (variant Msg Child 7 msg))) (new l/Rect 0 0 200 40))
+          ((Ok frame) frame) (_ (trap))))))
+    (frame (make false))
+    (ok (variant v/Event Load (variant option/T Some "🎞")))
+    (bad (variant v/Event Load (variant option/T None)))
+    (large (variant v/Event Load (variant option/T Some (text/repeat "a" 262145))))]
+    (and (option/is-none (v/dispatch (make true) 18 ok)) (option/is-none (v/dispatch frame 19 ok))
+      (option/is-none (v/dispatch frame 18 (variant v/Event Activate)))
+      (match (v/dispatch frame 18 ok) ((Some (Child 7 (Name text))) (text/= text "🎞")) (_ false))
+      (match (v/dispatch frame 18 bad) ((Some (Child 7 (Discard))) true) (_ false))
+      (match (v/dispatch frame 18 large) ((Some (Child 7 (Discard))) true) (_ false)))))
+
+(fn/private writing [(locked bool/T)] (v/Frame Msg)
+  (let body (v/editor 8 "Message" "First\r\nLast\r" (lambda [s] (variant Change Name s))
+    :escape (variant Change Discard) :focus true :disabled locked :label-key 7 :error-key 9)
+    (match (v/arrange (v/map body (lambda [child] (variant Msg Child 83 child))) (new l/Rect 4 5 300 128))
+      ((Ok f) f) (_ (trap)))))
+
+(test "multiline controls normalize newlines, map complete edits and leave Enter in the editor"
+  (let/* [
+    (f (writing false))
+    (info (get (array/get (get f nodes) 0) info))
+    (before (get info text))
+    (event (variant v/Event Edit "水\r\n\r☕\t🌍\n"))]
+    (and
+      (= (array/length (get f targets)) 1)
+      (match (get info role) ((Editor) true) (_ false))
+      (text/= (get info name) "Message") (get info focus)
+      (= (get info label-key) 7) (= (get info error-key) 9)
+      (match (get info feedback) ((Error) true) (_ false))
+      (match (v/dispatch f 8 event)
+        ((Some (Child 83 (Name value))) (text/= value "水\n\n☕\t🌍\n")) (_ false))
+      (match (v/dispatch f 8 (variant v/Event Escape))
+        ((Some (Child 83 (Discard))) true) (_ false))
+      (option/is-none (v/dispatch f 8 (variant v/Event Activate)))
+      (option/is-none (v/dispatch f 8 (variant v/Event Submit)))
+      (option/is-none (v/dispatch (writing true) 8 event))
+      (text/= before "First\nLast\n"))))
+
+(fn/private requested [(start i32/T) (end i32/T) (disabled bool/T)] v/Info
+  (let control (v/editor 1 "Draft" "X\r\n🌏!" (lambda [s] (variant Change Name s))
+    :focus-id 7 :selection (variant option/T Some (new prose/Range start end)) :disabled disabled)
+    (match (v/arrange (v/map control (lambda [msg] (variant Msg Child 8 msg))) (new l/Rect 0 0 80 128))
+      ((Ok f) (get (array/get (get f nodes) 0) info))
+      (_ (trap)))))
+
+(test "a valid editor request uses normalized offsets and a disabled or invalid range cannot steal focus"
+  (let/* [
+    (span (requested 2 4 false))
+    (caret (requested 5 5 false))
+    (ignored (array/literal v/Info (requested 2 4 true) (requested 2 3 false) (requested 0 6 false)))]
+    (and (get span focus) (= (get span focus-id) 7) (get caret focus)
+      (match (get span selection) ((Some r) (and (= (get r start) 2) (= (get r end) 4))) (_ false))
+      (array/all ignored (lambda [info] (and (! (get info focus)) (option/is-none (get info selection))))))))

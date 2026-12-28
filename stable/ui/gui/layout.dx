@@ -1,0 +1,145 @@
+(import listbox)
+(import std/array)
+(import shared :as g)
+(import std/option)
+(import std/vector)
+
+; Describes bounds in logical pixels.
+; The right and bottom edges are exclusive.
+(type/alias Rect g/Rect)
+
+; Specifies the direction of a two-child split.
+(enum Axis (Horizontal) (Vertical))
+
+; Specifies a fixed length or a weighted share.
+; Fixed tracks keep their requested size.
+; Shares divide the remaining extent.
+(type/alias Size g/Size)
+
+; Assigns a size along the parent stack's axis.
+(struct (Slot A) [(size Size) (tree (Tree A))])
+
+; Describes the layout before allocation.
+; Buttons carry a unique nonnegative key and a typed action.
+; Split takes axis, gap, two positive weights and children.
+; Rows takes count, positive height, scroll offset and a lazy row builder.
+; Fit constructs a subtree in the actual visible allocation, after clipping.
+(enum (Tree A)
+  (Button i32/T A)
+  (Space)
+  (Stack Axis i32/T (array/T (Slot A)))
+  (Inset i32/T i32/T (Tree A))
+  (Fit (-> i32/T i32/T (Tree A) :effects []))
+  (Split Axis i32/T i32/T i32/T (Tree A) (Tree A))
+  (Rows i32/T i32/T i32/T (-> i32/T (Tree A) :effects [])))
+
+; Shares a clipped box between drawing and interaction.
+(struct (Box A) [(key i32/T) (bounds Rect) (clip Rect) (action A)])
+
+(fn/private low [(x i32/T) (y i32/T)] i32/T (if (< x y) x y))
+(fn/private high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
+(fn/private bottom [(r Rect)] i32/T (+ (get r y) (get r height)))
+
+; Intersects two rectangles without producing a negative extent.
+(fn intersect [(a Rect) (b Rect)] Rect :effects []
+  (g/intersect a b))
+
+; Tests a point with the same half-open edge rule as control dispatch.
+(fn contains [(box Rect) (x i32/T) (y i32/T)] bool/T :effects []
+  (g/contains box x y))
+
+; Centers an aspect ratio without cropping.
+; Round down, retaining at least one pixel on each axis for nonempty input.
+; Odd margins favor the far edge.
+(fn contain [(w i32/T) (h i32/T) (across i32/T) (down i32/T)] Rect :effects []
+  (if (or (< w 1) (< h 1) (< across 1) (< down 1)) (new Rect 0 0 0 0)
+    (let/* [
+      (x (i64/* (i64/from-i32 w) (i64/from-i32 down)))
+      (y (i64/* (i64/from-i32 h) (i64/from-i32 across)))]
+      (if (i64/> x y)
+        (let width (high 1 (i64/low-bits (i64// y (i64/from-i32 down))))
+          (new Rect (i32// (- w width) 2) 0 width h))
+        (let height (high 1 (i64/low-bits (i64// x (i64/from-i32 across))))
+          (new Rect 0 (i32// (- h height) 2) w height))))))
+
+; Transforms every mounted action.
+; Keep lazy rows lazy.
+(fn (map A B) [(tree (Tree A)) (wrap (-> A B :effects []))] (Tree B) :effects []
+  (match tree
+    ((Button key item) (variant Tree Button key (wrap item)))
+    ((Space) (variant Tree Space))
+    ((Split axis gap a b first second)
+      (variant Tree Split axis gap a b (map first wrap) (map second wrap)))
+    ((Inset x y child) (variant Tree Inset x y (map child wrap)))
+    ((Fit make) (variant Tree Fit (lambda [w h] (map (make w h) wrap))))
+    ((Stack axis gap slots)
+      (variant Tree Stack axis gap (array/map slots (lambda [slot]
+        (new Slot (get slot size) (map (get slot tree) wrap))))))
+    ((Rows count height offset make)
+      (variant Tree Rows count height offset (lambda [i] (map (make i) wrap))))))
+
+(fn/private (place A) [(slots (array/T (Slot A))) (bounds (array/T Rect))
+  (index i32/T) (clip Rect) (out (vector/T (Box A)))] unit/T :effects []
+  (if (>= index (array/length slots)) ()
+    (do
+      (walk (get (array/get slots index) tree) (array/get bounds index) clip out)
+      (place slots bounds (+ 1 index) clip out))))
+
+(fn/private (stack A) [(axis Axis) (gap i32/T) (slots (array/T (Slot A))) (r Rect) (clip Rect)
+  (out (vector/T (Box A)))] unit/T :effects []
+  (let/* [
+    (across (match axis ((Horizontal) true) ((Vertical) false)))
+    (sizes (array/map slots (lambda [slot] (get slot size))))
+    (bounds (g/stack r across sizes (high 0 gap)))]
+    (place slots bounds 0 clip out)))
+
+(fn/private (walk A) [(tree (Tree A)) (r Rect) (parent Rect) (out (vector/T (Box A)))] unit/T :effects []
+  (let clip (intersect parent r)
+    (if (or (= (get clip width) 0) (= (get clip height) 0)) ()
+      (match tree
+        ((Button key msg) (vector/push out (new Box key r clip msg)))
+        ((Space) ())
+        ((Fit make) (walk (make (get clip width) (get clip height)) clip clip out))
+        ((Inset x y child)
+          (let/* [
+            (dx (low (high 0 x) (get r width)))
+            (dy (low (high 0 y) (get r height)))]
+            (walk child (new Rect (+ (get r x) dx) (+ (get r y) dy)
+              (high 0 (- (- (get r width) dx) dx)) (high 0 (- (- (get r height) dy) dy))) clip out)))
+        ((Stack axis gap slots) (stack axis gap slots r clip out))
+        ((Split axis gap a b first second)
+          (stack axis gap (array/literal _
+            (new Slot (variant Size Share a) first)
+            (new Slot (variant Size Share b) second)) r clip out))
+        ((Rows count height offset _) :when (or (<= count 0) (<= height 0)) ())
+        ((Rows count height offset make)
+          (let/* [
+            (scroll (high 0 offset))
+            (skip (- (get clip y) (get r y)))
+            (offset (+ scroll (low skip (- 2147483647 scroll))))
+            (window (listbox/visible count height offset (get clip height)))
+            (first (get window first))
+            (top (+ (get r y) (- (* first height) scroll)))]
+            (rows make first (get window end) height
+              (with r {y top height height}) clip out)))))))
+
+(fn/private (rows A) [(make (-> i32/T (Tree A) :effects [])) (index i32/T) (count i32/T)
+  (height i32/T) (r Rect) (clip Rect) (out (vector/T (Box A)))] unit/T :effects []
+  (if (>= index count) ()
+    (do (walk (make index) r clip out)
+      (rows make (+ index 1) count height (with r {y (bottom r)}) clip out))))
+
+; Materializes only visible leaves in paint order.
+(fn (arrange A) [(tree (Tree A)) (viewport Rect)] (array/T (Box A)) :effects []
+  (let out ((vector/create (Box A)))
+    (do (walk tree viewport viewport out) (array/of-vector out))))
+
+; Resolves a pointer to a visible key or -1 in empty space.
+(fn (hit A) [(boxes (array/T (Box A))) (x i32/T) (y i32/T)] i32/T :effects []
+  (array/fold boxes -1 (lambda [key box]
+    (if (g/contains (get box clip) x y) (get box key) key))))
+
+; Resolves an action from the current tree so a stale key cannot trigger a removed view.
+(fn (action A) [(boxes (array/T (Box A))) (key i32/T)] (option/T A) :effects []
+  (option/map (array/find boxes (lambda [box] (= (get box key) key)))
+    (lambda [box] (get box action))))

@@ -1,0 +1,98 @@
+(import std/option)
+(import scrub :as s)
+
+; Describes an inclusive grid of integers.
+; Use owner -1 while idle.
+(struct Info [(low i32/T) (high i32/T) (step i32/T) (value i32/T) (owner i32/T :default -1)])
+
+; Carries positions projected onto the integer range.
+(enum Event (Start i32/T i32/T) (Move i32/T i32/T) (Finish i32/T i32/T) (Abort i32/T)
+  (Value i32/T) (Backward) (Forward) (PageDown) (PageUp) (First) (Last))
+
+; Distinguishes pointer gestures from immediate edits.
+; A Set comes from the keyboard or an accessibility action.
+(enum Phase (Begin) (Preview) (Commit) (Cancel) (Set))
+
+; Identifies the gesture to cancel or update.
+; Restore the value from before the gesture.
+(struct Change [(phase Phase) (owner i32/T) (value i32/T)])
+
+; Checks that the inclusive span is a positive multiple of the step and fits an i32.
+(fn valid [(info Info)] bool/T :effects []
+  (let/* [
+    (low (get info low))
+    (high (get info high))
+    (value (get info value))
+    (step (get info step))]
+    (and (< low high) (> step 0) (>= (get info owner) -1)
+      (i64/<= (i64/- (i64/from-i32 high) (i64/from-i32 low)) (i64/from-i32 2147483647))
+      (= (i32/% (- high low) step) 0)
+      (>= value low) (<= value high) (= (i32/% (- value low) step) 0))))
+
+(fn/private snap [(info Info) (raw i32/T)] i32/T
+  (let/* [
+    (low (get info low))
+    (high (get info high))
+    (step (get info step))]
+    (if (<= raw low) low (if (>= raw high) high
+      (let part (i32/% (- raw low) step)
+        (if (< part (- step part)) (- raw part) (+ (- raw part) step)))))))
+
+(fn/private increment [(info Info) (forward bool/T) (page bool/T)] i32/T
+  (let/* [
+    (value (get info value))
+    (limit (if forward (get info high) (get info low)))
+    (space (if forward (- limit value) (- value limit)))
+    (step (get info step))
+    (n (if page 10 1))]
+    (if (< (i32// space step) n) limit
+      (if forward (+ value (* n step)) (- value (* n step))))))
+
+(fn/private target [(info Info) (event Event)] i32/T
+  (match event
+    ((Value n) (snap info n))
+    ((First) (get info low))
+    ((Last) (get info high))
+    ((Backward) (increment info false false))
+    ((Forward) (increment info true false))
+    ((PageDown) (increment info false true))
+    ((PageUp) (increment info true true))
+    (_ (get info value))))
+
+; Uses the release position even if intermediate events were coalesced.
+(fn respond [(info Info) (event Event)] (option/T Change) :effects []
+  (let/* [
+    (owner (get info owner))
+    (value (get info value))]
+    (if (bool/! (valid info)) (variant option/T None)
+      (if (< owner 0)
+        (match event
+          ((Start id n) :when (>= id 0)
+            (variant option/T Some (new Change (variant Phase Begin) id (snap info n))))
+          (_ (let next (target info event)
+            (if (= next value) (variant option/T None)
+              (variant option/T Some (new Change (variant Phase Set) -1 next))))))
+        (match event
+          ((Move id n) :when (and (= owner id) (!= (snap info n) value))
+            (variant option/T Some (new Change (variant Phase Preview) id (snap info n))))
+          ((Finish id n) :when (= owner id)
+            (variant option/T Some (new Change (variant Phase Commit) id (snap info n))))
+          ((Abort id) :when (= owner id)
+            (variant option/T Some (new Change (variant Phase Cancel) id value)))
+          (_ (variant option/T None)))))))
+
+; Adapts a nonnegative scrub to the slider.
+; Map a component value into its enclosing property before calling this function to share one undo history.
+(fn edit [(state s/T) (change Change)] s/T :effects []
+  (let/* [
+    (owner (get state owner))
+    (id (get change owner))
+    (n (get change value))
+    (delta (- (if (< n 0) 0 n) (get state base)))]
+    (match (get change phase)
+      ((Set) :when (< owner 0) (s/enter state n))
+      ((Begin) :when (< owner 0) (s/drag (s/begin state id) id delta))
+      ((Preview) (s/drag state id delta))
+      ((Commit) (s/commit (s/drag state id delta) id))
+      ((Cancel) :when (and (>= id 0) (= owner id)) (s/cancel state))
+      (_ state))))

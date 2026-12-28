@@ -1,0 +1,63 @@
+(import std/list)
+(import std/option)
+
+; Holds a draft for the active owner.
+; History records committed values only.
+(struct T [(base i32/T) (draft i32/T) (limit i32/T) (owner i32/T)
+  (past (list/T i32/T)) (future (list/T i32/T))])
+
+(fn/private clamp [(value i32/T) (limit i32/T)] i32/T
+  (if (< value 0) 0 (if (> value limit) limit value)))
+
+; Initializes an integer property in [0, limit].
+(fn create [(value i32/T) (limit i32/T)] T :effects []
+  (let base (clamp value limit) (new T base base limit -1 (list/empty) (list/empty))))
+
+; Reads the live preview.
+(fn value [(state T)] i32/T (get state draft))
+
+; Acquires an idle scrub for a nonnegative pointer ID.
+(fn begin [(state T) (pointer i32/T)] T :effects []
+  (if (or (< pointer 0) (>= (get state owner) 0)) state (with state {owner pointer})))
+
+; Applies total displacement since pointer down, independent of sample rate.
+(fn drag [(state T) (pointer i32/T) (delta i32/T)] T :effects []
+  (if (or (< pointer 0) (!= pointer (get state owner))) state
+    (let base (get state base)
+      (with state {draft (if (> delta (- (get state limit) base))
+        (get state limit) (clamp (+ base delta) (get state limit)))}))))
+
+; Drops the preview on Escape, tab switch or lost capture.
+(fn cancel [(state T)] T :effects []
+  (with state {owner -1 draft (get state base)}))
+
+; Commits typed input as a single transaction.
+(fn enter [(state T) (number i32/T)] T :effects []
+  (let next (clamp number (get state limit))
+    (if (= next (get state base)) (cancel state)
+      (new T next next (get state limit) -1
+        (list/prepend (get state base) (get state past)) (list/empty)))))
+
+; Accepts a matching release once.
+(fn commit [(state T) (pointer i32/T)] T :effects []
+  (if (or (< pointer 0) (!= pointer (get state owner))) state (enter state (value state))))
+
+; Tests whether undo can move to an earlier value.
+(fn can-undo [(state T)] bool/T (option/is-some (list/head (get state past))))
+
+; Tests whether redo can restore a value.
+(fn can-redo [(state T)] bool/T (option/is-some (list/head (get state future))))
+
+; Restores the previous committed value.
+(fn undo [(state T)] T :effects []
+  (match (list/head (get state past))
+    ((None) (cancel state))
+    ((Some old) (new T old old (get state limit) -1 (list/tail (get state past))
+      (list/prepend (get state base) (get state future))))))
+
+; Restores the most recently undone value.
+(fn redo [(state T)] T :effects []
+  (match (list/head (get state future))
+    ((None) (cancel state))
+    ((Some next) (new T next next (get state limit) -1
+      (list/prepend (get state base) (get state past)) (list/tail (get state future))))))

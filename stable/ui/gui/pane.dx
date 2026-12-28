@@ -1,0 +1,94 @@
+(import slider :as d)
+(import std/option)
+
+; Keeps the preferred dock when space forces a temporary layout.
+(enum Side (Left) (Right) (Bottom))
+
+; Specifies minimum content sizes and divider thickness in logical pixels.
+(struct Limits [(main-width i32/T) (main-height i32/T) (panel-width i32/T) (panel-height i32/T) (grip i32/T)])
+
+; Retains the committed width and height preferences.
+; Capture holds just one draft.
+(struct T [(side Side) (width i32/T) (height i32/T) (inspector bool/T) (owner i32/T) (draft i32/T)])
+
+; Chooses an exclusive compact page or a split with a resolved dock position.
+(enum Mode (Main) (Inspector) (Split Side))
+
+; Measures the divider's leading coordinate from the left or top.
+; The space field excludes the divider.
+(struct View [(mode Mode) (leading i32/T) (space i32/T) (grip i32/T) (scale (option/T d/Info))])
+
+(fn/private positive [(n i32/T)] i32/T (if (< n 1) 1 n))
+
+; Starts on the canvas in compact layouts.
+(fn create [(side Side) (width i32/T) (height i32/T)] T :effects []
+  (new T side (positive width) (positive height) false -1 0))
+
+; Releases a drag without changing either preference.
+(fn cancel [(state T)] T :effects [] (with state {owner -1 draft 0}))
+
+; Selects the preferred inspector edge.
+(fn dock [(state T) (side Side)] T :effects []
+  (with (cancel state) {side side}))
+
+; Changes which pane is visible when only one can fit.
+(fn switch [(state T)] T :effects []
+  (with (cancel state) {inspector (! (get state inspector))}))
+
+(fn/private split [(s T) (side Side) (space i32/T) (grip i32/T)
+  (main i32/T) (panel i32/T)] View
+  (let/* [
+    (left (match side ((Left) true) (_ false)))
+    (extent (match side ((Bottom) (get s height)) (_ (get s width))))
+    (raw (if (>= (get s owner) 0) (get s draft) extent))
+    (size (if (< raw panel) panel (if (> raw (- space main)) (- space main) raw)))
+    (leading (if left size (- space size)))
+    (low (if left panel main))
+    (high (- space (if left main panel)))]
+    (new View (variant Mode Split side) leading space grip
+      (if (= low high) (variant option/T None)
+        (variant option/T Some (new d/Info low high 1 leading (get s owner)))))))
+
+; Tries the requested dock, then the other axis before switching to a single pane.
+(fn layout [(s T) (limits Limits) (w i32/T) (h i32/T)] View :effects []
+  (let/* [
+    (mw (positive (get limits main-width)))
+    (mh (positive (get limits main-height)))
+    (pw (positive (get limits panel-width)))
+    (ph (positive (get limits panel-height)))
+    (grip (positive (get limits grip)))
+    (x (- (positive w) grip))
+    (y (- (positive h) grip))
+    (wide (and (>= h mh) (>= h ph) (>= x mw) (>= (- x mw) pw)))
+    (tall (and (>= w mw) (>= w pw) (>= y mh) (>= (- y mh) ph)))
+    (side (get s side))]
+    (if (and tall (or (! wide) (match side ((Bottom) true) (_ false))))
+      (split s (variant Side Bottom) y grip mh ph)
+      (if wide
+        (split s (match side ((Bottom) (variant Side Right)) (_ side)) x grip mw pw)
+        (new View (if (get s inspector) (variant Mode Inspector) (variant Mode Main))
+          0 0 0 (variant option/T None))))))
+
+(fn/private store [(s T) (side Side) (size i32/T)] T
+  (match side
+    ((Bottom) (with (cancel s) {height size}))
+    (_ (with (cancel s) {width size}))))
+
+; Lets only the current owner finish a resize.
+; A keyboard step commits immediately.
+(fn adjust [(s T) (v View) (c d/Change)] T :effects []
+  (match (get v mode)
+    ((Split side)
+      (let/* [
+        (owner (get s owner))
+        (id (get c owner))
+        (pos (get c value))
+        (size (match side ((Left) pos) (_ (- (get v space) pos))))]
+        (match (get c phase)
+          ((Begin) :when (and (< owner 0) (>= id 0)) (with s {owner id draft size}))
+          ((Preview) :when (and (>= id 0) (= owner id)) (with s {draft size}))
+          ((Cancel) :when (and (>= id 0) (= owner id)) (cancel s))
+          ((Commit) :when (and (>= id 0) (= owner id)) (store s side size))
+          ((Set) :when (< owner 0) (store s side size))
+          (_ s))))
+    (_ s)))

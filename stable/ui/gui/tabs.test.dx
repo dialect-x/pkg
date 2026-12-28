@@ -1,0 +1,26 @@
+(import tabs :as t)
+(import std/array)
+(import std/option)
+
+(fn/private example [(key i32/T)] t/View
+  (new t/View (array/literal _
+    (new t/Item 8 "Layout" false) (new t/Item 4 "Locked" true)
+    (new t/Item 6 "Source" false) (new t/Item 2 "Preview" false)) key))
+
+(fn/private go [(key i32/T) (event t/Event)] i32/T
+  (option/value-or (t/respond (example key) event) -1))
+
+(test "arrows wrap in display order and skip unavailable pages"
+  (and (t/valid (example 8))
+    (= (go 8 (variant t/Event Next)) 6) (= (go 2 (variant t/Event Next)) 8)
+    (= (go 8 (variant t/Event Previous)) 2) (= (go 6 (variant t/Event Previous)) 8)
+    (= (go 6 (variant t/Event First)) 8) (= (go 6 (variant t/Event Last)) 2)
+    (= (go 6 (variant t/Event Pick 4)) -1) (= (go 6 (variant t/Event Pick 8)) 8)
+    (= (go 6 (variant t/Event Pick 6)) -1) (= (go 8 (variant t/Event Pick 10)) -1)))
+
+(test "a visible tab list requires one unambiguous enabled selection"
+  (let a (new t/Item 3 "Studio" false)
+    (and (! (t/valid (example 4))) (! (t/valid (example 77)))
+      (! (t/valid (new t/View (array/literal _ a a) 3)))
+      (! (t/valid (new t/View (array/literal _ a (new t/Item 8 "" true)) 3)))
+      (option/is-none (t/respond (new t/View (array/literal _ a) 3) (variant t/Event Next))))))

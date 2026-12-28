@@ -1,0 +1,82 @@
+(import canvas :as c)
+(import layout :as l)
+(import scene :as sc)
+(import view :as v)
+(import std/array)
+(import std/option)
+
+(fn/private covered [(units i32/T) (extent i32/T) (pixel i32/T)] bool/T
+  (if (= pixel extent) true
+    (let cell (c/cell pixel extent units)
+      (and (>= cell 0) (< cell units)
+        (<= (c/edge cell extent units) pixel) (< pixel (c/edge (+ cell 1) extent units))
+        (covered units extent (+ pixel 1))))))
+
+(test "the inverse picks exactly the painted cell at every rounded boundary, including collapsed spans"
+  (and (= (c/edge 1 4 3) 1) (= (c/cell 1 4 3) 1)
+    (array/all (array/literal i32/T 1 2 3 7 63 64 96 257 16384) (lambda [units]
+      (array/all (array/init 260 (lambda [i] (+ i 1))) (lambda [extent]
+        (covered units extent 0)))))
+    (covered 96 16384 0) (covered 16384 16383 0)
+    (= (c/cell -2147483648 900 96) 0) (= (c/cell 2147483647 900 96) 95)))
+
+(enum Msg (Select i32/T) (Draw c/Change))
+(enum Outer (Child i32/T Msg))
+
+(fn/private board [(info c/Info) (locked bool/T)] (v/T Outer)
+  (v/map (v/scene 7 "Canvas" 19
+    (lambda [_ _] (array/literal _ (sc/rect 19 0 0 9 5 0) (sc/rect 41 3 2 5 3 0)))
+    (lambda [id] (variant Msg Select id)) :disabled locked
+    :editing (new v/Editing {grid info change (lambda [change] (variant Msg Draw change))}))
+    (lambda [msg] (variant Outer Child 5 msg))))
+
+(fn/private frame [(owner i32/T) (disabled bool/T :default false)] (v/Frame Outer)
+  (match (v/arrange (board (new c/Info 4 3 owner false) disabled) (new l/Rect 82 25 10 6))
+    ((Ok f) f) (_ (trap))))
+
+(fn/private draw [(f (v/Frame Outer)) (event c/Event)] (option/T c/Change)
+  (match (v/dispatch f 7 (variant v/Event Pointer event))
+    ((Some (Child 5 (Draw result))) (variant option/T Some result))
+    (_ (variant option/T None))))
+
+(test "press uses the same topmost hit as inspection and passes through child mapping"
+  (let f (frame -1)
+    (and
+      (match (draw f (variant c/Event Start 0 3 2))
+        ((Some (Begin 0 41 p)) (and (= (get p x) 1) (= (get p y) 1))) (_ false))
+      (match (draw f (variant c/Event Start 1 9 5)) ((Some (Begin 1 -1 _)) true) (_ false))
+      (match (v/dispatch f 7 (variant v/Event Activate)) ((Some (Child 5 (Select 41))) true) (_ false))
+      (match (v/dispatch f 7 (variant v/Event Inspect 1 1)) ((Some (Child 5 (Select 19))) true) (_ false))
+      (match (draw f (variant c/Event Nudge -1 0)) ((Some (Step -1 0)) true) (_ false))
+      (option/is-none (draw (frame -1 :disabled true) (variant c/Event Start 4 3 2)))
+      (array/all (array/literal c/Event (variant _ Start 0 10 5) (variant _ Start 0 -1 5)
+        (variant _ Start 0 7 6) (variant _ Start -1 6 3) (variant _ Move 1 4 5)
+        (variant _ Nudge 1 1) (variant _ Nudge 0 0) (variant _ Nudge 0 2))
+        (lambda [e] (option/is-none (draw f e)))))))
+
+(test "one pointer owns a drag and release has an independent clamped position"
+  (let f (frame 9)
+    (and
+      (match (draw f (variant c/Event Move 9 2147483647 -2147483648))
+        ((Some (Preview 9 p)) (and (= (get p x) 3) (= (get p y) 0))) (_ false))
+      (match (draw f (variant c/Event Finish 9 -999 888))
+        ((Some (Commit 9 p)) (and (= (get p x) 0) (= (get p y) 2))) (_ false))
+      (match (draw f (variant c/Event Abort 9)) ((Some (Cancel 9)) true) (_ false))
+      (option/is-none (v/dispatch f 7 (variant v/Event Activate)))
+      (option/is-none (v/dispatch f 7 (variant v/Event Inspect 4 3)))
+      (array/all (array/literal c/Event (variant _ Start 9 3 2) (variant _ Start 5 3 2)
+        (variant _ Move 0 1 2) (variant _ Finish 6 1 2) (variant _ Abort 1) (variant _ Nudge 1 0))
+        (lambda [e] (option/is-none (draw f e)))))))
+
+(test "resizing dispatches cancellation through the old binding even when the canvas keeps its key"
+  (let/* [
+    (f (frame 2))
+    (events (v/interrupt f (get (frame 2) nodes)))]
+    (and (= (array/length events) 1)
+      (match (array/get events 0) ((Child 5 (Draw (Cancel 2))) true) (_ false))
+      (= (array/length (v/interrupt (frame -1) (array/literal _))) 0))))
+
+(test "unsupported grids and negative owners fail before mounting"
+  (array/all (array/literal c/Info (new c/Info 0 1 -1 false) (new c/Info 5 16385 -1 false) (new c/Info 2 3 -2 false))
+    (lambda [info] (match (v/arrange (board info false) (new l/Rect 0 0 1 1))
+      ((Err (InvalidScene 7)) true) (_ false)))))

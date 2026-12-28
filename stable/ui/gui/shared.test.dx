@@ -1,0 +1,67 @@
+(import geometry :as base)
+(import shared :as linked)
+(import std/array)
+(import std/equal)
+
+; Independent wide-coordinate reference for the two box operations.
+(fn/private high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
+
+(fn/private distance [(end i32/T) (start i32/T)] i64/T
+  (i64/- (i64/from-i32 end) (i64/from-i32 start)))
+
+(fn/private inside [(p i32/T) (origin i32/T) (length i32/T)] bool/T
+  (and (>= p origin) (i64/< (distance p origin) (i64/from-i32 length))))
+
+; Compare distances so the far edge can lie past the largest signed coordinate.
+(fn/private contains [(r base/Rect) (x i32/T) (y i32/T)] bool/T :effects []
+  (and (inside x (get r x) (get r width)) (inside y (get r y) (get r height))))
+
+(fn/private overlap [(a i32/T) (b i32/T) (aw i32/T) (bw i32/T)] i32/T
+  (let/* [
+    (origin (high a b))
+    (left (i64/- (i64/from-i32 aw) (distance origin a)))
+    (right (i64/- (i64/from-i32 bw) (distance origin b)))
+    (length (if (i64/< left right) left right))]
+    (if (i64/> length (i64/from-i32 0)) (i64/low-bits length) 0)))
+
+; Return the common area with nonnegative extents.
+(fn/private intersect [(a base/Rect) (b base/Rect)] base/Rect :effects []
+  (new base/Rect (high (get a x) (get b x)) (high (get a y) (get b y))
+    (overlap (get a x) (get b x) (get a width) (get b width))
+    (overlap (get a y) (get b y) (get a height) (get b height))))
+
+(fn/private same [(r base/Rect) (across bool/T) (gap i32/T) (sizes (array/T base/Size))] bool/T
+  (equal/same (base/stack r across sizes gap) (linked/stack r across sizes gap)))
+
+(fn/private check [(index i32/T)] bool/T
+  (let/* [
+    (x (- (i32/% index 31) 15))
+    (r (new base/Rect x 1 (i32/% index 701) (i32/% index 127)))
+    (gap (i32/% index 17))
+    (fixed (variant base/Size Pixels (i32/% (* index 7) 128)))
+    (a (variant base/Size Share (i32/% index 6)))
+    (b (variant base/Size Share (+ 1 (i32/% index 5))))
+    (sizes (array/literal _ a b fixed a b))]
+    (and (same r true gap sizes) (same r false gap sizes)
+      (same r true gap (array/literal _ a b a))
+      (equal/same (intersect r (new base/Rect 2 4 120 110))
+        (linked/intersect r (new base/Rect 2 4 120 110)))
+      (equal/same (contains r x 1) (linked/contains r x 1)))))
+
+(test "shared layout and the GUI fallback agree on 2,048 mixed viewports"
+  (array/all (array/init 2048 (lambda [n] n)) check))
+
+(test "track limits, clipped fixed spans and large origins retain GUI geometry"
+  (let/* [
+    (fit (new base/Rect 0 0 16384 16385))
+    (end (new base/Rect 2147483645 0 10 5))
+    (edge (variant base/Size Share 16384))
+    (over (variant base/Size Share 16385))
+    (fixed (variant base/Size Pixels 12))
+    (negative (variant base/Size Pixels -1))]
+    (and (same fit true 0 (array/literal _ edge edge))
+      (same fit false 1 (array/literal _ edge negative edge))
+      (same fit true 0 (array/literal _ edge over))
+      (same end true 1 (array/literal _ fixed fixed))
+      (same end false 1 (array/literal _ fixed fixed))
+      (same fit true 0 (array/init 16385 (lambda [_] edge))))))

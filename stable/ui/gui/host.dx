@@ -1,0 +1,164 @@
+(import effect :as e)
+(import program :as p)
+(import runtime :as r)
+(import view :as v)
+(import std/array)
+(import std/result)
+(import std/text)
+(import std/option)
+
+; One mutable cursor per mount.
+; The application and its retained snapshots are values.
+(struct/private (Session M A) [
+  (mut app (p/T M A)) (mut width i32/T) (mut height i32/T)
+  (mut frame (result/T (v/Frame A) v/Error))])
+
+; Hides checked application callbacks behind an opaque session handle.
+; Keep checked application callbacks inside the session.
+(struct/opaque T [
+  (resize (-> i32/T i32/T bool/T))
+  (send (-> i32/T v/Event bool/T))
+  (advance (-> i64/T bool/T))
+  (animating (-> bool/T))
+  (pulse (-> i32/T bool/T))
+  (deadline (-> i64/T))
+  (unsaved (-> bool/T))
+  (take (-> (option/T e/Job)))
+  (complete (-> i64/T e/Reply bool/T))
+  (nodes (-> (array/T v/Node)))
+  (dialog (-> (option/T v/Window)))
+  (file (-> i32/T (option/T v/File)))
+  (error (-> text/T))])
+
+(fn/private (redraw M A) [(s (Session M A))] bool/T :effects []
+  (do
+    (set s frame (p/frame (get s app) (get s width) (get s height)))
+    true))
+
+(fn/private (interrupt M A) [(state (r/State M A)) (events (array/T A)) (at i32/T)] (r/State M A) :effects []
+  (if (= at (array/length events)) state
+    (interrupt (r/send state (array/get events at)) events (+ at 1))))
+
+(fn/private (size M A) [(s (Session M A)) (w i32/T) (h i32/T)] bool/T :effects []
+  (if (and (= (get s width) w) (= (get s height) h)) false
+    (let/* [
+      (app (get s app))
+      (next (p/frame app w h))
+      (after (match next ((Ok frame) (get frame nodes)) (_ (array/literal _))))
+      (events (match (get s frame) ((Ok frame) (v/interrupt frame after)) (_ (array/literal _))))]
+      (do
+        (set s width w)
+        (set s height h)
+        (if (> (array/length events) 0)
+          (do (set s app (with app {state (interrupt (get app state) events 0)})) (redraw s))
+          (do (set s frame next) true))))))
+
+(fn/private (route M A) [(s (Session M A)) (key i32/T) (event v/Event)] bool/T :effects []
+  (match (get s frame)
+    ((Err _) false)
+    ((Ok frame)
+      (match (v/dispatch frame key event)
+        ((None) false)
+        ((Some msg)
+          (let app (get s app)
+            (do (set s app (with app {state (r/send (get app state) msg)})) (redraw s))))))))
+
+(fn/private (tick M A) [(s (Session M A)) (now i64/T)] bool/T :effects []
+  (let/* [
+    (app (get s app))
+    (state (get app state))
+    (due (match (r/deadline state) ((Some at) (i64/<= at now)) (_ false)))]
+    (do
+      (set s app (with app {state (r/advance-to state now 32)}))
+      (if due (redraw s) false))))
+
+(fn/private (sample M A) [(s (Session M A)) (ms i32/T)] bool/T :effects []
+  (let app (get s app)
+    (match (p/animation app)
+      ((Some next) :when (> ms 0)
+        (do (set s app (with app {state (r/send (get app state) (apply (get next tick) ms))})) (redraw s)))
+      (_ false))))
+
+(fn/private (claim M A) [(s (Session M A))] (option/T e/Job) :effects []
+  (let app (get s app)
+    (match (r/take (get app state))
+      ((None) (variant option/T None))
+      ((Some next)
+        (do (set s app (with app {state (get next state)}))
+          (variant option/T Some (get next job)))))))
+
+(fn/private (receive M A) [(s (Session M A)) (token i64/T) (reply e/Reply)] bool/T :effects []
+  (let/* [
+    (app (get s app))
+    (state (get app state))
+    (next (r/complete state token reply))]
+    (if (ref/same state next) false
+      (do (set s app (with app {state next})) (redraw s)))))
+
+; Keeps the frame in dX so event delivery always uses the latest bindings.
+(fn (create M A) [(app (p/T M A)) (w i32/T) (h i32/T)] T :effects []
+  (let s (new Session app w h (p/frame app w h))
+    (new T
+      (lambda [width height] (size s width height))
+      (lambda [key event] (route s key event))
+      (lambda [now] (tick s now))
+      (lambda [] (option/is-some (p/animation (get s app))))
+      (lambda [ms] (sample s ms))
+      (lambda [] (option/value-or (r/deadline (get (get s app) state)) (i64/from-i32 -1)))
+      (lambda [] (p/unsaved (get s app)))
+      (lambda [] (claim s))
+      (lambda [token reply] (receive s token reply))
+      (lambda [] (match (get s frame) ((Ok frame) (get frame nodes)) (_ (array/literal _))))
+      (lambda [] (match (get s frame) ((Ok frame) (get frame dialog)) (_ (variant option/T None))))
+      (lambda [key] (match (get s frame) ((Ok frame) (v/file frame key)) (_ (variant option/T None))))
+      (lambda [] (match (get s frame)
+        ((Err (Negative key)) (text/format "Negative control key " key))
+        ((Err (Duplicate key)) (text/format "Duplicate control key " key))
+        ((Err (InvalidList key)) (text/format "Invalid list extent, pitch or row keys for control " key))
+        ((Err (InvalidSlider key)) (text/format "Invalid slider range, step, value or owner for control " key))
+        ((Err (InvalidShortcut key)) (text/format "Invalid or duplicate shortcut for control " key))
+        ((Err (InvalidDialog key)) (text/format "Invalid dialog or missing Escape button " key))
+        ((Err (InvalidScene key)) (text/format "Invalid scene dimensions, layer key or count for control " key))
+        ((Err (InvalidTabs key)) (text/format "Invalid tab identities, selection or nesting for control " key))
+        (_ ""))))))
+
+; Changes surface dimensions, returning true when a frame is available.
+(fn resize [(app T) (w i32/T) (h i32/T)] bool/T (apply (get app resize) w h))
+
+; Routes an input event to an enabled control.
+(fn send [(app T) (key i32/T) (event v/Event)] bool/T (apply (get app send) key event))
+
+; Advances the clock by at most 32 deliveries.
+; Return true after any tick.
+(fn advance [(app T) (now i64/T)] bool/T (apply (get app advance) now))
+
+; Requests one host display callback while the application is animating.
+(fn animating [(app T)] bool/T (apply (get app animating)))
+
+; Ignores stale frames when a newer update has stopped the animation.
+(fn pulse [(app T) (ms i32/T)] bool/T (apply (get app pulse) ms))
+
+; Returns the next absolute wake time in milliseconds or -1 for no timer.
+(fn deadline [(app T)] i64/T (apply (get app deadline)))
+
+; Lists visible nodes in layout order without application callbacks.
+(fn nodes [(app T)] (array/T v/Node) (apply (get app nodes)))
+
+; Returns the dialog that owns the active nodes, if present.
+(fn dialog [(app T)] (option/T v/Window) (apply (get app dialog)))
+
+; Generates a text snapshot on explicit request, without a document grant.
+(fn file [(app T) (key i32/T)] (option/T v/File) (apply (get app file) key))
+
+; Returns the layout diagnostic on failure or an empty string on success.
+(fn error [(app T)] text/T (apply (get app error)))
+
+; Retains the claimed state before the host starts a document operation.
+(fn take [(app T)] (option/T e/Job) (apply (get app take)))
+
+; Completes a pending request once.
+; A retired or already consumed token produces no new frame.
+(fn complete [(app T) (token i64/T) (reply e/Reply)] bool/T (apply (get app complete) token reply))
+
+; Queries the model before closing its window.
+(fn unsaved [(app T)] bool/T (apply (get app unsaved)))

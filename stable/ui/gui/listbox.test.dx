@@ -1,0 +1,116 @@
+(import listbox :as lb)
+(import layout :as l)
+(import view :as v)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(enum Msg (List i32/T lb/Change))
+
+(fn/private item [(i i32/T)] lb/Item :effects []
+  (new lb/Item {key (+ i 10) label (text/format "Sensor " i)}))
+
+(fn/private guarded [(i i32/T)] lb/Item :effects []
+  (if (or (< i 60000) (> i 60002)) (trap) (item i)))
+
+(fn/private scene [(count i32/T) (pitch i32/T) (selected i32/T) (offset i32/T)
+  (row (-> i32/T lb/Item :effects [])) (disabled bool/T :default false)] (v/Frame Msg)
+  (let control (v/listbox 21 "Readings" count pitch (new lb/Cursor selected offset)
+    row (lambda [change] change) :disabled disabled)
+    (match (v/arrange (v/pad 3 2 (v/map control (lambda [c] (variant Msg List 37 c))))
+      (new l/Rect 4 5 112 39))
+      ((Ok frame) frame) (_ (trap)))))
+
+(fn/private info [(frame (v/Frame Msg))] lb/View
+  (match (get (get (array/get (get frame nodes) 0) info) listing)
+    ((Some data) data) (_ (trap))))
+
+(fn/private route [(frame (v/Frame Msg)) (action lb/Event)] (option/T lb/Change)
+  (match (v/dispatch frame 21 (variant v/Event Browse action))
+    ((Some (List 37 change)) (variant option/T Some change))
+    (_ (variant option/T None))))
+
+(test "the mapped list materializes only the visible rows after real allocation"
+  (let/* [
+    (frame (scene 100000 20 60001 1200015 guarded))
+    (data (info frame))
+    (items (get data items))]
+    (and (= (get data first) 60000) (= (get data height) 35)
+      (= (array/length items) 3) (= (array/length (get frame targets)) 1)
+      (= (get (array/get items 2) key) 60012)
+      (text/= (get (array/get items 0) label) "Sensor 60000"))))
+
+(test "pointer events must match the current index, identity and visible window"
+  (let frame (scene 100000 20 60001 1200015 guarded)
+    (and
+      (option/is-none (route frame (variant lb/Event Pick 60001 60012)))
+      (option/is-none (route frame (variant lb/Event Pick 60003 60013)))
+      (option/is-none (route frame (variant lb/Event Pick -1 9)))
+      (option/is-none (v/dispatch frame 21 (variant v/Event Activate)))
+      (match (route frame (variant lb/Event Pick 60000 60010))
+        ((Some {kind (Selected) key 60010 cursor {index 60000 offset 1200000}}) true)
+        (_ false)))))
+
+(test "keyboard navigation reveals full rows and Enter activates the selection"
+  (let/* [
+    (start (scene 100000 20 0 0 item))
+    (last (scene 100000 20 99999 0 item))]
+    (and
+      (match (route start (variant lb/Event End))
+        ((Some {kind (Selected) key 100009 cursor {index 99999 offset 1999965}}) true) (_ false))
+      (match (route start (variant lb/Event PageDown))
+        ((Some {kind (Selected) cursor {index 1 offset 5}}) true) (_ false))
+      (match (route last (variant lb/Event Open))
+        ((Some {kind (Opened) cursor {index 99999 offset 1999965}}) true) (_ false))
+      (match (route last (variant lb/Event Home))
+        ((Some {kind (Selected) cursor {index 0 offset 0}}) true) (_ false))
+      (option/is-none (route start (variant lb/Event Up))))))
+
+(test "scroll preserves selection and yields to the parent at the edge"
+  (let/* [
+    (start (scene 10 20 0 0 item))
+    (bottom (scene 10 20 0 2147483647 item))
+    (empty (scene 0 48 0 -500 guarded))
+    (locked (scene 10 20 0 0 item true))]
+    (and (match (route start (variant lb/Event Scroll 500))
+      ((Some {kind (Scrolled) cursor {index 0 offset 165}}) true) (_ false))
+      (= (get (get (info bottom) cursor) offset) 165)
+      (option/is-none (route bottom (variant lb/Event Scroll 500)))
+      (option/is-none (route start (variant lb/Event Scroll -1)))
+      (= (get (get (info empty) cursor) index) -1)
+      (option/is-none (route empty (variant lb/Event Down)))
+      (option/is-none (route locked (variant lb/Event End))))))
+
+(fn/private invalid [(n i32/T) (pitch i32/T) (make (-> i32/T lb/Item :effects []))] bool/T
+  (match (v/arrange (v/listbox 1 "List" n pitch (new lb/Cursor 0 0) make (lambda [s] s))
+    (new l/Rect 0 0 200 70))
+    ((Err (InvalidList 1)) true) (_ false)))
+
+(test "invalid pitches, overflow and colliding visible identities fail before mounting"
+  (and (invalid 10 0 guarded) (invalid 1000000000 48 guarded) (invalid -1 20 guarded)
+    (invalid 2 32 (lambda [_] (item 0))) (invalid 2 32 (lambda [_] (item -11)))))
+
+(test "single pick may open even the current row while stale keys and keyboard selection stay distinct"
+  (let control (v/listbox 21 "Notes" 3 58 (new lb/Cursor 0 0) item (lambda [c] (variant Msg List 37 c))
+    :stacked true :open-on-pick true)
+    (match (v/arrange control (new l/Rect 0 0 296 116))
+      ((Ok f)
+        (and
+          (match (get (get (array/get (get f nodes) 0) info) tone) ((Stacked) true) (_ false))
+          (match (route f (variant lb/Event Pick 0 10))
+            ((Some {kind (Opened) key 10}) true) (_ false))
+          (option/is-none (route f (variant lb/Event Pick 0 11)))
+          (option/is-none (route f (variant lb/Event Pick 2 12)))
+          (match (route f (variant lb/Event Down))
+            ((Some {kind (Selected) key 11}) true) (_ false))))
+      (_ false))))
+
+(test "following reveals a clamped selection after size changes and leaves free scroll alone"
+  (let at (lambda [(index i32/T) (offset i32/T) (h i32/T) (follow bool/T)]
+    (match (lb/window 100 30 h (new lb/Cursor index offset) item :follow follow)
+      ((Some v) (get (get v cursor) offset)) (_ -1)))
+    (and (= (at 90 0 90 true) 2640) (= (at 90 0 90 false) 0)
+      (= (at 90 0 17 true) 2700) (= (at 90 3000 100 true) 2700)
+      (= (at 99999999 0 118 true) 2882) (= (at -1 300 94 true) 0)
+      (= (at 80 37 0 true) 37)
+      (option/is-none (lb/window 1000000000 48 32 (new lb/Cursor 1 4) guarded :follow true)))))

@@ -1,0 +1,37 @@
+(import color :as c)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(test "fixed-width colors round trip including zero, leading zeros and white"
+  (and (text/= (c/hex 0) "#000000") (text/= (c/hex 11259375) "#ABCDEF")
+    (= (option/value-or (c/parse " #aBcDEf ") -1) 11259375)
+    (= (option/value-or (c/parse "0A1B2C") -1) 662316)
+    (array/all (array/init 256 (lambda [i] (* i 65793))) (lambda [n]
+      (= (option/value-or (c/parse (c/hex n)) -1) n)))))
+
+(test "reject partial, alpha, duplicate prefix and non-hex input"
+  (array/all (array/literal text/T "#123" "#11112222" "##808080" "GGGGGG" "" "0x0000" "0_1223" "AA BBCC")
+    (lambda [s] (option/is-none (c/parse s)))))
+
+(test "clamp one component and preserve the others"
+  (let value (c/replace (c/replace 11259375 (variant c/Channel Green) -1) (variant c/Channel Red) 500)
+    (and (text/= (c/hex value) "#FF00EF") (= (c/level value (variant c/Channel Blue)) 239))))
+
+(fn/private ratio [(rgb i32/T) (expected f64/T)] bool/T
+  (let value (c/contrast rgb 16777215)
+    (and (f64/= value (c/contrast 16777215 rgb))
+      (f64/< (f64/abs (f64/- value expected)) (f64/literal 0.000000000001)))))
+
+(test "opaque RGB contrast is symmetric for the primary colors and the limits"
+  (and (ratio 0 (f64/literal 21.0)) (ratio 16777215 (f64/literal 1.0))
+    (ratio 16711680 (f64/literal 3.9984767707539985))
+    (ratio 65280 (f64/literal 1.3721902770517513))
+    (ratio 255 (f64/literal 8.592471358428805))
+    (f64/= (c/contrast 123456 123456) (f64/literal 1.0))))
+
+(test "linear threshold, channel masking and a near miss at the text threshold"
+  (and (ratio 658188 (f64/literal 19.698265875151744))
+    (f64/= (c/contrast 616922 0) (c/contrast 17394138 0))
+    (ratio 98971 (f64/literal 4.499047289663629))
+    (f64/< (c/contrast 98971 16777215) (f64/literal 4.5))))

@@ -1,0 +1,2 @@
+; Provides the headless runtime, layout and controls.
+(library "gui" (depend ui (git "https://github.com/dialect-x/pkg.git" "a8cb7a260794f4b4ff5f73a49b34f88fa9ff0df469868c7f29ce4dfb05c9b04c" "stable/graphics/layout")) (expose prose find canvas controller navigation document host program runtime effect view layout input listbox scrub slider color command timeline scene pane tabs svg history))

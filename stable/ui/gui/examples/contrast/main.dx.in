@@ -1,0 +1,78 @@
+(import gui/color :as c)
+(import gui/program :as p)
+(import gui/view :as v)
+(import std/array)
+(import std/option)
+(import std/text)
+
+; Keep incomplete hex drafts visible while editing either color.
+(struct Model [(ink text/T) (paper text/T)])
+
+; Each field can normalize, edit or revert independently.
+(enum Msg (Edit bool/T text/T) (Normalize bool/T) (Restore bool/T) (Swap) (Reset))
+
+; Start with a blue foreground on white.
+(fn initial [] Model :effects [] (new Model "#0969DA" "#FFFFFF"))
+
+(fn/private field [(m Model) (ink bool/T)] text/T
+  (if ink (get m ink) (get m paper)))
+
+(fn/private edit [(m Model) (ink bool/T) (value text/T)] Model
+  (if ink (with m {ink value}) (with m {paper value})))
+
+; Enter normalizes a valid field. Escape restores its initial color.
+(fn update [(msg Msg) (m Model)] Model :effects []
+  (match msg
+    ((Edit ink s) (edit m ink s))
+    ((Normalize ink)
+      (match (c/parse (field m ink)) ((Some n) (edit m ink (c/hex n))) (_ m)))
+    ((Restore ink) (edit m ink (field (initial) ink)))
+    ((Swap) (new Model (get m paper) (get m ink)))
+    ((Reset) (initial))))
+
+(fn/private side [(key i32/T) (name text/T) (draft text/T) (color (option/T i32/T))] (v/Slot Msg)
+  (let ink (= key 10)
+    (v/fill (v/column (array/literal _
+      (v/fill (match color
+        ((Some rgb) (v/sample (+ key 2) (c/hex rgb) rgb))
+        (_ (v/label (+ key 2) "—" :tone (variant v/Tone Caption)))))
+      (v/fixed 22 (v/label key name))
+      (v/fixed 40 (v/field (+ key 1) name draft (lambda [s] (variant Msg Edit ink s))
+        :label-key key :hint "#RRGGBB" :error-key (if (option/is-none color) 17 -1)
+        :submit (variant Msg Normalize ink) :escape (variant Msg Restore ink)))) :gap 6))))
+
+; Truncate just the display so a near miss never appears as a passing ratio.
+(fn/private reading [(value f64/T)] text/T
+  (let/* [
+    (n (i32/truncate-saturating-f64 (f64/* value (f64/literal 100.0))))
+    (rest (i32/% n 100))]
+    (text/format (i32// n 100) "." (if (< rest 10) "0" "") rest ":1")))
+
+; The same controls can be embedded inside another view.
+(fn body [(m Model)] (v/T Msg) :effects []
+  (let/* [
+    (a (c/parse (get m ink)))
+    (b (c/parse (get m paper)))
+    (valid (and (option/is-some a) (option/is-some b)))
+    (ratio (c/contrast (option/value-or a 0) (option/value-or b 0)))
+    (pass (f64/>= ratio (f64/literal 4.5)))]
+    (v/column (array/literal _
+      (v/fill (v/row (array/literal _
+        (side 10 "Foreground" (get m ink) a)
+        (side 13 "Background" (get m paper) b)) :gap 12))
+      (v/fixed 36 (v/label 16 (if valid (reading ratio) "—") :tone (variant v/Tone Subheading)))
+      (v/fixed 24 (if valid
+        (v/status 17 (if pass "Passes 4.5:1 for text" "Below 4.5:1 for text")
+          :feedback (if pass (variant v/Feedback Success) (variant v/Feedback Attention)))
+        (v/validation 17 "Use six hex digits, like #0969DA.")))
+      (v/fixed 40 (v/row (array/literal _
+        (v/fill (v/button 18 "Swap" (variant Msg Swap) :disabled (! valid)))
+        (v/fill (v/button 19 "Reset" (variant Msg Reset)))) :gap 8))) :gap 10)))
+
+(fn/private view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
+  (v/column (array/literal _
+    (v/fixed 40 (v/label 1 "Contrast" :tone (variant v/Tone Heading)))
+    (v/fill (body m))) :gap 12))
+
+; Mount the stand-alone contrast checker.
+(fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view))
