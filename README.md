@@ -116,6 +116,31 @@ The report shows both commits in one graph.
 To update Frame again, change only its commit, run `dx fetch` and review `lib.dx` and `dx.lock` together.
 Every reference to the [same package directory](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/dependencies.md#resolving-dependencies) must still agree on one commit.
 
+### Review a new pin offline
+
+This example uses `dx deps --compare-lock`, introduced after v0.16.0.
+Use a [development build of dX](https://github.com/dialect-x/dx/blob/e0f6ad630bd01fbc1850a2c257e386520fe94430212682346c346ee8efb2dbf9/docs/guide/package-updates.md) for this step.
+From the panels project above, save a separate copy of the lock you trust before making an update.
+
+```sh
+review=$(mktemp -d)
+cp dx.lock "$review/accepted.lock"
+```
+
+Replace only the Frame commit in `lib.dx` with `54c6a478f191478f707d9b81c939229dbb6eee20e0e21e0741a123578b7ffc2e`.
+Run the following commands in the same shell.
+
+```sh
+dx fetch
+dx deps --compare-lock "$review/accepted.lock"
+dx test panels.test.dx
+```
+
+Only the fetch needs access to Git.
+The comparison shows two commits for Frame with the same digest and no files added or removed.
+That revision changed documentation outside Frame.
+Layout stays pinned and the pixel test still passes.
+
 ## Add a package
 
 Start in `incubator/<subject>/<name>/` with a library declaration, source, tests and a README with a runnable example.
