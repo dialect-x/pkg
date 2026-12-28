@@ -1,0 +1,34 @@
+(import fence)
+
+(fn/private plain [(state fence/State)] bool/T
+  (match state ((Plain) true) (_ false)))
+
+(fn/private opened [(line text/T) (c i32/T) (n i32/T)] bool/T
+  (match (fence/advance (variant _ Plain) line)
+    ((Code mark size) (and (= c mark) (= n size)))
+    (_ false)))
+(fn/private stays-code [(line text/T) (c i32/T) (n i32/T)] bool/T
+  (match (fence/advance (variant _ Code c n) line)
+    ((Code mark size) (and (= c mark) (= n size)))
+    (_ false)))
+(test "backtick opener stores its full width" (opened "`````" 96 5))
+(test "three spaces before a tilde opener with info" (opened "   ~~~~lang" 126 4))
+(test "tilde opener permits backticks and tildes in info" (opened "~~~ a`b~c" 126 3))
+(test "backtick opener permits info without backticks" (opened "  ``` lang~name" 96 3))
+(test "backtick in info rejects opener" (plain (fence/advance (variant _ Plain) "```lang`name")))
+(test "two markers do not open a fence" (plain (fence/advance (variant _ Plain) "~~")))
+(test "four spaces prevent an opener" (plain (fence/advance (variant _ Plain) "    ```")))
+(test "a leading tab prevents an opener" (plain (fence/advance (variant _ Plain) "\t~~~")))
+(test "a heading containing markers leaves Plain unchanged" (plain (fence/advance (variant _ Plain) "# heading ```")))
+(test "a heading leaves Code unchanged" (stays-code "# heading" 126 4))
+(test "matching width closes a backtick fence" (plain (fence/advance (variant _ Code 96 4) "````")))
+(test "wider closer permits three leading spaces and trailing spaces and tabs"
+  (plain (fence/advance (variant _ Code 126 4) "   ~~~~~ \t ")))
+(test "shorter matching run leaves Code unchanged" (stays-code "```" 96 4))
+(test "a different marker leaves Code unchanged" (stays-code "~~~~~" 96 4))
+(test "info after a potential closer leaves Code unchanged" (stays-code "~~~~ lang" 126 4))
+(test "four spaces prevent a closer" (stays-code "    ~~~~" 126 4))
+(test "a leading tab prevents a closer" (stays-code "\t````" 96 4))
+(test "non-ASCII whitespace after a matching run prevents closure" (stays-code "~~~~ " 126 4))
+
+(test "ordinary text" (plain (fence/advance (variant _ Plain) "body")))

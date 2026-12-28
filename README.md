@@ -17,7 +17,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Graphics | [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
-| Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. |
+| Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. [Markdown](incubator/tooling/markdown) selects complete sections by row and byte budget. |
 | UI | [GUI](stable/ui/gui) runs one program in a browser and a GTK window. [Incremental](stable/ui/incremental) updates derived values on demand in UI and command-line programs. | |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 

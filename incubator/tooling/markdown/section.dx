@@ -1,0 +1,81 @@
+; @module
+; Splits Markdown lines into disjoint direct sections.
+; The first non-heading lines form an optional level-zero preamble.
+; Headings inside an initial delimited header or a code fence are inert.
+(import block)
+(import fence)
+(import std/array)
+(import std/equal)
+(import std/i64)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/utf8)
+(import std/vector)
+
+; Describes a section by title, heading level, zero-based row offset, row count and UTF-8 byte count.
+(struct Section [(title text/T) (level i32/T) (offset i32/T) (rows i32/T) (bytes i64/T)] :derive [equal/Eq])
+
+(struct/private Cursor [
+  (out (vector/T Section))
+  (mut state fence/State)
+  (mut title block/Heading)
+  (mut start i32/T)
+  (mut next i32/T)
+  (mut size i64/T)])
+
+; Treat a leading --- through a closing --- within 24 subsequent lines
+; as header text. Neither delimiter is interpreted elsewhere.
+(fn/private end-header [(lines (array/T text/T)) (i i32/T)] i32/T
+  (if (or (> i 24) (>= i (array/length lines))) 0
+    (if (text/= (array/get lines i) "---") (+ i 1) (end-header lines (+ i 1)))))
+
+(fn/private flush [(p Cursor)] unit/T
+  (let n (- (get p next) (get p start))
+    (if (> n 0)
+      (let h (get p title)
+        (vector/push (get p out) (new Section (get h title) (get h level) (get p start) n (get p size))))
+      ())))
+
+; Consume one line, measuring the UTF-8 bytes between the first and last
+; code units in the section, including LF between rows.
+(fn/private consume [(p Cursor) (body i32/T) (line text/T)] (result/T unit/T text/T)
+  (let length (try/result (utf8/encoded-length line) :map-error (lambda [_] "invalid UTF-8"))
+    (do
+      (if (>= (get p next) body)
+        (do
+          (match (get p state)
+            ((Plain) (match (block/heading line)
+              ((Some h) (do (flush p) (set p title h) (set p start (get p next)) (set p size (i64/from-i32 0))))
+              (_ ())))
+            (_ ()))
+          (set p state (fence/advance (get p state) line)))
+        ())
+      (if (> (get p next) (get p start))
+        (set p size (i64/+ (get p size) (i64/from-i32 1)))
+        ())
+      (set p size (i64/+ (get p size) length))
+      (set p next (+ (get p next) 1))
+      (variant _ Ok ()))))
+
+; Indexes each heading and the rows until the next heading at any level.
+; Counts one LF between rows in the same section.
+(fn index [(lines (array/T text/T))] (result/T (array/T Section) text/T)
+  (let/* [
+    (body (if (and (> (array/length lines) 0) (text/= (array/get lines 0) "---"))
+      (end-header lines 1) 0))
+    (p (new Cursor ((vector/create Section)) (variant _ Plain) (new block/Heading 0 "") 0 0 (i64/from-i32 0)))]
+    (do
+      (try/result (array/try-for-each lines (lambda [line] (consume p body line))))
+      (flush p)
+      (variant _ Ok (array/of-vector (get p out))))))
+
+; Returns the original rows at a section start or an error for an unknown offset or insufficient byte limit.
+(fn select-at [(lines (array/T text/T)) (offset i32/T) (limit i32/T)] (result/T (array/T text/T) text/T)
+  (let/* [
+    (spans (try/result (index lines)))
+    (item (try/option (array/find spans (lambda [e] (= (get e offset) offset)))
+      :error "expected a section offset"))]
+    (if (i64/> (get item bytes) (i64/from-i32 limit))
+      (raise "section exceeds byte budget")
+      (variant _ Ok (try/option (array/slice lines offset (+ offset (get item rows))) :error "invalid section range")))))

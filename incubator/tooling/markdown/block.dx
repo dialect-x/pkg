@@ -1,0 +1,43 @@
+; @module
+; Recognizes ATX headings in individual Markdown lines.
+
+(import marker)
+(import std/option)
+(import std/text)
+
+; Records the heading level and its title with inline markup intact.
+(struct Heading [(level i32/T) (title text/T)])
+
+; Find the start of the final run of # characters.
+(fn/private hash-start [(s text/T) (i i32/T)] i32/T
+  (if (and (> i 0) (= (text/code-unit-at s (- i 1)) 35)) (hash-start s (- i 1)) i))
+
+; The trimmed text of an ATX heading. Remove an optional closing run of
+; hashes only if separated from the title by a space or tab.
+(fn/private title [(line text/T) (after i32/T)] text/T
+  (let/* [
+    (s (text/trim (text/slice-code-units line after (text/code-unit-length line))))
+    (n (text/code-unit-length s))
+    (start (hash-start s n))]
+    (if (or (= start 0)
+      (and (< start n)
+        (or (= (text/code-unit-at s (- start 1)) 32)
+          (= (text/code-unit-at s (- start 1)) 9))))
+      (text/trim (text/slice-code-units s 0 start))
+      s)))
+
+; Reads one to six hashes after up to three spaces, followed by space, tab or end of line.
+(fn heading [(line text/T)] (option/T Heading)
+  (let/* [
+    (n (text/code-unit-length line))
+    (start (marker/run-end line 0 32))
+    (end (marker/run-end line start 35))
+    (level (- end start))]
+    (if (and (<= start 3)
+      (>= level 1)
+      (<= level 6)
+      (or (= end n)
+        (= (text/code-unit-at line end) 32)
+        (= (text/code-unit-at line end) 9)))
+      (variant _ Some (new Heading level (title line end)))
+      (variant _ None))))

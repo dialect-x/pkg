@@ -1,0 +1,2 @@
+; Indexes and selects direct Markdown sections by their original row offsets.
+(library "markdown" (expose section))
