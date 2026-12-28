@@ -93,3 +93,46 @@ The caller checks duplicate keys on input and enforces size limits.
 It must check that each `cwd` is absolute for the agent's filesystem and that a requested directory is allowed before acting on it.
 The codec treats paths, timestamps and cursors as text.
 It never opens a directory or a saved session.
+
+## Change a title
+
+Use [metadata](metadata.dx) for [ACP v1 session titles](https://agentclientprotocol.com/protocol/v1/session-titles).
+Check `sessionCapabilities.title` before sending `metadata/rename`.
+The agent decodes the request as `metadata/Rename`, checks authorization and chooses which title to store.
+Display the `metadata/Title` returned by the agent.
+It can differ from the request.
+
+An agent can send a `session_info_update` independently of a rename.
+Route by session ID and update type before decoding `metadata/Patch`.
+A patch distinguishes an omitted field, a JSON null and a string.
+Omitting a field keeps its previous value.
+A JSON null clears it.
+A string replaces it.
+For example, the following notification clears the title without changing the last activity time.
+
+```dx
+(import metadata)
+(import std/json)
+(import turn)
+
+(test "the agent clears only the title"
+  (let req (metadata/notify "s1" (new metadata/Patch {title (variant _ None)}))
+    (match (get req params)
+      ((Some (Named fields))
+        (match ((json/decode turn/Update) (variant _ Object fields))
+          ((Ok {sessionId "s1" update data})
+            (match (json/field data "sessionUpdate")
+              ((Some (String "session_info_update"))
+                (match ((json/decode metadata/Patch) data)
+                  ((Ok {title (Some (None)) updatedAt (None)}) true)
+                  (_ false)))
+              (_ false)))
+          (_ false)))
+      (_ false))))
+```
+
+With a named constructor, leave out a field to preserve it or write `title (variant _ Some "Build")` to replace it.
+A rename request and its response both require a string.
+Check the title and timestamp before display.
+The codec checks field types and ignores extra fields.
+The caller manages storage, capability negotiation and update order.

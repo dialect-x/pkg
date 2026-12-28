@@ -1,0 +1,78 @@
+(import metadata)
+(import std/json)
+(import std/jsonrpc)
+(import std/text)
+
+(struct/private NullPatchFixture [(title json/T)] :derive [json/Encode])
+(struct/private BadTimestampFixture [(updatedAt json/T)] :derive [json/Encode])
+(struct/private UnknownFieldFixture [(sessionId text/T) (title text/T) (extra text/T)] :derive [json/Encode])
+
+(fn/private params [(req jsonrpc/Request)] json/T
+  (match (get req params)
+    ((Some (Named fields)) (variant _ Object fields))
+    (_ (variant _ Null))))
+
+(test "session/set_title preserves the request ID and decodes the title response"
+  (let req (metadata/rename (variant _ String "request-17") "session-id-17" "Renamed")
+    (and
+      (match (get req id) ((Some (String "request-17")) true) (_ false))
+      (text/= (get req method) "session/set_title")
+      (match ((json/decode metadata/Rename) (params req))
+        ((Ok {sessionId "session-id-17" title "Renamed"}) true)
+        (_ false))
+      (match ((json/decode metadata/Title)
+        (json/of (new metadata/Title "Stored")))
+        ((Ok {title "Stored"}) true)
+        (_ false)))))
+
+(test "an omitted title preserves the existing title"
+  (match ((json/decode metadata/Patch) (json/of (new metadata/Patch (variant _ None) (variant _ None))))
+    ((Ok {title (None) updatedAt (None)}) true)
+    (_ false)))
+
+(test "an explicit JSON null title is distinct from an omitted title"
+  (match ((json/decode metadata/Patch) (json/of (new NullPatchFixture (variant _ Null))))
+    ((Ok {title (Some (None)) updatedAt (None)}) true)
+    (_ false)))
+
+(test "a non-string timestamp fails and unknown fields are ignored"
+  (and
+    (match ((json/decode metadata/Patch)
+      (json/of (new BadTimestampFixture (json/of true))))
+      ((Err _) true)
+      (_ false))
+    (match ((json/decode metadata/Rename)
+      (json/of (new UnknownFieldFixture "s1" "Known title" "ignored")))
+      ((Ok {sessionId "s1" title "Known title"}) true)
+      (_ false))))
+
+(test "an update clears the title and leaves the activity time alone"
+  (let req (metadata/notify "s" (new metadata/Patch {title (variant _ None)}))
+    (and
+      (match (get req id) ((None) true) (_ false))
+      (text/= (get req method) "session/update")
+      (match (json/field (params req) "sessionId") ((Some (String "s")) true) (_ false))
+      (match (json/field (params req) "update")
+        ((Some patch)
+          (and
+            (match (json/field patch "sessionUpdate") ((Some (String "session_info_update")) true) (_ false))
+            (match (json/field patch "title") ((Some (Null)) true) (_ false))
+            (match (json/field patch "updatedAt") ((None) true) (_ false))))
+        (_ false)))))
+
+(test "a title can change while the activity time is cleared"
+  (let req (metadata/notify "q" (new metadata/Patch
+    (variant _ Some (variant _ Some "New")) (variant _ Some (variant _ None))))
+    (match (json/field (params req) "update")
+      ((Some patch)
+        (match ((json/decode metadata/Patch) patch)
+          ((Ok {title (Some (Some "New")) updatedAt (Some (None))}) true)
+          (_ false)))
+      (_ false))))
+
+(test "session/set_title requires a string, even when a patch could clear it"
+  (let clear (json/of (new NullPatchFixture (variant _ Null)))
+    (and
+      (match ((json/decode metadata/Title) clear) ((Err _) true) (_ false))
+      (match ((json/decode metadata/Title) (json/of (new metadata/Patch {}))) ((Err _) true) (_ false))
+      (match ((json/decode metadata/Rename) (json/of (new metadata/Title "Alone"))) ((Err _) true) (_ false)))))
