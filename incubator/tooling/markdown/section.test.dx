@@ -1,0 +1,99 @@
+(import section :as sections)
+(import std/array)
+(import std/equal)
+(import std/i64)
+(import std/result)
+
+(fn/private part [(title text/T) (level i32/T) (offset i32/T) (rows i32/T) (bytes i32/T)] sections/Section
+  (new sections/Section title level offset rows (i64/from-i32 bytes)))
+
+(fn/private items [(lines (array/T text/T)) (expected (array/T sections/Section))] bool/T
+  (match (sections/index lines)
+    ((Ok actual) (equal/same actual expected))
+    (_ false)))
+
+(fn/private header [(closer i32/T)] (array/T text/T)
+  (array/init (+ closer 2) (lambda [i]
+    (if (or (= i 0) (= i closer)) "---"
+      (if (= i 1) "# F" (if (> i closer) "# OK" ""))))))
+
+(test "front matter closes 24 lines after opening and hides headings only inside"
+  (items (header 24)
+    (array/literal _ (part "" 0 0 25 33) (part "OK" 1 25 1 4))))
+
+(test "a closer 25 lines after opening does not hide headings"
+  (items (header 25)
+    (array/literal _ (part "" 0 0 1 3) (part "F" 1 1 25 30) (part "OK" 1 26 1 4))))
+
+(test "select-at chooses duplicate titles by row and preserves raw inline backticks"
+  (match (sections/select-at (array/literal _ "# Same" "unchanged" "# Same" "raw `雪🙂`") 2 20)
+    ((Ok actual) (equal/same actual (array/literal _ "# Same" "raw `雪🙂`")))
+    (_ false)))
+
+(test "select-at rejects a negative byte budget"
+  (match (sections/select-at (array/literal _ "# A" "body") 0 -1)
+    ((Err _) true)
+    (_ false)))
+(test "preamble preserves rows before the first heading"
+  (items
+    (array/literal _ "intro" "" "# Start")
+    (array/literal _ (part "" 0 0 2 6) (part "Start" 1 2 1 7))))
+(test "heading-free input is one preamble"
+  (items (array/literal _ "alpha" "beta") (array/literal _ (part "" 0 0 2 10))))
+(test "nested headings start disjoint sections at every level"
+  (items
+    (array/literal _ "# Root" "a" "### Leaf" "b" "## Peer" "# End")
+    (array/literal _
+      (part "Root" 1 0 2 8)
+      (part "Leaf" 3 2 2 10)
+      (part "Peer" 2 4 1 7)
+      (part "End" 1 5 1 5))))
+(test "UTF-8 byte counts include both separators around an empty row"
+  (items (array/literal _ "# Café" "" "雪🙂") (array/literal _ (part "Café" 1 0 3 16))))
+(test "fenced headings stay in their enclosing section"
+  (items
+    (array/literal _ "# Top" "```md" "## hidden" "```" "tail" "## Next")
+    (array/literal _ (part "Top" 1 0 5 30) (part "Next" 2 5 1 7))))
+
+(test "four spaces leave the next heading visible"
+  (items (array/literal _ "    ~~~" "# Visible")
+    (array/literal _ (part "" 0 0 1 7) (part "Visible" 1 1 1 9))))
+
+(test "a backtick in the info string leaves the next heading visible"
+  (items (array/literal _ "```a`b" "# Visible")
+    (array/literal _ (part "" 0 0 1 6) (part "Visible" 1 1 1 9))))
+
+(test "text after a potential closer keeps the next heading inside the fence"
+  (items (array/literal _ "~~~" "~~~ extra" "# Hidden" "~~~" "# Visible")
+    (array/literal _ (part "" 0 0 4 26) (part "Visible" 1 4 1 9))))
+(test "a leading delimited header stays in the preamble"
+  (items
+    (array/literal _ "---" "# metadata" "---" "intro" "# Real")
+    (array/literal _ (part "" 0 0 4 24) (part "Real" 1 4 1 6))))
+(test "an unclosed leading delimiter does not hide headings"
+  (items
+    (array/literal _ "---" "# First" "body")
+    (array/literal _ (part "" 0 0 1 3) (part "First" 1 1 2 12))))
+(test "select-at accepts the exact UTF-8 budget and returns only the selected rows"
+  (match (sections/select-at (array/literal _ "intro" "# Café" "雪🙂" "## Next") 1 15)
+    ((Ok actual) (equal/same actual (array/literal _ "# Café" "雪🙂")))
+    (_ false)))
+(test "select-at rejects a budget one byte short"
+  (match (sections/select-at (array/literal _ "# Café" "雪🙂") 0 14) ((Err _) true) (_ false)))
+(test "select-at rejects an interior row offset even with ample budget"
+  (match (sections/select-at (array/literal _ "# Top" "body") 1 100) ((Err _) true) (_ false)))
+(test "select-at rejects an offset past the last row"
+  (match (sections/select-at (array/literal _ "# Top") 1 100) ((Err _) true) (_ false)))
+
+(test "empty input" (items (array/literal text/T) (array/literal sections/Section)))
+
+(test "an empty preamble row fits a zero byte budget"
+  (match (sections/select-at (array/literal _ "" "# Start") 0 0)
+    ((Ok (:array "")) true)
+    (_ false)))
+
+(test "invalid text after a selected section fails both operations"
+  (let lines (array/literal _ "# OK" "# Next" (ref/cast text/T (u16-array/literal 55296)))
+    (and
+      (match (sections/index lines) ((Err "invalid UTF-8") true) (_ false))
+      (match (sections/select-at lines 0 4) ((Err "invalid UTF-8") true) (_ false)))))

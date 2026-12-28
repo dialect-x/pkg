@@ -1,0 +1,28 @@
+(import block)
+(import std/option)
+(import std/text)
+
+(fn/private matches [(line text/T) (level i32/T) (title text/T)] bool/T
+  (match (block/heading line)
+    ((Some h) (and (= (get h level) level) (text/= (get h title) title)))
+    (_ false)))
+
+(fn/private absent [(line text/T)] bool/T
+  (match (block/heading line) ((None) true) (_ false)))
+(test "ATX accepts three leading ASCII spaces and six opening hashes" (matches "   ###### Title" 6 "Title"))
+(test "ATX accepts an opening run at end of line" (matches "###" 3 ""))
+(test "ATX accepts a tab after the opening run" (matches "##\tTitle" 2 "Title"))
+(test "ATX trims surrounding whitespace from the title" (matches "#  Title \t " 1 "Title"))
+(test "ATX removes a tab-separated closing run" (matches "# Title\t####  " 1 "Title"))
+(test "ATX title can consist of only closing hashes" (matches "## ###" 2 ""))
+(test "ATX preserves embedded literal hashes" (matches "# A # B" 1 "A # B"))
+(test "ATX preserves a trailing hash attached to a word" (matches "# C#" 1 "C#"))
+(test "ATX preserves an escaped trailing hash" (matches "# Keep \\#" 1 "Keep \\#"))
+(test "ATX preserves Unicode and punctuation" (matches "# Café — 東京! ###" 1 "Café — 東京!"))
+(test "ATX rejects an initial tab" (absent "\t# Title"))
+(test "ATX rejects four leading ASCII spaces" (absent "    # Title"))
+(test "ATX rejects a letter immediately after the opening hash" (absent "#a"))
+(test "ATX rejects seven opening hashes" (absent "####### Title"))
+(test "ATX rejects a non-ASCII opening separator" (absent "# Title"))
+
+(test "ordinary body" (absent "plain text"))
