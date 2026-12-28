@@ -44,6 +44,9 @@
     "disabled:\nitems:\n- value\n- # absent\n-\n  name: second\nother: {}\n"
     "{\"disabled\":null,\"items\":[\"value\",null,{\"name\":\"second\"}],\"other\":{}}"))
 
+(test "an indentless sequence inside a compact mapping ends at the next key"
+  (reads "- a:\n  - b\n  c: d\n" "[{\"a\":[\"b\"],\"c\":\"d\"}]"))
+
 (test "compact sequences can nest with a multi-column margin"
   (reads "- - a\n  - b\n- - 1\n  - -5\n" "[[\"a\",\"b\"],[1,-5]]"))
 
@@ -108,6 +111,16 @@
     (rejects "[a]#comment")
     (rejects "'word' more")))
 
+(test "leading punctuation in plain flow scalars needs a following safe character"
+  (and
+    (reads "[-1, ?x, ::1, '-', '?', ':']" "[-1,\"?x\",\"::1\",\"-\",\"?\",\":\"]")
+    (rejects "[-]") (rejects "[?, next]") (rejects "[a, :]")))
+
+(test "only quoted keys allow adjacent values in a flow mapping"
+  (and
+    (reads "{a: [], \"b\":{}, 'c':1}" "{\"a\":[],\"b\":{},\"c\":1}")
+    (rejects "{a:[]}") (rejects "{a:{b: 1}}")))
+
 (test "flow collections reject misplaced separators and missing values"
   (and
     (rejects "[1,,2]") (rejects "[,]") (rejects "{a: }")
@@ -156,6 +169,11 @@
 
 (test "empty content clips to an empty string and keep preserves blank lines"
   (reads "a: |\n\nb: |+\n\n\nc: >-\n" "{\"a\":\"\",\"b\":\"\\n\\n\",\"c\":\"\"}"))
+
+(test "a less indented comment ends an otherwise blank scalar"
+  (reads
+    "a: |+\n    \n  # outside\nb: |\n  \n  # inside\n"
+    "{\"a\":\"\\n\",\"b\":\"\\n# inside\\n\"}"))
 
 (test "blocks reject misaligned content, invalid indicators and adjacent comments"
   (and (rejects "k: |\n    first\n   second\n") (rejects "|\n   \n  first\n")

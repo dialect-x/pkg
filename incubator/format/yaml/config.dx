@@ -139,7 +139,9 @@
       (n (text/code-unit-length s))
       (at (indent s 0))
       (width (get body width))]
-      (if (and (< at n) (or (<= at margin) (and (< at width) (= (unit s at) 35))))
+      ; For an all-blank block the longest empty line determines where comments can resume.
+      (if (and (< at n) (or (<= at margin)
+        (and (= (unit s at) 35) (or (< at width) (< at (get body leading))))))
         (finish-body p body)
         (let bad (invalid s at)
           (do
@@ -186,11 +188,14 @@
 (fn/private delimiter [(c i32/T)] bool/T
   (match c ((:or 44 91 93 123 125) true) (_ false)))
 
+(fn/private plain-break [(s text/T) (i i32/T) (flow bool/T)] bool/T
+  (or (separated s i) (and flow (delimiter (unit s i)))))
+
 ; Stop before a separated comment or key separator and exclude trailing spaces.
 (fn/private plain-end [(s text/T) (i i32/T) (last i32/T) (flow bool/T)] i32/T
   (let c (unit s i)
     (if (or (= c -1) (and (= c 35) (> i last)) (and flow (delimiter c))
-      (and (= c 58) (or (separated s (+ i 1)) (and flow (delimiter (unit s (+ i 1)))))))
+      (and (= c 58) (plain-break s (+ i 1) flow)))
       last
       (plain-end s (+ i 1) (if (space c) last (+ i 1)) flow))))
 
@@ -218,7 +223,7 @@
       (_
         (let stop (plain-end s at at flow)
           (if (or (= stop at) (= c 35) (delimiter c)
-            (and (or (= c 45) (= c 63)) (separated s (+ at 1))))
+            (and (or (= c 45) (= c 63)) (plain-break s (+ at 1) flow)))
             (raise (error p at (variant _ Syntax)))
             (do
               (set p at (spaces s stop))
@@ -243,7 +248,8 @@
 (fn/private key [(p Reader) (seen (set/T text/T)) (at i32/T) (token Token) (flow bool/T)]
   (result/T text/T Error)
   (let name (get token value)
-    (if (or (!= (peek p) 58) (and (! flow) (! (separated (get p s) (+ (get p at) 1)))))
+    (if (or (!= (peek p) 58)
+      (and (! (and flow (get token quoted))) (! (separated (get p s) (+ (get p at) 1)))))
       (raise (error p (get p at) (variant _ Syntax)))
       (if (! (set/insert seen name))
         (raise (error p at (variant _ DuplicateKey name)))

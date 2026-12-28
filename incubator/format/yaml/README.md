@@ -34,6 +34,8 @@ You can delimit one document with `---` and `...` on their own lines.
 - Use brackets and braces for single-line collections, including nested ones.
   A trailing comma is allowed.
   Inline mappings need an explicit value for each key.
+  Separate a plain key from its value with a colon and a space as in `{ports: [80, 443]}`.
+  Quoted keys in inline mappings also allow JSON syntax such as `{"ports":[80,443]}`.
 - Keys are always text and keep their original order.
   Empty block values and empty documents produce null.
   Plain `~`, `null`, `true` and `false` resolve to null or a boolean.
