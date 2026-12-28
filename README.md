@@ -7,7 +7,7 @@ The containing directory is the path you give `dx fetch`.
 ## Find a package
 
 Use the current dX release to test the [stable packages](stable) together.
-This collection was checked with dX v0.17.0.
+This collection was checked with dX v0.18.0.
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -54,6 +54,10 @@ Both searches list [Scene](stable/ui/scene) at `stable/ui/scene` and [SVG](stabl
 Use those exact directories in a [project that combines them](stable/ui#use-two-packages-together).
 The command matches parent directory names and optional `@subject` lines in a library header.
 Earlier dX releases ignore the header labels when listing packages.
+
+With a development build of dX, [pass the matching directories to `dx test`](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#passing-package-directories-to-another-command) using `--print0`.
+The `ui` selection includes [Color](stable/graphics/color) and [SVG](stable/format/svg) outside the UI directories.
+Keep an empty search result separate from a call to `dx test` with no paths, which would test the entire collection.
 
 ## Try a package
 
@@ -160,6 +164,34 @@ The comparison shows two commits for Frame with the same digest and no files add
 That revision changed documentation outside Frame.
 Layout stays pinned and the pixel test still passes.
 The [shipping example](https://github.com/dialect-x/dx/blob/v0.17.0/docs/guide/package-updates.md) shows how to trace a change inside a dependency and replay the accepted lock in a fresh project.
+
+### Move the reviewed packages offline
+
+With [dX v0.18.0](https://github.com/dialect-x/dx/releases/tag/v0.18.0) or later, start in the panels project after accepting the Frame update.
+Export the two packages and copy the project files separately.
+The commands below use a temporary directory for the receiving project.
+
+```sh
+transfer=$(mktemp -d) &&
+  dx fetch --locked --export "$transfer/packages" &&
+  mkdir "$transfer/panels" &&
+  cp lib.dx dx.lock panels.test.dx "$transfer/panels/"
+```
+
+Move the exported packages aside after the restore to check that the receiving project can run on its own.
+
+```sh
+(
+  cd "$transfer/panels" &&
+    dx fetch --locked --from ../packages &&
+    mv ../packages ../offline &&
+    dx test panels.test.dx
+) && cmp dx.lock "$transfer/panels/dx.lock"
+```
+
+The pixel test should pass without Git and `cmp` should print nothing.
+Each project now has its own copy of the two packages.
+See the [warehouse example](https://github.com/dialect-x/dx/blob/v0.18.0/releases/v0.18.0.md) to transfer a package along with its own dependency.
 
 ## Test the collection
 
