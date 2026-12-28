@@ -9,8 +9,9 @@ The caller manages initialization, sessions, capabilities, transport, permission
 
 Use `session` for the core [session setup requests](https://agentclientprotocol.com/protocol/v1/session-setup).
 The client chooses a request only after checking the agent's capabilities.
-Call `open` to start a new session. For an existing session, call `load` to receive
-history or `resume` to reconnect without replay. Use `close` to end the active session.
+Call `open` to start a new session.
+For an existing session, call `load` to receive its history or `resume` to reconnect without replay.
+Call `close` to end the active session.
 
 ```dx
 (import session)
@@ -31,11 +32,14 @@ history or `resume` to reconnect without replay. Use `close` to end the active s
         (_ false)))))
 ```
 
-On receipt, use the method to select `session/Open`, `session/Load`,
-`session/Resume` or `turn/Session` for close. Only `Resume` accepts a
-missing `mcpServers` array and reads it as empty. The records keep server
-entries as JSON values in order. Check the directory and server definitions
-before using them. Retain the original parameters for extension fields.
+Decode `session/new`, `session/load` and `session/resume` with `session/Open`, `session/Load` and `session/Resume` respectively.
+Decode `session/close` with `turn/Session`.
+Only `Resume` accepts a missing `mcpServers` array and reads it as empty.
+A present value must be an array for all three setup requests.
+
+The records keep server entries in order as JSON values.
+Check that `cwd` is an allowed absolute path and validate the server definitions before using them.
+Keep the original parameters if you need other fields such as `additionalDirectories` or `configOptions`.
 
 ## Send and receive a prompt
 

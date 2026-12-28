@@ -7,7 +7,7 @@
 (import std/result)
 (import std/text)
 
-; Identifies a session for cancellation.
+; Identifies the session to cancel or close.
 (struct Session [(sessionId text/T)] :derive [json/Encode json/Decode])
 
 ; Carries ordered content blocks for one turn.

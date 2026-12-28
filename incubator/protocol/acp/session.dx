@@ -1,6 +1,6 @@
 ; @module
-; Encodes the core ACP v1 session requests. The caller negotiates capabilities
-; and checks working directories and MCP server definitions.
+; Encodes the core ACP v1 session requests.
+; The caller negotiates capabilities and checks working directories and MCP server definitions.
 
 (import turn)
 (import std/array)
@@ -9,17 +9,18 @@
 (import std/result)
 (import std/text)
 
-; Parameters for opening a new session.
+; Opens a session in a working directory with an explicit list of MCP servers.
 (struct Open
   [(cwd text/T) (mcpServers (array/T json/T))]
   :derive [json/Encode json/Decode])
 
-; Parameters for loading a session with history replay.
+; Identifies a session to load with history replay.
 (struct Load
   [(sessionId text/T) (cwd text/T) (mcpServers (array/T json/T))]
   :derive [json/Encode json/Decode])
 
-; A resume request can omit the server list. Read an absent list as empty.
+; Identifies a session to resume without replaying its history.
+; Decodes a missing server list as an empty array.
 (struct Resume
   [(sessionId text/T) (cwd text/T)
     (mcpServers (array/T json/T) :default (array/literal _))]
