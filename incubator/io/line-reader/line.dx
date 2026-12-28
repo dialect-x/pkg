@@ -33,8 +33,8 @@
   (if (or (= at stop) (= (byte-array/get chunk at) 10)) at
     (scan-end chunk (+ at 1) stop)))
 
-; A complete line can borrow the input just for decoding. A split line
-; owns its bytes. Grow only when needed, staying within the caller's cap.
+; Calculates the next buffer capacity for a partial line.
+; Keeps the buffer within the caller's byte limit.
 (fn/private capacity [(size i32/T) (need i32/T) (limit i32/T)] i32/T
   (let/* [
     (step (if (< size 256) 256 size))
@@ -55,14 +55,15 @@
       (byte-array/copy (get s data) used chunk start count)
       (set s used need))))
 
+; Borrows the input for a complete line and copies partial lines into the reader's buffer.
 (fn/private (line E) [(s (T E)) (chunk byte-array/T) (start i32/T) (end i32/T)] (result/T unit/T (Error E))
   (if (= (get s used) 0) (emit s chunk start end)
     (do
       (append s chunk start end)
       (emit s (get s data) 0 (get s used)))))
 
-; Scan no farther than the first possible over-limit byte. An LF exactly
-; there is still valid. A closed reader retains its counters on failure.
+; Scans through the first possible excess byte because LF is still valid there.
+; Preserves the counters when a framing error closes the reader.
 (fn/private (scan E) [(s (T E)) (chunk byte-array/T) (start i32/T)] (result/T unit/T (Error E))
   (let length (byte-array/length chunk)
     (if (= start length) (variant _ Ok ())

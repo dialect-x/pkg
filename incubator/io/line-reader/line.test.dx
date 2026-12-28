@@ -168,6 +168,22 @@
         (result/is-ok (push r (array/literal _ 98 10)))
         (result/is-ok (lines/finish r))))))
 
+(test "a rejected final line exposes its counters during the callback and leaves the reader closed"
+  (let/* [
+    (owner ((vector/create (lines/T text/T))))
+    (r ((lines/create text/T) 2 (lambda [line]
+      (let current (vector/get owner 0)
+        (if (and (text/= line "é") (= (lines/last-size current) 2) (= (lines/buffered current) 0)
+          (match (push current (array/literal i32/T)) ((Err (Closed)) true) (_ false)))
+          (raise "rejected")
+          (raise "unexpected state"))))))]
+    (do
+      (vector/push owner r)
+      (and
+        (result/is-ok (push r (array/literal _ 195 169)))
+        (match (lines/finish r :allow-final true) ((Err (Consumer "rejected")) true) (_ false))
+        (match (lines/finish r) ((Err (Closed)) true) (_ false))))))
+
 (test "a long single line stays within its exact byte limit"
   (let/* [
     (out ((vector/create text/T)))
