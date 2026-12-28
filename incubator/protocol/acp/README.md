@@ -1,4 +1,4 @@
-# Agent Client Protocol prompt turns
+# Agent Client Protocol sessions and prompt turns
 
 Use `turn` for the [ACP v1 prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn).
 It represents prompts, updates, cancellation and completion as dX values.
@@ -50,3 +50,46 @@ A client can send `cancel` for the session while a prompt is pending.
 The notification has no request ID.
 The agent completes the original prompt with a `Done` value.
 Unknown stop reasons fail decoding.
+
+## List sessions
+
+Use [listing](listing.dx) for the shared fields of [session/list](https://agentclientprotocol.com/protocol/v1/session-list).
+Wait for the peer to advertise the list capability.
+For an unfiltered first page use `(new listing/Filter {})`.
+Keep the filters and pass the next cursor unchanged until the agent returns no cursor.
+
+```dx
+(import listing)
+(import std/array)
+(import std/json)
+(import std/text)
+
+(test "an agent page determines the next client request"
+  (let/* [
+    (directory "/work")
+    (item (new listing/Info {sessionId "s1" cwd directory title "Build"}))
+    (response (new listing/Page {sessions (array/literal _ item) nextCursor "part/2"}))]
+    (match ((json/decode listing/Page) (json/of response))
+      ((Ok {sessions (:array {sessionId "s1"}) nextCursor cursor})
+        (let req (listing/request (variant _ String "q2")
+          (new listing/Filter (variant _ Some directory) cursor))
+          (and (text/= (get req method) "session/list")
+            (match (get req params)
+              ((Some (Named fields))
+                (match ((json/decode listing/Filter) (variant _ Object fields))
+                  ((Ok {cwd (Some "/work") cursor (Some "part/2")}) true)
+                  (_ false)))
+              (_ false)))))
+      (_ false))))
+```
+
+The codec treats missing and null optional fields as absent and omits them on output.
+It rejects a wrong type in a known field or a malformed session, even in a longer page.
+Use it when both sides need the session ID, working directory, title and update time.
+It ignores extension data, including `_meta` and `additionalDirectories`.
+Do not use the projection to forward a complete response or to manage additional roots.
+
+The caller checks duplicate keys on input and enforces size limits.
+It must check that each `cwd` is absolute for the agent's filesystem and that a requested directory is allowed before acting on it.
+The codec treats paths, timestamps and cursors as text.
+It never opens a directory or a saved session.

@@ -1,0 +1,91 @@
+(import listing)
+(import std/array)
+(import std/json)
+(import std/jsonrpc :as rpc)
+(import std/text)
+
+(struct/private Extra [(sessionId text/T) (cwd text/T) (title json/T) (updatedAt json/T)
+  (additionalDirectories (array/T text/T)) (_meta json/T)] :derive [json/Encode])
+(struct/private Response [(sessions (array/T json/T)) (nextCursor json/T)] :derive [json/Encode])
+(struct/private Query [(cwd json/T) (cursor json/T)] :derive [json/Encode])
+(struct/private Incomplete [(sessionId text/T)] :derive [json/Encode])
+
+(fn/private params [(req rpc/Request)] json/T
+  (match (get req params)
+    ((Some (Named fields)) (variant _ Object fields))
+    (_ (variant _ Null))))
+
+(test "the first page sends an empty named filter with the original string ID"
+  (let msg (listing/request (variant _ String "7") (new listing/Filter (variant _ None) (variant _ None)))
+    (and
+      (match (get msg id) ((Some (String "7")) true) (_ false))
+      (text/= (get msg method) "session/list")
+      (match (params msg) ((Object (:array)) true) (_ false))
+      (match ((json/decode listing/Filter) (params msg))
+        ((Ok {cwd (None) cursor (None)}) true)
+        (_ false)))))
+
+(test "a cursor from the response survives the next request unchanged"
+  (let/* [
+    (token "  opaque/next?x=1  ")
+    (id "900719925474099312345")
+    (first (new listing/Info "s1" "/root" (variant _ Some "Intro") (variant _ Some "2026-01-02T03:04:05Z")))
+    (later (new listing/Info "s2" "/root" (variant _ None) (variant _ None)))
+    (data (json/of (new listing/Page (array/literal _ first later) (variant _ Some token))))]
+    (match ((json/decode listing/Page) data)
+      ((Ok {sessions (:array {sessionId "s1" title (Some "Intro") updatedAt (Some "2026-01-02T03:04:05Z")}
+        {sessionId "s2" title (None) updatedAt (None)}) nextCursor cursor})
+        (let req (listing/request (variant _ Number id) (new listing/Filter (variant _ Some "/root") cursor))
+          (and (match (get req id) ((Some (Number raw)) (text/= raw id)) (_ false))
+            (match ((json/decode listing/Filter) (params req))
+              ((Ok {cwd (Some "/root") cursor (Some next)}) (text/= next token))
+              (_ false)))))
+      (_ false))))
+
+(test "an empty last page omits the continuation"
+  (let item (json/of (new listing/Page (array/literal _) (variant _ None)))
+    (and
+      (match (json/field item "nextCursor") ((None) true) (_ false))
+      (match ((json/decode listing/Page) item)
+        ((Ok {sessions (:array) nextCursor (None)}) true)
+        (_ false)))))
+
+(fn/private extra [(title json/T)] json/T
+  (json/of (new Extra "s1" "/work" title (variant _ Null)
+    (array/literal _ "/other") (json/of (new Incomplete "metadata")))))
+
+(test "optional nulls are absent and extensions stay outside the projection"
+  (let/* [
+    (n (variant json/T Null))
+    (page (json/of (new Response (array/literal _ (extra n)) n)))]
+    (and
+      (match ((json/decode listing/Filter) (json/of (new Query n n)))
+        ((Ok {cwd (None) cursor (None)}) true)
+        (_ false))
+      (match ((json/decode listing/Page) page)
+        ((Ok {sessions (:array info) nextCursor (None)})
+          (and (text/= (get info sessionId) "s1")
+            (text/= (get info cwd) "/work")
+            (match (json/of info) ((Object (:array _ _)) true) (_ false))))
+        (_ false)))))
+
+(test "a wrong type is different from a missing filter or next cursor"
+  (let n (variant json/T Null)
+    (and
+      (match ((json/decode listing/Filter) (json/of (new Query n (json/of false)))) ((Err _) true) (_ false))
+      (match ((json/decode listing/Filter) n) ((Err _) true) (_ false))
+      (match ((json/decode listing/Page) (json/of (new Response (array/literal _) (json/of true)))) ((Err _) true) (_ false))
+      (match ((json/decode listing/Page) (json/of (new Incomplete "s"))) ((Err _) true) (_ false)))))
+
+(test "an invalid item rejects the entire page"
+  (let/* [
+    (n (variant json/T Null))
+    (good (extra n))
+    (bad (extra (json/of true)))
+    (missing (json/of (new Incomplete "s2")))]
+    (and
+      (match ((json/decode listing/Info) bad) ((Err _) true) (_ false))
+      (match ((json/decode listing/Info) missing) ((Err _) true) (_ false))
+      (match ((json/decode listing/Page) (json/of (new Response (array/literal _ good missing) n)))
+        ((Err (AtField "sessions" (AtIndex 1 (MissingField "cwd")))) true)
+        (_ false)))))
