@@ -1,0 +1,46 @@
+; @module
+; Reads the application's file through a fixed transfer page.
+
+; Dispatches a size, search or copy request over a half-open range of the file.
+(import/fn request "dx_mapped_file_v1" "request" [i32/T i64/T i64/T i32/T] i64/T)
+
+; Holds up to 64 KiB from the mapped file.
+(memory page 1 1)
+
+; Shares the transfer page with the native adapter.
+(export "dx_mapped_file_page" (memory page))
+
+; Returns the size of the mapped file in bytes.
+(fn size [] i64/T (request 0 (i64/from-i32 0) (i64/from-i32 0) 0))
+
+; Returns the first matching file offset or a negative number.
+(fn find [(start i64/T) (end i64/T) (value i32/T)] i64/T (request 1 start end value))
+
+; Splits each little-endian word into four packed stores and copies up to three leading bytes separately.
+(fn/private drain [(out byte-array/T) (at i32/T) (count i32/T)] unit/T
+  (if (< count 4)
+    (if (= count 0) ()
+      (let i (- count 1)
+        (do (byte-array/set out (+ at i) (memory/load-byte page i))
+          (drain out at i))))
+    (let/* [
+      (i (- count 4))
+      (dest (+ at i))
+      (word (memory/load-i32 page i))]
+      (do
+        (byte-array/set out dest word)
+        (byte-array/set out (+ dest 1) (i32/>>> word 8))
+        (byte-array/set out (+ dest 2) (i32/>>> word 16))
+        (byte-array/set out (+ dest 3) (i32/>>> word 24))
+        (drain out at i)))))
+
+; Copies a checked range in chunks of at most one page.
+(fn copy [(start i64/T) (out byte-array/T) (at i32/T) (count i32/T)] unit/T
+  (if (= count 0) ()
+    (let/* [
+      (n (if (> count 65536) 65536 count))
+      (end (i64/+ start (i64/from-i32 n)))]
+      (do
+        (request 2 start end 0)
+        (drain out at n)
+        (copy end out (+ at n) (- count n))))))

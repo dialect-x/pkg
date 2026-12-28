@@ -1,0 +1,161 @@
+(import view)
+(import std/option)
+
+(test "a slice reports its own length and offsets"
+  (let v (view/of-bytes (byte-array/literal 1 2 3 1 2))
+    (match (view/slice v (i64/from-i32 1) (i64/from-i32 4))
+      ((Some part)
+        (and (i64/= (view/length part) (i64/from-i32 3))
+          (match (view/find-byte part 1) ((Some i) (i64/= i (i64/from-i32 2))) (_ false))))
+      (_ false))))
+
+(fn/private i [(n i32/T)] i64/T (i64/from-i32 n))
+
+(fn/private borrowed [] view/T
+  (view/of-bytes (byte-array/literal 0 255 11 12 13 255 0)))
+
+(fn/private missing [(v view/T) (x i32/T)] bool/T
+  (match (view/find-byte v x) ((None) true) (_ false)))
+
+(test "nested slices exclude matching bytes on either side"
+  (match (view/slice (borrowed) (i 1) (i 6))
+    ((Some part)
+      (match (view/slice part (i 1) (i 4))
+        ((Some middle)
+          (and
+            (missing middle 0)
+            (missing middle 255)
+            (match (view/find-byte middle 11) ((Some offset) (i64/= offset (i 0))) (_ false))
+            (match (view/read middle (i 1) 2)
+              ((Some bytes) (and (= (byte-array/get bytes 0) 12) (= (byte-array/get bytes 1) 13)))
+              (_ false))))
+        (_ false)))
+    (_ false)))
+
+(test "a search takes the first match and never truncates the requested byte"
+  (let v (borrowed)
+    (and
+      (match (view/find-byte v 255) ((Some offset) (i64/= offset (i 1))) (_ false))
+      (missing v -1)
+      (missing v 256))))
+
+(test "the end of a view allows empty ranges"
+  (match (view/slice (borrowed) (i 7) (i 7))
+    ((Some end)
+      (and
+        (i64/= (view/length end) (i 0))
+        (missing end 0)
+        (view/read-into end (i 0) (byte-array/literal 3) 1 0)
+        (match (view/read end (i 0) 0) ((Some b) (= (byte-array/length b) 0)) (_ false))
+        (match (view/read end (i 0) 1) ((None) true) (_ false))))
+    (_ false)))
+
+(fn/private invalid-slice [(v view/T) (start i64/T) (end i64/T)] bool/T
+  (match (view/slice v start end) ((None) true) (_ false)))
+
+(test "slicing rejects negative reversed and overlong ranges"
+  (let v (borrowed)
+    (and
+      (invalid-slice v (i -1) (i 0))
+      (invalid-slice v (i 2) (i 1))
+      (invalid-slice v (i 0) (i 8))
+      (invalid-slice v (i64/literal "4294967296") (i64/literal "4294967300")))))
+
+(fn/private no-read [(v view/T) (offset i64/T) (count i32/T)] bool/T
+  (match (view/read v offset count) ((None) true) (_ false)))
+
+(test "invalid reads fail before allocation even at integer limits"
+  (let v (borrowed)
+    (and
+      (no-read v (i 0) -1)
+      (no-read v (i 6) 2)
+      (no-read v (i 8) 0)
+      (no-read v (i64/literal "-9223372036854775808") 0)
+      (no-read v (i64/literal "9223372036854775807") 2)
+      (no-read v (i 0) 2147483647))))
+
+(test "invalid source and destination ranges leave every byte alone"
+  (let/* [
+    (out (byte-array/literal 6 7))
+    (v (borrowed))]
+    (and
+      (! (view/read-into v (i 6) out 0 2))
+      (! (view/read-into v (i -1) out 0 1))
+      (! (view/read-into v (i 0) out -1 2))
+      (! (view/read-into v (i 0) out 1 2))
+      (! (view/read-into v (i 0) out 0 -1))
+      (! (view/read-into v (i 0) out 3 0))
+      (! (view/read-into v (i 0) out 2147483647 2))
+      (= (byte-array/get out 0) 6)
+      (= (byte-array/get out 1) 7))))
+
+(test "a slice borrows its source and a read takes a separate copy"
+  (let/* [
+    (bytes (byte-array/literal 0 1 2))
+    (v (view/of-bytes bytes))]
+    (match (view/slice v (i 1) (i 3))
+      ((Some part)
+        (match (view/read part (i 0) 2)
+          ((Some copy)
+            (do
+              (byte-array/set bytes 1 55)
+              (and
+                (= (byte-array/get copy 0) 1)
+                (match (view/find-byte part 55) ((Some at) (i64/= at (i 0))) (_ false)))))
+          (_ false)))
+      (_ false))))
+
+(test "reading into the same array preserves overlapping source bytes"
+  (let bytes (byte-array/literal 1 2 3 4)
+    (and
+      (view/read-into (view/of-bytes bytes) (i 0) bytes 1 3)
+      (= (byte-array/get bytes 0) 1)
+      (= (byte-array/get bytes 1) 1)
+      (= (byte-array/get bytes 2) 2)
+      (= (byte-array/get bytes 3) 3))))
+
+(test "callbacks receive absolute 64-bit bounds and slices return relative offsets"
+  (let/* [
+    (begin (i64/literal "4294967296"))
+    (end (i64/literal "4294967300"))
+    (v
+      (view/of-source end
+        (lambda [lo hi byte]
+          (if (and (i64/= lo begin) (i64/= hi end) (= byte 9)) (i64/+ lo (i 3)) (trap)))
+        (lambda [offset out at n]
+          (if (and (i64/= offset (i64/+ begin (i 2))) (= at 1) (= n 2))
+            (do (byte-array/set out 1 17) (byte-array/set out 2 9))
+            (trap)))))
+    (out (byte-array/literal 1 2 3))]
+    (match (view/slice v begin end)
+      ((Some part)
+        (and
+          (match (view/find-byte part 9) ((Some n) (i64/= n (i 3))) (_ false))
+          (view/read-into part (i 2) out 1 2)
+          (= (byte-array/get out 0) 1)
+          (= (byte-array/get out 1) 17)
+          (= (byte-array/get out 2) 9)))
+      (_ false))))
+
+(test "empty and invalid operations never call the source"
+  (let/* [
+    (end (i64/literal "9223372036854775807"))
+    (v (view/of-source end (lambda [_ _ _] (trap)) (lambda [_ _ _ _] (trap))))]
+    (and
+      (missing v 256)
+      (no-read v end 1)
+      (no-read v (i64/- end (i 1)) 2)
+      (view/read-into v end (byte-array/literal 17) 1 0)
+      (match (view/slice v end end)
+        ((Some part)
+          (and (missing part 0)
+            (match (view/read part (i 0) 0) ((Some bytes) (= (byte-array/length bytes) 0)) (_ false))))
+        (_ false)))))
+
+(test "a search callback cannot report a match outside the view"
+  (let v (view/of-source (i 12)
+    (lambda [lo hi byte] (if (= byte 1) (i64/- lo (i 1)) hi))
+    (lambda [_ _ _ _] (trap)))
+    (match (view/slice v (i 4) (i 9))
+      ((Some part) (and (missing part 1) (missing part 2)))
+      (_ false))))
