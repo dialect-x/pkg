@@ -6,8 +6,8 @@ The program owns the model and decides what each action means.
 
 ## Run a first app
 
-Put the [dX launcher](https://github.com/dialect-x/dx) you want to use on `PATH` with Git, Bash, GNU coreutils, tar and Python 3.
-The generator and launcher were tested with dX v0.17.0 on Linux using Bash 3.2 and 5.
+Use the current [dX release](https://github.com/dialect-x/dx), Git, Bash, GNU coreutils, tar and Python 3.
+This version was tested with dX v0.17.0 on Linux.
 Use a browser with WebAssembly GC support.
 The desktop launcher needs GJS with WebAssembly GC support and GTK 4.
 
@@ -36,8 +36,7 @@ The same project supports these commands.
 
 Keep the six generated files in version control, including `dx.lock` and `.gitignore`.
 Keep the package collection at the relative path recorded in `lib.dx` for setup.
-The generator records the package directory from the checkout, so the same templates work under a different channel or at a repository root.
-The initial fetch and a fresh setup need Git access to the collection and the Layout revision.
+The initial fetch and a fresh setup need Git access to the collection.
 After setup, checking, building and running use the installed files.
 
 ## Choose a starting point
@@ -65,7 +64,8 @@ Use [host](host.dx) to send events to the same program in `main.test.dx`.
 
 ## Use the dX library directly
 
-For code that only needs the dX modules, grant GUI and its [Layout dependency](lib.dx) in the client manifest.
+Grant [GUI](lib.dx) to a client that needs to compose a complete program.
+The other libraries it uses come from the same commit.
 The import prefix is your choice.
 The following example creates a separate project beside the package checkout.
 
@@ -75,53 +75,51 @@ cd readings
 revision=$(git -C ../pkg rev-parse HEAD)
 cat >lib.dx <<EOF
 (library "readings"
-  (depend screen (git "https://github.com/dialect-x/pkg.git" "$revision" "stable/ui/gui"))
-  (depend ui (git "https://github.com/dialect-x/pkg.git" "a8cb7a260794f4b4ff5f73a49b34f88fa9ff0df469868c7f29ce4dfb05c9b04c" "stable/graphics/layout")))
+  (depend screen (git "../pkg" "$revision" "stable/ui/gui")))
 EOF
 dx fetch
 ```
 
-The client can now import `screen/find` or `screen/view`.
+The client can now import `screen/view` or `screen/program`.
 Run `dx deps --json` to inspect the resolved libraries.
 Commit the manifest and lock together and use `dx fetch --locked` in a fresh checkout.
-The generated application also installs browser and GTK source files from the same commit.
-Use the generator when you need those hosts.
+Add a direct grant for any other package whose modules you import.
+Use the generator when you need the browser or desktop host.
 
 ## Try a headless operation
 
-The following test uses the local namespace inside this package.
-In the `readings` client change the first import to `(import screen/find)`.
-The offsets are measured in UTF-16 code units.
+The following example uses local module names.
+In the `readings` client change the two imports to `screen/view` and `screen/layout`, keeping the aliases.
 
 ```dx
-(import find)
-(import std/text)
+(import view :as v)
+(import layout :as l)
 
-(test "a literal replacement selects the new text"
-  (let search (find/next (find/open "x🌱x" "🌱"))
-    (match (find/replace search (variant find/Scope Current) "ok" 4)
-      ((Some r)
-        (and (text/= (get r value) "xokx") (= (get (get r after) start) 1) (= (get (get r after) end) 3)))
-      (_ false))))
+(test "an enabled button delivers its message"
+  (match (v/arrange (v/button 3 "Open" 17) (new l/Rect 0 0 120 40))
+    ((Ok frame)
+      (match (v/dispatch frame 3 (variant v/Event Activate))
+        ((Some 17) true)
+        (_ false)))
+    (_ false)))
 ```
 
-To run this example and the package tests from the root of the package collection, use the following commands.
+From the package collection root use the following commands.
 
 ```sh
-dx fetch --locked stable/ui/gui
-dx test stable/ui/gui
-dx test --markdown stable/ui/gui
+dx test --workspace . stable/ui/gui
+dx test --workspace . --markdown stable/ui/gui
 ```
 
 ## Build a larger program
 
-- [Layout](layout.dx), [panes](pane.dx) and [tabs](tabs.dx) share the same logical bounds for drawing, hit testing and focus.
-- [List boxes](listbox.dx) request the visible rows of a collection.
-- [Text](prose.dx) and [Find](find.dx) provide previews, change ranges and bounded literal replacements.
-- [Commands](command.dx) bind keyboard shortcuts to visible actions.
-- [Scenes](scene.dx), [canvas input](canvas.dx), [playback](timeline.dx) and [SVG](svg.dx) support interactive drawings.
-- [History](history.dx) retains committed values for Undo and Redo.
-- [Document](document.dx) serializes conditional writes when a host grants a document.
+- [Layout](layout.dx), [panes](../components/pane.dx) and [tabs](../components/tabs.dx) share the same logical bounds for drawing, hit testing and focus.
+- [List boxes](../components/listbox.dx) request the visible rows of a collection.
+- [Text](../editing/prose.dx) and [Find](../editing/find.dx) provide previews, change ranges and bounded literal replacements.
+- [Commands](../components/command.dx) bind keyboard shortcuts to visible actions.
+- [Scenes](../scene/scene.dx), [canvas input](../scene/canvas.dx), [playback](../scene/timeline.dx) and [SVG](../../format/svg/svg.dx) support interactive drawings.
+- [History](../runtime/history.dx) retains committed values for Undo and Redo.
+- [Document](../runtime/document.dx) serializes conditional writes when a host grants a document.
   The generated apps start without a storage grant.
 
 The original files published in the dX package collection are under CC0 1.0.

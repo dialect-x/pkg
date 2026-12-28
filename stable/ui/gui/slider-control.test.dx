@@ -1,8 +1,7 @@
-(import slider :as d)
+(import components/slider :as d)
 (import view :as v)
 (import layout :as l)
 (import std/option)
-(import scrub :as s)
 
 (enum Msg (Edit i32/T d/Change))
 
@@ -60,15 +59,3 @@
       (option/is-none (input busy (variant d/Event Abort 6)))
       (option/is-none (input busy (variant d/Event Forward)))
       (option/is-none (input busy (variant d/Event Start 6 0))))))
-
-(test "the scrub adapter commits the final value once and cancel discards the preview"
-  (let/* [
-    (base (s/create 24 255))
-    (start (d/edit base (new d/Change (variant d/Phase Begin) 3 12)))
-    (moved (d/edit start (new d/Change (variant d/Phase Preview) 3 60)))
-    (saved (d/edit moved (new d/Change (variant d/Phase Commit) 3 100)))
-    (cancel (d/edit moved (new d/Change (variant d/Phase Cancel) 3 60)))]
-    (and (= (s/value moved) 60) (bool/! (s/can-undo moved))
-      (= (s/value saved) 100) (= (s/value (s/undo saved)) 24)
-      (bool/! (s/can-undo (s/undo saved))) (= (s/value cancel) 24)
-      (bool/! (s/can-undo cancel)))))

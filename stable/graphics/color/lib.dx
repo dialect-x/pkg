@@ -1,0 +1,2 @@
+; Provides packed RGB conversion and contrast calculations.
+(library "color" (expose color))

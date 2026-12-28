@@ -1,6 +1,6 @@
 (import main)
 (import gui/host)
-(import gui/slider :as d)
+(import components/slider :as d)
 (import gui/view :as v)
 (import std/array)
 (import std/option)

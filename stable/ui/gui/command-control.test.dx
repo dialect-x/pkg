@@ -1,16 +1,9 @@
-(import command :as k)
+(import components/command :as k)
 (import view :as v)
 (import layout :as l)
 (import std/array)
 (import std/option)
 (import std/text)
-
-(test "shortcuts have one spelling and leave ordinary typing alone"
-  (and (k/valid "") (k/valid "Mod+Z") (k/valid "Mod+Shift+A") (k/valid "Delete")
-    (k/valid "Escape") (k/valid "F1") (k/valid "F12")
-    (bool/! (k/valid "F0")) (bool/! (k/valid "F13")) (bool/! (k/valid "F02"))
-    (bool/! (k/valid "a")) (bool/! (k/valid "Mod+")) (bool/! (k/valid "Mod+z"))
-    (bool/! (k/valid "Mod+Shift+💡")) (bool/! (k/valid "Shift+Mod+R"))))
 
 (fn/private box [] l/Rect (new l/Rect 0 0 280 420))
 

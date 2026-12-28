@@ -1,5 +1,5 @@
-(import canvas)
-(import controller :as c)
+(import drawing/canvas)
+(import components/controller :as c)
 (import navigation :as nav)
 (import layout :as l)
 (import view :as v)

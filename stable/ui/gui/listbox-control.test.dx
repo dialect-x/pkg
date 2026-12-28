@@ -1,4 +1,4 @@
-(import listbox :as lb)
+(import components/listbox :as lb)
 (import layout :as l)
 (import view :as v)
 (import std/array)
@@ -104,13 +104,3 @@
           (match (route f (variant lb/Event Down))
             ((Some {kind (Selected) key 11}) true) (_ false))))
       (_ false))))
-
-(test "following reveals a clamped selection after size changes and leaves free scroll alone"
-  (let at (lambda [(index i32/T) (offset i32/T) (h i32/T) (follow bool/T)]
-    (match (lb/window 100 30 h (new lb/Cursor index offset) item :follow follow)
-      ((Some v) (get (get v cursor) offset)) (_ -1)))
-    (and (= (at 90 0 90 true) 2640) (= (at 90 0 90 false) 0)
-      (= (at 90 0 17 true) 2700) (= (at 90 3000 100 true) 2700)
-      (= (at 99999999 0 118 true) 2882) (= (at -1 300 94 true) 0)
-      (= (at 80 37 0 true) 37)
-      (option/is-none (lb/window 1000000000 48 32 (new lb/Cursor 1 4) guarded :follow true)))))

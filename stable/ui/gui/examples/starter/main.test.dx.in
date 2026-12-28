@@ -1,7 +1,7 @@
 (import main)
 (import gui/host)
 (import gui/program :as p)
-(import gui/runtime :as r)
+(import flow/runtime :as r)
 (import gui/view :as v)
 (import std/array)
 (import std/text)

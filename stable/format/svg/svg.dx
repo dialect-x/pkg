@@ -1,0 +1,41 @@
+(import colors/color)
+(import markup)
+(import pixels/rectangle :as r)
+(import ui/layout :as l)
+(import std/array)
+(import std/option)
+(import std/text)
+
+; Accepts the same straight RGBA rectangle as the frame package.
+(type/alias Rect r/T)
+
+(fn/private opacity [(a i32/T)] text/T
+  (if (= a 255) ""
+    (let digits (text/format (+ 100000 (i32// (+ (* a 100000) 127) 255)))
+      (text/format " fill-opacity=\"0." (text/slice digits 1 6) "\""))))
+
+(fn/private paint [(out text/Builder) (viewport l/Box) (r Rect)] unit/T
+  (let/* [
+    (box (l/intersect (new l/Box (get r x) (get r y) (get r width) (get r height)) viewport))
+    (rgba (get r rgba))
+    (alpha (i32/>>> rgba 24))]
+    (if (and (> (get box width) 0) (> (get box height) 0) (> alpha 0))
+      (let rgb (+ (i32/<< (i32/& rgba 255) 16) (+ (i32/& rgba 0xff00) (i32/& (i32/>>> rgba 16) 255)))
+        (text/append out (text/format "  <rect x=\"" (get box x) "\" y=\"" (get box y)
+          "\" width=\"" (get box width) "\" height=\"" (get box height) "\" fill=\"" (color/hex rgb)
+          "\"" (opacity alpha) "/>\n")))
+      ())))
+
+; Exports a clipped frame in paint order with an escaped title and its own viewBox.
+; Returns None for a nonpositive width or height.
+(fn render [(title text/T) (w i32/T) (h i32/T) (pieces (array/T Rect))] (option/T text/T) :effects []
+  (if (or (<= w 0) (<= h 0)) (variant option/T None)
+    (let/* [
+      (out (text/builder))
+      (viewport (new l/Box 0 0 w h))]
+      (do
+        (text/append out (text/format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" w
+          "\" height=\"" h "\" viewBox=\"0 0 " w " " h "\">\n  <title>" (markup/title title) "</title>\n"))
+        (array/for-each pieces (lambda [r] (paint out viewport r)))
+        (text/append out "</svg>\n")
+        (variant option/T Some (text/of-builder out))))))

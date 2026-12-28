@@ -1,4 +1,4 @@
-(import listbox)
+(import components/listbox)
 (import std/array)
 (import shared :as g)
 (import std/option)

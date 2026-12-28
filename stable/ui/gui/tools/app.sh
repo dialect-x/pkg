@@ -26,6 +26,9 @@ PY
   IFS= read -r directory
 } <<< "$pin"
 host=_build/gui-host/$revision
+prefix=${directory%/*}/
+subject=$revision:${prefix%/}
+package=$revision:$directory
 
 case ${1:-check} in
   setup)
@@ -34,17 +37,18 @@ case ${1:-check} in
       mkdir -p _build/gui-host
       stage=$(mktemp -d _build/gui-host/.install.XXXXXX)
       trap 'rm -rf -- "$stage"' EXIT
-      tree=$revision
-      prefix=
-      if [[ $directory != . ]]; then
-        tree=$revision:$directory
-        prefix=$directory/
-      fi
       manifest=$(git -C "$source_repo" show "$revision:${prefix}web/host-files.txt")
       runtime=()
-      while IFS= read -r file; do runtime+=("$file"); done <<< "$manifest"
-      git -C "$source_repo" archive "$tree" -- "${runtime[@]}" |
-        tar -xf - -C "$stage"
+      tools=()
+      while IFS= read -r file; do
+        case $file in
+          web/*|native/*) runtime+=("$file") ;;
+          tools/*) tools+=("$file") ;;
+          *) echo "Unexpected host file: $file" >&2; exit 1 ;;
+        esac
+      done <<< "$manifest"
+      git -C "$source_repo" archive "$subject" -- "${runtime[@]}" | tar -xf - -C "$stage"
+      git -C "$source_repo" archive "$package" -- "${tools[@]}" | tar -xf - -C "$stage"
       mv -nT -- "$stage" "$host"
     fi
     ;;

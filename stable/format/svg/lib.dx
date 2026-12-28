@@ -1,0 +1,2 @@
+; Exports rectangular fills as SVG.
+(library "svg" (depend ui (path "../../graphics/layout")) (depend pixels (path "../../graphics/frame")) (depend colors (path "../../graphics/color")) (expose svg))

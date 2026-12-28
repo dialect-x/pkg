@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Exercises the generator from an independent collection with a different layout.
 set -euCo pipefail
-root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/gui-app.XXXXXXXX")
 work=$(cd -P -- "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
 export DX_CACHE_DIR=$work/cache
 cd -- "$work"
-package="collection/preview channel/gui"
-mkdir -p "$package" fail
-git -C "$root" ls-files -z | tar -C "$root" -cf - --null -T - | tar -xf - -C "$package"
+channel="collection/preview channel"
+package="$channel/ui/gui"
+mkdir -p "$channel" fail
+git -C "$root" ls-files -z -- ui/gui ui/components ui/scene ui/runtime ui/editing ui/native ui/web \
+  graphics/color graphics/frame graphics/layout | tar -C "$root" -cf - --null -T - | tar -xf - -C "$channel"
 git -C collection init -q --template=
 git -C collection add .
 git -C collection -c user.name=Example -c user.email=example@example.invalid \
