@@ -18,7 +18,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Format | [SVG](stable/format/svg) writes static images from frame rectangles. | |
 | Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | [Line reader](incubator/io/line-reader) reads bounded UTF-8 lines across chunks. |
-| Protocol | | [ACP](incubator/protocol/acp) lists sessions, changes titles and encodes prompt turns. [MCP](incubator/protocol/mcp) handles request metadata, discovery, complete results and text resources. |
+| Protocol | | [ACP](incubator/protocol/acp) handles session lists, title changes, prompt turns and permission replies. [MCP](incubator/protocol/mcp) handles request metadata, discovery, complete results and text resources. |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. [Markdown](incubator/tooling/markdown) selects complete sections by row and byte budget. |
 | [UI](stable/ui) | [Components](stable/ui/components), [Editing](stable/ui/editing), [Runtime](stable/ui/runtime) and [Scene](stable/ui/scene) support standalone use and [GUI](stable/ui/gui) programs. [Incremental](stable/ui/incremental) updates derived values on demand. | [Terminal](incubator/ui/terminal) collects bounded multiline drafts and completes slash commands. |
