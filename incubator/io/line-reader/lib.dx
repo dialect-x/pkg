@@ -1,0 +1,2 @@
+; Splits byte streams into bounded UTF-8 lines.
+(library "line-reader" (expose line))
