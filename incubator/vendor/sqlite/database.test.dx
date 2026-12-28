@@ -1,0 +1,56 @@
+(import database :as db)
+(import host)
+(import std/array)
+(import std/equal)
+(import std/option)
+
+(fn/private sample-table [] db/Table
+  (new db/Table (array/literal _ "name" "value" "value")
+    (array/literal (array/T db/Value)
+      (array/literal _ (variant _ Text "first") (variant _ Null) (variant _ Text "other"))
+      (array/literal _ (variant _ Text "second") (variant _ Blob (byte-array/literal 0 255))))))
+
+(test "fields use zero-based rows and the first exact column name"
+  (let sample (sample-table)
+    (and
+      (match (db/field sample 1 "name") ((Some (Text "second")) true) (_ false))
+      (match (db/field sample 0 "value") ((Some (Null)) true) (_ false))
+      (match (db/field sample 1 "value")
+        ((Some (Blob data)) (equal/same data (byte-array/literal 0 255)))
+        (_ false)))))
+
+(test "absent columns and rows differ from SQL NULL"
+  (let sample (sample-table)
+    (and
+      (match (db/field sample 0 "Value") ((None) true) (_ false))
+      (match (db/field sample 0 "missing") ((None) true) (_ false))
+      (match (db/field sample -1 "name") ((None) true) (_ false))
+      (match (db/field sample 2 "name") ((None) true) (_ false))
+      (match (db/field (new db/Table (array/literal _ "name") (array/literal _)) 0 "name")
+        ((None) true) (_ false)))))
+
+(test "a staged parameter can cross a page and outlive its source"
+  (let bytes (byte-array/repeat 137 65537)
+    (do
+      (byte-array/set bytes 65536 255)
+      (and
+        (host/stage bytes)
+        (do (byte-array/set bytes 0 0) (= (memory/load-byte host/scratch 0) 137))
+        (= (memory/load-byte host/scratch 65535) 137)
+        (= (memory/load-byte host/scratch 65536) 255)
+        (host/stage (byte-array/literal))))))
+
+(test "a returned blob is a snapshot of the declared payload"
+  (do
+    (memory/store-i32 host/scratch 4 3)
+    (memory/store-byte host/scratch 8 0)
+    (memory/store-byte host/scratch 9 255)
+    (memory/store-byte host/scratch 10 254)
+    (memory/store-byte host/scratch 11 1)
+    (let saved (host/bytes)
+      (do
+        (memory/store-i32 host/scratch 4 0)
+        (memory/store-i32 host/scratch 8 0)
+        (and
+          (equal/same saved (byte-array/literal 0 255 254))
+          (= (byte-array/length (host/bytes)) 0))))))

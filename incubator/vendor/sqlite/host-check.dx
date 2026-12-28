@@ -1,0 +1,138 @@
+(import database :as db)
+(import std/array)
+(import std/equal)
+(import std/option)
+(import std/text)
+
+(fn/private command [(sql text/T)] bool/T
+  (match (db/run sql)
+    ((Ok table) (and (= (array/length (get table columns)) 0) (= (array/length (get table rows)) 0)))
+    (_ false)))
+
+(fn/private integer [(sql text/T) (expected i32/T)] bool/T
+  (match (db/run sql)
+    ((Ok table)
+      (match (get table rows)
+        ((:array (:array (Integer n))) (i64/= n (i64/from-i32 expected)))
+        (_ false)))
+    (_ false)))
+
+; Checks full-width numbers and separate snapshots for text, blobs and nulls.
+(fn storage [] bool/T
+  (let/* [
+    (min (i64/literal "-9223372036854775808"))
+    (max (i64/literal "9223372036854775807"))
+    (real (f64/literal -0.125))
+    (text (text/format "naïve🍋" (ref/cast text/T (u16-array/literal 0 97))))
+    (bytes (byte-array/literal 0 128 255 0))
+    (params (array/literal db/Value (variant _ Integer min) (variant _ Integer max)
+      (variant _ Real real) (variant _ Text text) (variant _ Blob bytes)
+      (variant _ Text "") (variant _ Blob (byte-array/literal)) (variant _ Null)))]
+    (match (db/run "SELECT ?, ?, ?, ?, ?, ?, ?, ?" params)
+      ((Ok table)
+        (match (get table rows)
+          ((:array (:array (Integer a) (Integer b) (Real c) (Text d) (Blob e) (Text "") (Blob f) (Null)))
+            (and (i64/= a min) (i64/= b max) (f64/= c real) (text/= d text)
+              (equal/same e bytes) (= (byte-array/length f) 0)))
+          (_ false)))
+      (_ false))))
+
+; Checks repeated names, explicit parameter indices and duplicate result labels.
+(fn slots [] bool/T
+  (and
+    (match (db/run "SELECT ?3" (array/literal db/Value (variant _ Null)))
+      ((Err (ParameterCount 3 1)) true) (_ false))
+    (match (db/run "SELECT 1" (array/literal db/Value (variant _ Null)))
+      ((Err (ParameterCount 0 1)) true) (_ false))
+    (match (db/run "SELECT :a AS 名, :a AS 名, ?3 AS other"
+      (array/literal db/Value (variant _ Text "Alice's") (variant _ Null) (variant _ Text "next")))
+      ((Ok table)
+        (and
+          (equal/same (get table columns) (array/literal _ "名" "名" "other"))
+          (match (get table rows)
+            ((:array (:array (Text "Alice's") (Text "Alice's") (Text "next"))) true)
+            (_ false))))
+      (_ false))))
+
+; Checks empty results, row order and names after command execution.
+(fn tables [] bool/T
+  (and
+    (command "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)")
+    (match (db/run "SELECT id, label FROM items")
+      ((Ok table) (and (equal/same (get table columns) (array/literal _ "id" "label"))
+        (= (array/length (get table rows)) 0)))
+      (_ false))
+    (command "INSERT INTO items VALUES (1,'one'), (2,NULL), (3,'three'); \t\n")
+    (match (db/run "SELECT label FROM items ORDER BY id DESC")
+      ((Ok table)
+        (and
+          (match (db/field table 0 "label") ((Some (Text "three")) true) (_ false))
+          (match (db/field table 1 "label") ((Some (Null)) true) (_ false))
+          (match (db/field table 2 "label") ((Some (Text "one")) true) (_ false))))
+      (_ false))))
+
+; Rejects extra SQL before stepping and proves failure paths release their statements.
+(fn failures [] bool/T
+  (let/* [
+    (zero (ref/cast text/T (u16-array/literal 0)))
+    (bad (ref/cast text/T (u16-array/literal 55296)))]
+    (and
+      (command "CREATE TABLE counts (id INTEGER PRIMARY KEY)")
+      (match (db/run "  -- no statement") ((Err (NoStatement)) true) (_ false))
+      (match (db/run "INSERT INTO counts VALUES (1); SELECT 1")
+        ((Err (TrailingSql)) true) (_ false))
+      (match (db/run "INSERT INTO counts VALUES (1); -- tail")
+        ((Err (TrailingSql)) true) (_ false))
+      (match (db/run (text/format "INSERT INTO counts VALUES (1)" zero "x"))
+        ((Err (EmbeddedNul)) true) (_ false))
+      (match (db/run bad) ((Err (InvalidText)) true) (_ false))
+      (match (db/run "SELECT ?, ?" (array/literal db/Value (variant _ Null) (variant _ Text bad)))
+        ((Err (InvalidText)) true) (_ false))
+      (match (db/run "INSERT INTO counts VALUES (?)")
+        ((Err (ParameterCount 1 0)) true) (_ false))
+      (integer "SELECT count(*) FROM counts" 0)
+      (command "INSERT INTO counts VALUES (1)")
+      (match (db/run "INSERT INTO counts VALUES (1)")
+        ((Err (Sqlite 19 message)) (> (text/code-unit-length message) 0)) (_ false))
+      (match (db/run "SELECT FROM")
+        ((Err (Sqlite 1 message)) (> (text/code-unit-length message) 0)) (_ false))
+      (integer "SELECT count(*) FROM counts" 1))))
+
+; Distinguishes an error decoding a returned value from rolling back a write.
+(fn returning [] bool/T
+  (let sql "INSERT INTO events VALUES (1) RETURNING CAST(X'80' AS TEXT)"
+    (and
+      (command "CREATE TABLE events (id INTEGER)")
+      (match (db/run sql) ((Err (InvalidText)) true) (_ false))
+      (integer "SELECT count(*) FROM events" 1)
+      (command "BEGIN")
+      (match (db/run sql) ((Err (InvalidText)) true) (_ false))
+      (command "ROLLBACK")
+      (integer "SELECT count(*) FROM events" 1)
+      (match (db/run "INSERT INTO events VALUES (2) RETURNING 'ok' AS status")
+        ((Ok table) (match (db/field table 0 "status") ((Some (Text "ok")) true) (_ false)))
+        (_ false))
+      (integer "SELECT sum(id) FROM events" 3))))
+
+; Grows the transfer buffer on a column read and again while binding larger values.
+(fn large [] bool/T
+  (and
+    (match (db/run "SELECT zeroblob(65529), 'after'")
+      ((Ok table)
+        (match (get table rows)
+          ((:array (:array (Blob b) (Text "after")))
+            (equal/same b (byte-array/repeat 0 65529)))
+          (_ false)))
+      (_ false))
+    (let/* [
+      (s (text/repeat "🍋" 32769))
+      (b (byte-array/repeat 213 196609))]
+      (match (db/run "SELECT ?1, ?2, ?2" (array/literal db/Value (variant _ Text s) (variant _ Blob b)))
+        ((Ok table)
+          (match (get table rows)
+            ((:array (:array (Text value) (Blob left) (Blob right)))
+              (do
+                (byte-array/set left 196608 0)
+                (and (text/= s value) (equal/same b right) (= (byte-array/get left 0) 213))))
+            (_ false)))
+        (_ false)))))
