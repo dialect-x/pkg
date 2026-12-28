@@ -1,0 +1,195 @@
+(import line :as lines)
+(import std/array)
+(import std/byte-array)
+(import std/result)
+(import std/text)
+(import std/utf8)
+(import std/vector)
+
+(type/alias Log (vector/T text/T))
+
+(fn/private reader [(limit i32/T) (log Log)] (lines/T text/T)
+  (lines/create limit (lambda [s] (do (vector/push log s) (variant _ Ok ())))))
+
+(fn/private (push E) [(r (lines/T E)) (bytes (array/T i32/T))] (result/T unit/T (lines/Error E))
+  (lines/feed r (byte-array/of-array bytes)))
+
+(test "a scalar split across chunks counts once against the LF-exclusive byte limit"
+  (let/* [
+    (log ((vector/create text/T)))
+    (r (reader 3 log))]
+    (and (result/is-ok (push r (array/literal _ 233)))
+      (result/is-ok (push r (array/literal _ 155 170 10 10 97 13 10)))
+      (result/is-ok (lines/finish r))
+      (match (array/of-vector log) ((:array "雪" "" "a\r") true) (_ false))
+      (match (push r (array/literal _ 10)) ((Err (Closed)) true) (_ false)))))
+
+(test "bounds apply before newline and to bytes even for short Unicode input"
+  (let/* [
+    (log ((vector/create text/T)))
+    (r (reader 2 log))]
+    (and (result/is-ok (push r (array/literal _ 233 155)))
+      (match (push r (array/literal _ 170)) ((Err (TooLong)) true) (_ false))
+      (match (lines/finish r :allow-final true) ((Err (Closed)) true) (_ false))
+      (= (vector/length log) 0))))
+
+(test "malformed UTF-8 cannot dispatch a following frame from the same chunk"
+  (let/* [
+    (log ((vector/create text/T)))
+    (r (reader 3 log))]
+    (and (match (push r (array/literal _ 97 10 233 10 98 10)) ((Err (InvalidUtf8)) true) (_ false))
+      (match (array/of-vector log) ((:array "a") true) (_ false))
+      (match (push r (array/literal _ 98 10)) ((Err (Closed)) true) (_ false)))))
+
+(test "EOF requires a newline unless a final document was explicitly allowed"
+  (let/* [
+    (log ((vector/create text/T)))
+    (strict (reader 1 log))
+    (file (reader 1 log))]
+    (and (result/is-ok (push strict (array/literal _ 97)))
+      (result/is-ok (push file (array/literal _ 98)))
+      (match (lines/finish strict) ((Err (Unterminated)) true) (_ false))
+      (result/is-ok (lines/finish file :allow-final true))
+      (match (array/of-vector log) ((:array "b") true) (_ false)))))
+
+(test "the first consumer error stops even a buffer of empty frames"
+  (let/* [
+    (log ((vector/create text/T)))
+    (r ((lines/create i32/T) 0 (lambda [s] (do (vector/push log s) (raise 37)))))]
+    (and (match (lines/feed r (byte-array/repeat 10 128)) ((Err (Consumer 37)) true) (_ false))
+      (= (vector/length log) 1)
+      (match (lines/finish r) ((Err (Closed)) true) (_ false)))))
+
+(test "pending bytes do not change the last complete frame size"
+  (let r (reader 8 ((vector/create text/T)))
+    (and (result/is-ok (push r (array/literal _ 233 155 170 10 97)))
+      (= (lines/last-size r) 3)
+      (= (lines/buffered r) 1)
+      (result/is-ok (lines/finish r :allow-final true))
+      (= (lines/last-size r) 1)
+      (= (lines/buffered r) 0))))
+
+(fn/private round-trip [(wire byte-array/T) (cut i32/T)] bool/T
+  (let/* [
+    (first (match (byte-array/slice wire 0 cut) ((Some bytes) bytes) (_ (return false))))
+    (rest (match (byte-array/slice wire cut (byte-array/length wire)) ((Some bytes) bytes) (_ (return false))))
+    (log ((vector/create text/T)))
+    (reader ((lines/create text/T) 4 (lambda [line] (do (vector/push log line) (variant _ Ok ())))))]
+    (and (result/is-ok (lines/feed reader first))
+      (result/is-ok (lines/feed reader rest))
+      (= (lines/last-size reader) 4)
+      (= (lines/buffered reader) 3)
+      (result/is-ok (lines/finish reader :allow-final true))
+      (= (lines/last-size reader) 3)
+      (= (lines/buffered reader) 0)
+      (match (array/of-vector log) ((:array "a\r" "é" "🦀" "" "雪\r" "end") true) (_ false)))))
+
+(test "LF, CR and two-, three- and four-byte scalars survive every byte boundary"
+  (match (utf8/encode "a\r\né\n🦀\n\n雪\r\nend")
+    ((Ok wire) (array/all (array/init (+ (byte-array/length wire) 1) (lambda [i] i))
+      (lambda [cut] (round-trip wire cut))))
+    (_ false)))
+
+(test "a malformed partial next frame preserves the last completed frame and closes the reader"
+  (let/* [
+    (log ((vector/create text/T)))
+    (reader ((lines/create text/T) 4 (lambda [line] (do (vector/push log line) (variant _ Ok ())))))]
+    (and (result/is-ok (lines/feed reader (byte-array/of-array (array/literal _ 240 159 166 128 10 227))))
+      (= (lines/last-size reader) 4) (= (lines/buffered reader) 1)
+      (match (lines/feed reader (byte-array/of-array (array/literal _ 10 97 10)))
+        ((Err (InvalidUtf8)) true) (_ false))
+      (= (lines/last-size reader) 4) (= (lines/buffered reader) 1)
+      (match (lines/finish reader) ((Err (Closed)) true) (_ false))
+      (match (array/of-vector log) ((:array "🦀") true) (_ false)))))
+
+(test "an incomplete line owns its bytes across buffer reuse and growth"
+  (let/* [
+    (out ((vector/create text/T)))
+    (r (reader 1025 out))
+    (part (byte-array/repeat 97 257))
+    (_ (match (lines/feed r part) ((Ok _) ()) (_ (return false))))
+    (_ (byte-array/set part 0 98))]
+    (and
+      (result/is-ok (lines/feed r (byte-array/repeat 98 600)))
+      (result/is-ok (lines/feed r (byte-array/repeat 99 168)))
+      (= (lines/buffered r) 1025)
+      (result/is-ok (push r (array/literal _ 10 10)))
+      (match (array/of-vector out)
+        ((:array first "") (text/= first (text/format (text/repeat "a" 257) (text/repeat "b" 600) (text/repeat "c" 168))))
+        (_ false))
+      (result/is-ok (lines/finish r)))))
+
+(test "direct and fragmented overflows stop at the bound without dispatching more lines"
+  (array/all (array/literal _ 0 1 4) (lambda [prefix]
+    (let/* [
+      (out ((vector/create text/T)))
+      (r (reader 4 out))]
+      (and
+        (result/is-ok (push r (array/literal _ 97 10)))
+        (result/is-ok (lines/feed r (byte-array/repeat 113 prefix)))
+        (match (push r (array/literal _ 113 113 113 113 113 10 10)) ((Err (TooLong)) true) (_ false))
+        (= (lines/last-size r) 1) (= (lines/buffered r) 4)
+        (match (array/of-vector out) ((:array "a") true) (_ false))
+        (match (lines/finish r) ((Err (Closed)) true) (_ false)))))))
+
+(test "many consecutive empty lines do not grow the call stack"
+  (let/* [
+    (out ((vector/create text/T)))
+    (r (reader 0 out))]
+    (and
+      (result/is-ok (lines/feed r (byte-array/repeat 10 65536)))
+      (= (vector/length out) 65536) (result/is-ok (lines/finish r)))))
+
+(test "a negative limit starts closed"
+  (let r (reader -1 ((vector/create text/T)))
+    (and (match (push r (array/literal _ 10)) ((Err (Closed)) true) (_ false))
+      (match (lines/finish r) ((Err (Closed)) true) (_ false))
+      (= (lines/buffered r) 0) (= (lines/last-size r) 0))))
+
+(test "a rejected decoded line is counted and a later line is ignored"
+  (let r ((lines/create i32/T) 3 (lambda [_] (raise 42)))
+    (and (match (push r (array/literal _ 97 195 169 10 98 10))
+      ((Err (Consumer 42)) true) (_ false))
+      (= (lines/last-size r) 3) (= (lines/buffered r) 0)
+      (match (lines/finish r) ((Err (Closed)) true) (_ false)))))
+
+(test "reentrant feed and finish cannot advance the reader"
+  (let/* [
+    (owner ((vector/create (lines/T text/T))))
+    (r ((lines/create text/T) 1 (lambda [_]
+      (let current (vector/get owner 0)
+        (if (and (match (push current (array/literal i32/T)) ((Err (Closed)) true) (_ false))
+          (match (lines/finish current) ((Err (Closed)) true) (_ false)))
+          (variant _ Ok ())
+          (raise "reentry"))))))]
+    (do
+      (vector/push owner r)
+      (and (result/is-ok (push r (array/literal _ 97 10)))
+        (result/is-ok (push r (array/literal _ 98 10)))
+        (result/is-ok (lines/finish r))))))
+
+(test "a rejected final line exposes its counters during the callback and leaves the reader closed"
+  (let/* [
+    (owner ((vector/create (lines/T text/T))))
+    (r ((lines/create text/T) 2 (lambda [line]
+      (let current (vector/get owner 0)
+        (if (and (text/= line "é") (= (lines/last-size current) 2) (= (lines/buffered current) 0)
+          (match (push current (array/literal i32/T)) ((Err (Closed)) true) (_ false)))
+          (raise "rejected")
+          (raise "unexpected state"))))))]
+    (do
+      (vector/push owner r)
+      (and
+        (result/is-ok (push r (array/literal _ 195 169)))
+        (match (lines/finish r :allow-final true) ((Err (Consumer "rejected")) true) (_ false))
+        (match (lines/finish r) ((Err (Closed)) true) (_ false))))))
+
+(test "a long single line stays within its exact byte limit"
+  (let/* [
+    (out ((vector/create text/T)))
+    (r (reader 131072 out))]
+    (and (result/is-ok (lines/feed r (byte-array/repeat 97 131072)))
+      (= (lines/buffered r) 131072)
+      (result/is-ok (push r (array/literal _ 10)))
+      (result/is-ok (lines/finish r))
+      (= (vector/length out) 1) (= (text/code-unit-length (vector/get out 0)) 131072))))
