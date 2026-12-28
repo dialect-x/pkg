@@ -6,8 +6,7 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-The [stable packages](stable) pass their tests and documentation examples with dX v0.17.0.
-The other stable packages also passed with v0.15.0 and v0.16.0 before GUI joined the collection.
+The [stable packages](stable) pass their tests and documentation examples with dX v0.15.0, v0.16.0 and v0.17.0.
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -149,6 +148,8 @@ The [shipping example](https://github.com/dialect-x/dx/blob/v0.17.0/docs/guide/p
 
 [GUI](stable/ui/gui) uses a pinned version of [Layout](stable/graphics/layout).
 Install it once in a new checkout before running the collection tests.
+Use dX v0.16.0 or newer to include [Analysis](incubator/tooling/analysis).
+On v0.15.0, omit `incubator` from both test commands.
 The remaining checks can run offline.
 
 ```sh
