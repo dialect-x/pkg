@@ -1,4 +1,4 @@
-# Agent Client Protocol sessions and prompt turns
+# Agent Client Protocol sessions, prompt turns and permissions
 
 Use `turn` for the [ACP v1 prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn).
 It represents prompts, updates, cancellation and completion as dX values.
@@ -50,6 +50,30 @@ A client can send `cancel` for the session while a prompt is pending.
 The notification has no request ID.
 The agent completes the original prompt with a `Done` value.
 Unknown stop reasons fail decoding.
+
+## Reply to a permission request
+
+Decode the params of [`session/request_permission`](https://agentclientprotocol.com/protocol/v1/tool-calls#requesting-permission) as `permission/Request` to identify the session, tool call and offered options.
+Keep the original params to inspect the full tool update.
+Encoding the record again writes only its declared fields and drops details such as the tool title and input.
+
+The client checks the active turn and decides whether an offered option is appropriate.
+Check that the chosen ID identifies exactly one option before using `permission/selected`.
+The encoder does not check the ID or make a decision.
+Use `permission/cancelled` when the turn is cancelled.
+Pass the incoming JSON-RPC request ID to both functions.
+The tool call ID identifies the operation within the session.
+
+```dx
+(import permission)
+
+(test "cancelling a request keeps its ID and selects no option"
+  (match (permission/cancelled (variant _ String "req-4"))
+    ({id (String "req-4") outcome (Ok (Object (:array
+      {key "outcome" value (Object (:array {key "outcome" value (String "cancelled")}))})))}
+      true)
+    (_ false)))
+```
 
 ## List sessions
 

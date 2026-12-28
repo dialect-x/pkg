@@ -1,0 +1,72 @@
+(import permission)
+(import std/array)
+(import std/json)
+(import std/jsonrpc)
+
+(struct/private IncomingOption
+  [(optionId text/T) (name text/T) (kind text/T) (extra text/T)]
+  :derive [json/Encode])
+
+(struct/private IncomingTool [(toolCallId text/T) (title text/T)] :derive [json/Encode])
+(struct/private Incoming [(sessionId text/T) (toolCall json/T) (options (array/T IncomingOption)) (extra text/T)]
+  :derive [json/Encode])
+
+(fn/private params [(tool json/T)] json/T
+  (json/of (new Incoming "session-1" tool
+    (array/literal _
+      (new IncomingOption "a" "Allow" "allow_once" "first")
+      (new IncomingOption "b" "Deny" "reject_once" "second"))
+    "ignored")))
+
+(test "a tool update can carry details outside the permission request projection"
+  (match ((json/decode permission/Request)
+    (params (json/of (new IncomingTool "tool-7" "Show this title"))))
+    ((Ok {sessionId "session-1" toolCall {toolCallId "tool-7"}
+      options (:array {optionId "a" name "Allow" kind "allow_once"} {optionId "b" name "Deny" kind "reject_once"})})
+      true)
+    (_ false)))
+
+(struct/private MissingId [(title text/T)] :derive [json/Encode])
+
+(test "a missing tool call identifier fails decoding"
+  (match ((json/decode permission/Request) (params (json/of (new MissingId "Only a title"))))
+    ((Err _) true)
+    (_ false)))
+
+(test "a numeric option identifier cannot stand in for the offered string"
+  (match ((json/read-as permission/Option) "{\"optionId\":4,\"name\":\"No\",\"kind\":\"reject_once\"}")
+    ((Err _) true)
+    (_ false)))
+
+(fn/private selected [(value json/T)] bool/T
+  (and
+    (match (json/field value "outcome") ((Some (String "selected")) true) (_ false))
+    (match (json/field value "optionId") ((Some (String "id \"β\"")) true) (_ false))))
+
+(test "a selected reply preserves both identifiers after serialization"
+  (let value (permission/selected (variant _ Number "9007199254740993") "id \"β\"")
+    (match (jsonrpc/write-response value)
+      ((Ok line) (match (json/read line)
+        ((Ok parsed) (match (jsonrpc/read-response parsed)
+          ((Ok {id (Number "9007199254740993") outcome (Ok (Object (:array
+            {key "outcome" value choice})))})
+            (and (match choice ((Object (:array _ _)) true) (_ false)) (selected choice)))
+          (_ false)))
+        (_ false)))
+      (_ false))))
+
+(test "a cancelled reply has no option ID"
+  (match (permission/cancelled (variant _ String "4"))
+    ({id (String "4") outcome (Ok (Object (:array
+      {key "outcome" value (Object (:array {key "outcome" value (String "cancelled")}))})))}
+      true)
+    (_ false)))
+
+(test "decoding keeps repeated option identifiers visible to the caller"
+  (let/* [
+    (choice (new permission/Option "x" "One" "allow_once"))
+    (other (new permission/Option "x" "Two" "reject_once"))
+    (req (new permission/Request "a" (new permission/ToolRef "b") (array/literal _ choice other)))]
+    (match ((json/decode permission/Request) (json/of req))
+      ((Ok {options (:array {optionId "x" kind "allow_once"} {optionId "x" kind "reject_once"})}) true)
+      (_ false))))

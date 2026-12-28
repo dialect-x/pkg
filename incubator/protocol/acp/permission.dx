@@ -1,0 +1,34 @@
+; @module
+; Reads ACP v1 permission requests and encodes a caller's decision.
+
+(import std/array)
+(import std/json)
+(import std/jsonrpc)
+
+; Projects a tool update onto the identifier of the affected call.
+(struct ToolRef [(toolCallId text/T)] :derive [json/Encode json/Decode])
+
+; Preserves the offered identifier, label and kind without interpreting them.
+(struct Option [(optionId text/T) (name text/T) (kind text/T)] :derive [json/Encode json/Decode])
+
+; Identifies the session, call and offered options.
+; Keep the original params to inspect the rest of the tool update before deciding.
+(struct Request
+  [(sessionId text/T) (toolCall ToolRef) (options (array/T Option))]
+  :derive [json/Encode json/Decode])
+
+(struct/private Selected [(outcome text/T) (optionId text/T)] :derive [json/Encode])
+(struct/private Cancelled [(outcome text/T)] :derive [json/Encode])
+(struct/private Decision [(outcome json/T)] :derive [json/Encode])
+
+(fn/private (reply (T json/Encode)) [(id jsonrpc/Id) (outcome T)] jsonrpc/Response
+  (new jsonrpc/Response id (variant _ Ok (json/of (new Decision (json/of outcome))))))
+
+; Reports the option the caller chose for this request.
+; The caller must verify that the ID matches exactly one offered option.
+(fn selected [(id jsonrpc/Id) (option text/T)] jsonrpc/Response
+  (reply id (new Selected "selected" option)))
+
+; Reports cancellation without selecting an option.
+(fn cancelled [(id jsonrpc/Id)] jsonrpc/Response
+  (reply id (new Cancelled "cancelled")))
