@@ -22,6 +22,40 @@ The reader works entirely in memory and requires no host access.
     (_ false)))
 ```
 
+## Write settings
+
+Pass a `std/json` value or a type that implements `json/Encode` to `config/write`.
+The result is `(result/T text/T config/WriteError)`.
+
+```dx
+(import config)
+(import std/json)
+(import std/text)
+
+(struct/private Endpoint [(host text/T) (port i32/T)] :derive [json/Encode])
+
+(test "write an endpoint with an ambiguous host name"
+  (match (config/write (new Endpoint "null" 8080))
+    ((Ok source) (text/= source "\"host\": \"null\"\n\"port\": 8080\n"))
+    (_ false)))
+```
+
+The writer uses two spaces per level and ends the document with a line feed.
+It preserves member order and number spelling.
+It quotes all keys and strings so values such as `"null"` stay text.
+Empty sequences and mappings use `[]` and `{}`.
+Writing the parsed value normalizes spacing and discards comments and the original choice of quotes or block style.
+
+- `(InvalidText offset)` identifies an unpaired UTF-16 surrogate in a key or value.
+- `(InvalidNumber offset)` identifies a malformed JSON number token, including surrounding whitespace.
+  Both offsets count UTF-16 code units from zero within the offending text.
+- `(DuplicateKey key)` identifies a repeated name in one mapping.
+- `KeyLimit` means the quoted spelling exceeds the [YAML limit for an implicit key](https://yaml.org/spec/1.2.2/#822-block-mappings) of 1,024 Unicode characters.
+  Each supplementary character counts once and each character of an escape counts separately.
+- `DepthLimit` rejects a 65th nested collection, including an empty one.
+  Cyclic JSON values reach this limit.
+  A shared child is written at each occurrence.
+
 ## Accepted input
 
 This package reads a configuration subset of [YAML 1.2](https://yaml.org/spec/1.2.2/).
@@ -72,7 +106,7 @@ The limit of 64 nested collections counts block and inline collections together.
 
 ## Try it
 
-Run these checks from the collection root with dX v0.19.0.
+Run these checks from the collection root with dX v0.20.0.
 
 ```sh
 dx test --workspace . incubator/format/yaml
