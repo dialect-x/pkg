@@ -231,7 +231,7 @@ export class Program {
     const file = coordinate(key) && this.api.download(this.handle, key)
     if (!file) return null
     const suffix = this.string(this.api.format(file))
-    const name = {css: 'palette.css', txt: 'export.txt', json: 'project.json', svg: 'scene.svg'}[suffix]
+    const name = {css: 'palette.css', csv: 'data.csv', txt: 'export.txt', json: 'project.json', svg: 'scene.svg'}[suffix]
     return typeof name === 'string' ? {name, text: this.string(this.api.payload(file))} : null
   }
 

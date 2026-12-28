@@ -1,4 +1,5 @@
-(import layout :as l)
+(import ui/layout :as l)
+(import pixels/rectangle :as r)
 (import std/array)
 (import std/option)
 (import std/set)
@@ -6,7 +7,7 @@
 ; Describes one rectangle in back-to-front drawing order.
 ; A layer may contain many rectangles.
 ; RGBA stores the red channel in the low byte, with unpremultiplied components.
-(struct Rect [(key i32/T) (bounds l/Rect) (rgba i32/T)])
+(struct Rect [(key i32/T) (bounds l/Box) (rgba i32/T)])
 
 ; Supplies clipped paint data and distinct visible layers in order of first appearance.
 (struct View [(items (array/T Rect)) (keys (array/T i32/T)) (selected i32/T)])
@@ -18,7 +19,7 @@
     (a (if (< alpha 0) 0 (if (> alpha 255) 255 alpha)))
     (r (i32/& (i32/>>> rgb 16) 255))
     (b (i32/<< (i32/& rgb 255) 16))]
-    (new Rect key (new l/Rect x y width height) (+ (i32/<< a 24) (+ r (+ (i32/& rgb 0xff00) b))))))
+    (new Rect key (new l/Box x y width height) (+ (i32/<< a 24) (+ r (+ (i32/& rgb 0xff00) b))))))
 
 ; Checks dimensions before sampling a frame.
 (fn supported [(width i32/T) (height i32/T)] bool/T :effects []
@@ -30,7 +31,7 @@
   (if (or (! (supported width height)) (> (array/length items) 3276)
     (array/any items (lambda [r] (< (get r key) 0)))) (variant option/T None)
     (let/* [
-      (viewport (new l/Rect 0 0 width height))
+      (viewport (new l/Box 0 0 width height))
       (visible (array/filter-map items (lambda [r]
         (let box (l/intersect (get r bounds) viewport)
           (if (and (> (get box width) 0) (> (get box height) 0) (!= (i32/>>> (get r rgba) 24) 0))
@@ -53,3 +54,11 @@
     (n (array/length keys))
     (at (array/find-index keys (lambda [key] (= key (get data selected)))))]
     (if (= n 0) -1 (array/get keys (i32/% (+ (option/value-or at -1) 1) n)))))
+
+; Produces clipped frame rectangles in paint order, omitting layer identities and selection.
+(fn frame [(width i32/T) (height i32/T) (items (array/T Rect))]
+  (option/T (array/T r/T)) :effects []
+  (option/map (prepare width height items -1) (lambda [data]
+    (array/map (get data items) (lambda [piece]
+      (let box (get piece bounds)
+        (new r/T (get box x) (get box y) (get box width) (get box height) (get piece rgba))))))))

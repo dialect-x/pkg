@@ -1,5 +1,5 @@
-(import effect :as e)
-(import runtime :as r)
+(import flow/effect :as e)
+(import flow/runtime :as r)
 (import host)
 (import program :as p)
 (import view :as v)

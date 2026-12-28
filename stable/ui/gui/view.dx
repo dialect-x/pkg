@@ -1,12 +1,12 @@
 (import layout :as l)
-(import listbox :as lb)
-(import slider :as d)
-(import command :as k)
-(import scene :as sc)
-(import canvas :as c)
-(import pane)
-(import prose)
-(import tabs :as tab)
+(import components/listbox :as lb)
+(import components/slider :as d)
+(import components/command :as k)
+(import drawing/scene :as sc)
+(import drawing/canvas :as c)
+(import components/pane)
+(import editing/prose)
+(import components/tabs :as tab)
 (import std/array)
 (import std/map :as keys)
 (import std/option)
@@ -19,7 +19,7 @@
 
 ; Describes file contents while leaving the filename and destination to the host.
 ; The program can only supply text.
-(enum Format (Css) (Json) (Svg) (Plain))
+(enum Format (Css) (Csv) (Json) (Svg) (Plain))
 
 ; Holds a snapshot created by a direct user action.
 (struct File [(format Format) (contents text/T)])
@@ -118,8 +118,9 @@
 ; Dismissing the chooser produces no event.
 ; The suffix is a hint.
 (fn (upload A) [(key i32/T) (label text/T) (accept Format)
-  (receive (-> (option/T text/T) A :effects [])) (disabled bool/T :default false)] (T A) :effects []
-  (leaf key (new Info {role (variant Role Upload) tone (variant Tone Normal)
+  (receive (-> (option/T text/T) A :effects [])) (disabled bool/T :default false)
+  (tone Tone :default (variant _ Normal))] (T A) :effects []
+  (leaf key (new Info {role (variant Role Upload) tone tone
     name label text label disabled disabled accept accept}) (variant Binding Import receive)))
 
 ; Presents short messages in a persistent live region, including validation and save results.

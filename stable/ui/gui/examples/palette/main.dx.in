@@ -1,4 +1,4 @@
-(import gui/color :as c)
+(import colors/color :as c)
 (import gui/program :as p)
 (import gui/view :as v)
 (import std/array)

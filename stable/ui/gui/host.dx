@@ -1,6 +1,6 @@
-(import effect :as e)
+(import flow/effect :as e)
 (import program :as p)
-(import runtime :as r)
+(import flow/runtime :as r)
 (import view :as v)
 (import std/array)
 (import std/result)

@@ -1,4 +1,4 @@
-(import gui/prose)
+(import editing/prose)
 (import gui/program :as p)
 (import gui/view :as v)
 (import std/array)

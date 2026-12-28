@@ -6,7 +6,8 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-The [stable packages](stable) pass their tests and documentation examples with dX v0.15.0, v0.16.0 and v0.17.0.
+Use the current dX release to test the [stable packages](stable) together.
+This collection was checked with dX v0.17.0.
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -14,11 +15,12 @@ The next directory groups related work so you can test a whole subject or a sing
 | Subject | Stable | Incubator |
 | --- | --- | --- |
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
-| Graphics | [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
+| Format | [SVG](stable/format/svg) writes static images from frame rectangles. | |
+| Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. |
-| UI | [GUI](stable/ui/gui) runs one program in a browser and a GTK window. [Incremental](stable/ui/incremental) updates derived values on demand in UI and command-line programs. | |
+| [UI](stable/ui) | [Components](stable/ui/components), [Editing](stable/ui/editing), [Runtime](stable/ui/runtime) and [Scene](stable/ui/scene) support standalone use and [GUI](stable/ui/gui) programs. [Incremental](stable/ui/incremental) updates derived values on demand. | |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
 ### List packages offline
@@ -146,18 +148,18 @@ The [shipping example](https://github.com/dialect-x/dx/blob/v0.17.0/docs/guide/p
 
 ## Test the collection
 
-[GUI](stable/ui/gui) uses a pinned version of [Layout](stable/graphics/layout).
-Install it once in a new checkout before running the collection tests.
-Use dX v0.16.0 or newer to include [Analysis](incubator/tooling/analysis).
-On v0.15.0, omit `incubator` from both test commands.
-The remaining checks can run offline.
+Run from the root of this checkout.
+The workspace includes sibling packages, so the collection tests work offline.
+A [Git client](stable/ui#use-two-packages-together) installs the required packages from the selected commit.
 
 ```sh
-dx fetch --locked stable/ui/gui
 dx fmt --check .
-dx test stable incubator
-dx test --markdown stable incubator
+dx test --workspace . stable incubator
+dx test --workspace . --markdown stable incubator
 ```
+
+To test one package, replace `stable incubator` with its directory.
+Use `dx deps --workspace . --json stable/ui/gui` to see which packages a GUI client receives.
 
 ## Add a package
 

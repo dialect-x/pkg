@@ -1,24 +1,9 @@
-(import canvas :as c)
+(import drawing/canvas :as c)
 (import layout :as l)
-(import scene :as sc)
+(import drawing/scene :as sc)
 (import view :as v)
 (import std/array)
 (import std/option)
-
-(fn/private covered [(units i32/T) (extent i32/T) (pixel i32/T)] bool/T
-  (if (= pixel extent) true
-    (let cell (c/cell pixel extent units)
-      (and (>= cell 0) (< cell units)
-        (<= (c/edge cell extent units) pixel) (< pixel (c/edge (+ cell 1) extent units))
-        (covered units extent (+ pixel 1))))))
-
-(test "the inverse picks exactly the painted cell at every rounded boundary, including collapsed spans"
-  (and (= (c/edge 1 4 3) 1) (= (c/cell 1 4 3) 1)
-    (array/all (array/literal i32/T 1 2 3 7 63 64 96 257 16384) (lambda [units]
-      (array/all (array/init 260 (lambda [i] (+ i 1))) (lambda [extent]
-        (covered units extent 0)))))
-    (covered 96 16384 0) (covered 16384 16383 0)
-    (= (c/cell -2147483648 900 96) 0) (= (c/cell 2147483647 900 96) 95)))
 
 (enum Msg (Select i32/T) (Draw c/Change))
 (enum Outer (Child i32/T Msg))

@@ -1,5 +1,5 @@
 (import svg)
-(import scene :as s)
+(import pixels/rectangle :as r)
 (import std/array)
 (import std/option)
 (import std/text)
@@ -7,9 +7,9 @@
 
 (test "SVG clips, removes transparent pieces and keeps an escaped title and opacity"
   (match (svg/render "Room </title> & 🌊" 320 180 (array/literal _
-    (s/rect 0 -12 0 42 100 0x0080ff)
-    (s/rect 1 5 1 20 60 0x000000 :alpha 0)
-    (s/rect 2 300 160 60 42 0x112233 :alpha 128)))
+    (new r/T -12 0 42 100 (r/rgba 0 128 255 255))
+    (new r/T 5 1 20 60 (r/rgba 0 0 0 0))
+    (new r/T 300 160 60 42 (r/rgba 17 34 51 128))))
     ((Some data) (and
       (text/contains data "<title>Room &lt;/title&gt; &amp; 🌊</title>")
       (text/contains data "<rect x=\"0\" y=\"0\" width=\"30\" height=\"100\" fill=\"#0080FF\"/>")
@@ -20,3 +20,14 @@
 
 (test "invalid frames cannot create SVG"
   (option/is-none (svg/render "" 0 180 (array/literal _))))
+
+(test "a large static image clips without overflowing or adopting scene limits"
+  (let fills (array/literal _
+    (new r/T -2147483648 0 2147483647 2 (r/rgba 255 255 255 255))
+    (new r/T 2147483644 0 2147483647 10 (r/rgba 1 2 3 1))
+    (new r/T 0 1 0 1 (r/rgba 255 255 255 255)))
+    (match (svg/render "" 2147483647 1 fills)
+      ((Some data)
+        (and (! (text/contains data "#FFFFFF"))
+          (text/contains data "x=\"2147483644\" y=\"0\" width=\"3\" height=\"1\" fill=\"#010203\" fill-opacity=\"0.00392\"")))
+      (_ false))))

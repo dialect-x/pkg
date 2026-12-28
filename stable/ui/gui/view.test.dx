@@ -1,6 +1,6 @@
 (import view :as v)
 (import input)
-(import prose)
+(import editing/prose)
 (import layout :as l)
 (import std/array)
 (import std/option)

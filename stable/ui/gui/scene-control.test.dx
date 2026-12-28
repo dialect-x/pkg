@@ -1,0 +1,33 @@
+(import drawing/scene :as s)
+(import layout :as l)
+(import view :as v)
+(import std/array)
+(import std/option)
+
+(fn/private sample [(_w i32/T) (_h i32/T)] (array/T s/Rect) :effects []
+  (array/literal _
+    (s/rect 30 -10 -10 70 40 0xabcdef)
+    (s/rect 20 10 5 100 8 0x102030 :alpha 200)
+    (s/rect 30 18 7 3 12 0xeecc44)))
+
+(test "reject unsupported bounds before invoking a sampler"
+  (match (v/arrange (v/scene 9 "Sample" -1 (lambda [_ _] (trap)) (lambda [id] id))
+    (new l/Rect 0 0 16385 5))
+    ((Err (InvalidScene 9)) true) (_ false)))
+
+(test "mapped scene responds to keyboard and local half-open pixels only when enabled"
+  (let/* [
+    (box (new l/Rect 24 48 40 20))
+    (canvas (v/map (v/scene 9 "Sample" 30 sample (lambda [id] id)) (lambda [id] (+ 2 id))))
+    (locked (v/scene 9 "Locked" 30 sample (lambda [id] id) :disabled true))]
+    (and
+      (match (v/arrange canvas box)
+        ((Ok f)
+          (and
+            (match (v/dispatch f 9 (variant v/Event Activate)) ((Some 22) true) (_ false))
+            (match (v/dispatch f 9 (variant v/Event Inspect 18 7)) ((Some 32) true) (_ false))
+            (option/is-none (v/dispatch f 9 (variant v/Event Inspect 41 4)))
+            (option/is-none (v/dispatch f 9 (variant v/Event Submit)))))
+        (_ false))
+      (match (v/arrange locked box)
+        ((Ok f) (option/is-none (v/dispatch f 9 (variant v/Event Activate)))) (_ false)))))

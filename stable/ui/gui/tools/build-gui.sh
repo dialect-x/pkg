@@ -14,7 +14,9 @@ if $web; then
   mkdir -p -- "$2"
   output="$2/app.wasm"
 fi
-dx build --workspace . --module --stdin-file "$1/gui.dx" -o "$output" < "$tools/entry.dx.in"
+entry=$tools/entry.dx
+if [[ ! -f $entry ]]; then entry+=.in; fi
+dx build --workspace . --module --stdin-file "$1/gui.dx" -o "$output" < "$entry"
 if $web; then
   cp -- "$tools/standalone.html" "$2/index.html"
   while IFS= read -r asset; do
