@@ -1,4 +1,4 @@
-# Model Context Protocol metadata
+# Model Context Protocol metadata and resources
 
 Use `revision` to prepare requests and check responses for the [2026-07-28 MCP revision](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 The module takes and returns dX values.
@@ -43,6 +43,41 @@ The following test passes a [discovery](https://modelcontextprotocol.io/specific
       (_ false))))
 ```
 
+## Reading one text resource
+
+Use `resource/Read` for the parameters of [resources/read](https://modelcontextprotocol.io/specification/2026-07-28/server/resources).
+The caller resolves permissions and checks protocol metadata.
+This example exchanges the payloads without a transport.
+
+```dx
+(import resource)
+(import std/json)
+(import std/text)
+
+(test "check the returned URI before displaying a note"
+  (let params (json/of (new resource/Read "mem:chapter%201"))
+    (match ((json/decode resource/Read) params)
+      ((Ok {uri requested})
+        (let reply (resource/text-result requested "text/plain" "Introduction")
+          (match (resource/single-text reply)
+            ((Ok {uri returned text body})
+              (and (text/= returned requested) (text/= body "Introduction")))
+            (_ false))))
+      (_ false))))
+```
+
+`text-result` builds one text item with its MIME type.
+For a modern response, decorate that payload and check the result type before reading it.
+For either protocol version, pass the result object to `single-text`.
+It preserves the URI and text exactly and ignores other metadata, including the MIME type.
+The caller decides which URI is acceptable.
+
+MCP can return multiple items or binary content.
+This helper deliberately reads just one text item.
+It reports `ExpectedOne` when `contents` is missing, malformed, empty or has several entries.
+Any `blob` field on a single item gives `Binary`, even alongside text.
+A missing or non-string URI or text gives `InvalidText`.
+
 ## Choosing the operation
 
 - `legacy` returns the handshake identifier `2025-11-25`.
@@ -74,7 +109,7 @@ Bound the input and validate application-specific fields at the transport bounda
 
 ## Try it
 
-With dX v0.17.0, run the tests and the example from the repository root.
+With dX v0.17.0, run the tests and examples from the repository root.
 
 ```sh
 dx test incubator/protocol/mcp
@@ -82,4 +117,4 @@ dx test incubator/protocol/mcp/README.md
 ```
 
 Use the [Git pin example](../../../README.md#try-a-package) with the directory `incubator/protocol/mcp`.
-If the dependency is named `protocol`, import `protocol/revision`.
+If the dependency is named `protocol`, import `protocol/revision` or `protocol/resource`.
