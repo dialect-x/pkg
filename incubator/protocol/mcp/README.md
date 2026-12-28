@@ -51,6 +51,8 @@ The following test passes a [discovery](https://modelcontextprotocol.io/specific
 - `indicated` recognizes discovery or the presence of per-request protocol fields.
   Always call `validate` before handling a modern operation.
   It checks the version and the shape of the capability object.
+  A missing or non-string [protocol version](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#per-request-protocol-fields) returns invalid parameters (`-32602`).
+  An unsupported version string returns `-32022` with both `requested` and `supported`.
   The calling application decides which capabilities it requires and which actions are allowed.
 - `metadata` takes the client name, version and capabilities.
   `attach` adds the resulting member to a parameter object.
@@ -61,6 +63,7 @@ The following test passes a [discovery](https://modelcontextprotocol.io/specific
   Pass `true` for cacheable methods such as discovery to add a private zero TTL.
   The caller decides which methods are cacheable.
 - `complete` checks the [result type](https://modelcontextprotocol.io/specification/2026-07-28/basic/index) and, when requested, cache fields.
+  For a [cacheable result](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching), it requires a `public` or `private` scope and a finite nonnegative lifetime in whole milliseconds.
   An omitted result type is accepted for compatibility.
   Use `:explicit true` to require an explicit `complete`.
   `capabilities` reads the discovery payload after this check.

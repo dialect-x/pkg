@@ -23,17 +23,22 @@
     (modern/indicated "tools/list" (params (variant _ None) (variant _ Some (json/of (new Empty)))))
     (! (modern/indicated "tools/list" (params (variant _ None) (variant _ None))))))
 
-(test "version errors contain the supported version and only a supplied string request"
-  (and
-    (match (modern/validate (params (variant _ None) (variant _ Some (json/of (new Empty)))))
+(test "a missing or non-string protocol version is an invalid parameter"
+  (let caps (variant (option/T json/T) Some (json/of (new Empty)))
+    (array/all (array/literal _ (params (variant _ None) caps)
+      (params (variant _ Some (json/of true)) caps) (json/of (new Empty)))
+      (lambda [request]
+        (match (modern/validate request)
+          ((Err {code -32602}) true)
+          (_ false))))))
+
+(test "unsupported versions return both the requested and supported identifiers"
+  (let request (params (variant _ Some (json/of "2027-01-01")) (variant _ Some (json/of (new Empty))))
+    (match (modern/validate request)
       ((Err {code -32022 data (Some data)})
         (and (match (json/field data "supported")
           ((Some (Array (:array (String "2026-07-28")))) true) (_ false))
-          (option/is-none (json/field data "requested"))))
-      (_ false))
-    (match (modern/validate (params (variant _ Some (json/of "2027-01-01")) (variant _ None)))
-      ((Err {code -32022 data (Some data)})
-        (match (json/field data "requested") ((Some (String "2027-01-01")) true) (_ false)))
+          (match (json/field data "requested") ((Some (String "2027-01-01")) true) (_ false))))
       (_ false))))
 
 (test "modern client capabilities are an object on each request"
@@ -169,10 +174,18 @@
   (modern/complete (json/of (new Page "complete" ttl scope)) true))
 
 (test "cacheable results require a finite nonnegative TTL and a known scope"
-  (and (accepted (json/of 2) "private") (accepted (variant _ Number "0.5") "public")
+  (and (accepted (json/of 2) "private") (accepted (json/of 0) "public")
     (! (accepted (json/of 1) "unknown")) (! (accepted (json/of -1) "private"))
     (! (accepted (variant _ Number "1e9999") "private")) (! (accepted (json/of "2") "public"))
     (! (modern/complete (object "resultType" (json/of "complete")) true))))
+
+(test "cache lifetimes count whole milliseconds before floating-point rounding"
+  (and
+    (accepted (variant _ Number "15e2") "private")
+    (accepted (variant _ Number "10.00") "public")
+    (! (accepted (variant _ Number "0.5") "public"))
+    (! (accepted (variant _ Number "0.999999999999999999") "public"))
+    (! (accepted (variant _ Number "1e-900") "private"))))
 
 (test "discovery rejects an unlisted revision and malformed capabilities"
   (and

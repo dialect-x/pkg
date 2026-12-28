@@ -2,6 +2,7 @@
 ; Builds and checks MCP per-request metadata, discovery and complete results.
 
 (import std/array)
+(import std/decimal)
 (import std/f64)
 (import std/json)
 (import std/jsonrpc :as rpc)
@@ -60,7 +61,7 @@
     (if (object updated) (variant _ Ok updated) (raise error))))
 
 (struct/private Discovery [(supportedVersions (array/T text/T)) (capabilities json/T)] :derive [json/Encode json/Decode])
-(struct/private Cache [(ttlMs f64/T) (cacheScope text/T)] :derive [json/Decode])
+(struct/private Cache [(ttlMs json/T) (cacheScope text/T)] :derive [json/Decode])
 
 ; Builds the _meta member from the client's identity and capability object.
 (fn metadata [(name text/T) (version text/T) (capabilities json/T)] (result/T json/Member rpc/Error)
@@ -86,14 +87,17 @@
         (variant _ Ok request)))
     (_ (raise (new rpc/Error {code -32602 message "expected MCP parameters object"})))))
 
-; Checks completion and, for cacheable methods, a finite nonnegative TTL and a known cache scope.
+; Checks completion and, for cacheable methods, a known scope and a finite nonnegative TTL in whole milliseconds.
 ; Passes an omitted result type unless explicit is true.
 (fn complete [(value json/T) (cacheable bool/T) (explicit bool/T :default false)] bool/T
   (and (object value) (complete-kind value explicit)
     (or (! cacheable)
       (match ((json/decode Cache) value)
-        ((Ok {ttlMs ms cacheScope (:or "public" "private")})
-          (and (f64/is-finite ms) (f64/>= ms (f64/from-i32 0))))
+        ((Ok {ttlMs (:as (Number raw) ttl) cacheScope (:or "public" "private")})
+          (and (decimal/is-integer raw)
+            (match (json/decode-f64 ttl)
+              ((Ok ms) (and (f64/is-finite ms) (f64/>= ms (f64/from-i32 0))))
+              (_ false))))
         (_ false)))))
 
 ; Reads an object of capabilities when discovery includes the per-request revision.
@@ -103,7 +107,7 @@
       :when (and (object value) (object caps) (array/any versions (lambda [v] (text/= v (modern))))) (variant _ Some caps))
     (_ (variant _ None))))
 
-(struct/private Unsupported [(supported (array/T text/T)) (requested (option/T text/T) :json/optional)] :derive [json/Encode])
+(struct/private Unsupported [(supported (array/T text/T)) (requested text/T)] :derive [json/Encode])
 
 (struct/private ResultFields [(resultType text/T) (_meta json/T)
   (ttlMs (option/T i32/T) :json/optional) (cacheScope (option/T text/T) :json/optional)] :derive [json/Encode])
@@ -124,7 +128,7 @@
               (option/is-some (json/field value (key-info)))))))))
       (_ false))))
 
-(fn/private unsupported [(requested (option/T text/T))] rpc/Error
+(fn/private unsupported [(requested text/T)] rpc/Error
   (new rpc/Error {code -32022 message "Unsupported protocol version"
     data (json/of (new Unsupported (versions) requested))}))
 
@@ -142,8 +146,8 @@
         (match (json/field value (key-capabilities))
           ((Some caps) :when (object caps) (variant _ Ok ()))
           (_ (raise (new rpc/Error {code -32602 message "expected MCP client capabilities"})))))
-      ((Some (String version)) (raise (unsupported (variant _ Some version))))
-      (_ (raise (unsupported (variant _ None)))))))
+      ((Some (String version)) (raise (unsupported version)))
+      (_ (raise (new rpc/Error {code -32602 message "expected MCP protocol version string"}))))))
 
 ; Builds the discovery payload for a server that accepts the per-request revision.
 (fn discovery [(capabilities json/T)] (result/T json/T rpc/Error)
