@@ -1,7 +1,8 @@
 # SQLite prepared statements
 
 Use `database/run` to get a table or [`database/visit`](#visit-rows-as-they-arrive) to handle one row at a time.
-Both bind values by slot and execute one statement on a connection your application opens.
+Use [`database/run-many`](#run-the-same-command-with-several-inputs) to reuse a statement for a stream of inputs.
+All three bind values by slot on a connection your application opens.
 The [native adapter](native/dx-sqlite.h) links SQLite to a Wasmtime guest.
 Use it with trusted programs and SQL.
 The guest has the SQL capabilities of the supplied connection, including any file access SQLite permits.
@@ -41,7 +42,7 @@ The [test runner](tools/check-host.c) shows how to call the exported `check` fun
 
 ## Bind and read values
 
-Pass an array of `database/Value` as the last argument or omit it for statements without parameters.
+With `run` and `visit`, pass an array of `database/Value` as the last argument or omit it for statements without parameters.
 A value is an `Integer` with a signed 64-bit payload, a `Real` with a binary64 payload, a `Text`, a `Blob` or a `Null`.
 Use a blob for arbitrary bytes.
 The binding supplies explicit byte counts and preserves empty text and empty blobs separately from SQL NULL.
@@ -111,6 +112,47 @@ Stopping early can still commit the entire write.
 Check the result even after stopping because [finalizing the statement](https://www.sqlite.org/c3ref/finalize.html) can fail.
 An earlier error takes precedence.
 
+## Run the same command with several inputs
+
+Use `database/run-many` for repeated writes.
+It prepares the SQL once, takes one array of parameters at a time from a [dX iterator](https://github.com/dialect-x/dx/blob/v0.20.0/std/iter.dx) and binds every slot on each execution.
+The adapter [steps](https://www.sqlite.org/c3ref/step.html) through the entire result, [resets](https://www.sqlite.org/c3ref/reset.html) the statement and [clears the bindings](https://www.sqlite.org/c3ref/clear_bindings.html) before asking for the next input.
+It discards all output rows, including `RETURNING`, without reading their values.
+Use `run` or `visit` when you need those values.
+
+This `check.dx` inserts two labels into a new table on an in-memory connection.
+
+```lisp
+(import store/database :as db)
+(import std/array)
+(import std/iter)
+
+; Inserts one row per label and checks the number of executions.
+(fn check [] bool/T
+  (let/* [
+    (labels (array/literal _ "Luz" "Zoë"))
+    (inputs (iter/map (iter/of-array labels) (lambda [s]
+      (array/literal db/Value (variant _ Text s)))))]
+    (match (db/run "CREATE TABLE labels(name TEXT)")
+      ((Ok _)
+        (match (db/run-many "INSERT INTO labels VALUES (?)" inputs)
+          ((Ok count) (i64/= count (i64/from-i32 2)))
+          (_ false)))
+      (_ false))))
+```
+
+The returned 64-bit count measures completed executions.
+A write that affects zero rows counts once.
+An empty input still prepares and finalizes the statement.
+
+On failure, `BatchError` gives the count so far in `completed` and the original error in `cause`.
+A preparation failure leaves every input unread.
+After a binding or execution failure the iterator has consumed the failed input and leaves later inputs unread.
+A nested statement on this connection returns `Busy` while producing inputs.
+
+The wrapper does not start a transaction or roll back earlier writes.
+For a group of related changes, start a transaction first, check the result and handle errors from both the batch and the commit.
+
 ## Handle errors
 
 `ParameterCount` gives the required count and the supplied count.
@@ -132,6 +174,6 @@ Keep that connection and the adapter state alive until all calls finish.
 1. Initialize `dx_sqlite db = {.connection = connection};` with an open `sqlite3 *`.
 2. Call `dx_sqlite_link(linker, &db)` before instantiating the module and handle any returned Wasmtime error.
 3. Run the guest serially.
-   Both `database/run` and `database/visit` finalize their statements before returning.
+   All three operations finalize their statements before returning.
 4. After a trap, call `dx_sqlite_finish(&db)` before reusing the connection.
    The host remains responsible for closing the connection.

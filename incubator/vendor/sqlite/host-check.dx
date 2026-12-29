@@ -1,6 +1,7 @@
 (import database :as db)
 (import std/array)
 (import std/equal)
+(import std/iter)
 (import std/option)
 (import std/text)
 (import std/vector)
@@ -182,6 +183,86 @@
         ((Ok (:array "id")) (= (get seen count) 3)) (_ false))
       (integer "SELECT count(*) FROM saved" 2))))
 
+; Checks storage classes when a large blob, empty values and NULL share slots.
+(fn rebinding [] bool/T
+  (let/* [
+    (large (byte-array/repeat 213 65537))
+    (empty (byte-array/literal))
+    (params (array/literal (array/T db/Value)
+      (array/literal _ (variant _ Blob large) (variant _ Text "😀"))
+      (array/literal _ (variant _ Null) (variant _ Blob empty))
+      (array/literal _ (variant _ Text "") (variant _ Null))))]
+    (and
+      (command "CREATE TABLE mixed(a,b)")
+      (match (db/run-many "INSERT INTO mixed VALUES(?1,?2)" (iter/of-array params))
+        ((Ok n) (i64/= n (i64/from-i32 3)))
+        (_ false))
+      (match (db/run "SELECT a,b FROM mixed ORDER BY rowid")
+        ((Ok t)
+          (match (get t rows)
+            ((:array
+              (:array (Blob x) (Text "😀"))
+              (:array (Null) (Blob y))
+              (:array (Text "") (Null)))
+              (and (equal/same large x) (equal/same empty y)))
+            (_ false)))
+        (_ false)))))
+
+(fn/private ids [(start i32/T) (end i32/T)] (iter/T (array/T db/Value))
+  (iter/map (iter/range start end) (lambda [n]
+    (array/literal db/Value (variant _ Integer (i64/from-i32 n))))))
+
+; Checks that the statement stays active during input and counts skipped writes.
+(fn batches [] bool/T
+  (let/* [
+    (sql "INSERT OR IGNORE INTO bulk VALUES (?1), (?1) RETURNING CAST(X'80' AS TEXT)")
+    (inputs (iter/map (ids 1 4) (lambda [row]
+      (match (db/run "SELECT 1")
+        ((Err (Busy)) row)
+        (_ (array/literal db/Value))))))]
+    (and
+      (command "CREATE TABLE bulk (id INTEGER UNIQUE)")
+      (match (db/run-many "SELECT 1; SELECT 2" inputs)
+        ((Err {completed n cause (TrailingSql)}) (i64/= n (i64/from-i32 0))) (_ false))
+      (match (db/run-many sql (ids 1 1)) ((Ok n) (i64/= n (i64/from-i32 0))) (_ false))
+      (integer "SELECT count(*) FROM bulk" 0)
+      (match (db/run-many sql inputs) ((Ok n) (i64/= n (i64/from-i32 3))) (_ false))
+      (integer "SELECT sum(id) FROM bulk" 6)
+      (match (db/run-many sql (ids 1 3)) ((Ok n) (i64/= n (i64/from-i32 2))) (_ false))
+      (integer "SELECT count(*) FROM bulk" 3)
+      (match (db/run-many "SELECT 1 UNION ALL SELECT abs(-9223372036854775808) WHERE ? = 2" (ids 1 4))
+        ((Err {completed n cause (Sqlite 1 _)}) (i64/= n (i64/from-i32 1))) (_ false))
+      (integer "SELECT 42" 42))))
+
+; Checks the first failed input, the remaining stream and caller-controlled rollback.
+(fn batch-errors [] bool/T
+  (let/* [
+    (sql "INSERT INTO taken VALUES (?)")
+    (inputs (ids 1 5))
+    (bad (ref/cast text/T (u16-array/literal 55296)))
+    (sets (array/literal (array/T db/Value)
+      (array/literal _ (variant _ Integer (i64/from-i32 5)))
+      (array/literal _)
+      (array/literal _ (variant _ Text bad))))
+    (items (iter/of-array sets))]
+    (and
+      (command "CREATE TABLE taken (id INTEGER PRIMARY KEY)")
+      (command "INSERT INTO taken VALUES (3)")
+      (command "BEGIN")
+      (match (db/run-many sql inputs)
+        ((Err {completed n cause (Sqlite 19 detail)})
+          (and (i64/= n (i64/from-i32 2)) (> (text/code-unit-length detail) 0)))
+        (_ false))
+      (integer "SELECT sum(id) FROM taken" 6)
+      (command "ROLLBACK")
+      (integer "SELECT count(*) FROM taken" 1)
+      (match (db/run-many sql inputs) ((Ok n) (i64/= n (i64/from-i32 1))) (_ false))
+      (match (db/run-many sql items)
+        ((Err {completed n cause (ParameterCount 1 0)}) (i64/= n (i64/from-i32 1))) (_ false))
+      (match (db/run-many sql items)
+        ((Err {completed n cause (InvalidText)}) (i64/= n (i64/from-i32 0))) (_ false))
+      (integer "SELECT sum(id) FROM taken" 12))))
+
 ; Checks a host veto on finalization and preserves an earlier decoding error.
 (fn veto [] bool/T
   (let seen (new Counter 0)
@@ -191,4 +272,6 @@
         ((Err (Sqlite 19 _)) (= (get seen count) 1)) (_ false))
       (match (db/visit "INSERT INTO denied VALUES (8) RETURNING CAST(X'80' AS TEXT)" (lambda [_ _] (trap)))
         ((Err (InvalidText)) true) (_ false))
+      (match (db/run-many "INSERT INTO denied VALUES (?) RETURNING x" (ids 1 3))
+        ((Err {completed n cause (Sqlite 19 _)}) (i64/= n (i64/from-i32 0))) (_ false))
       (integer "SELECT count(*) FROM denied" 0))))
