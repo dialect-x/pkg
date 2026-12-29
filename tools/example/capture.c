@@ -69,7 +69,7 @@ static bool capture(const char *component, const char *path, size_t capacity,
 int main(int argc, char **argv) {
   if (argc != 3) return 2;
   return !(capture(argv[1], argv[2], 64, 0, "9\n", 0)
-    && capture(argv[1], NULL, 64, 1, "Usage: first-line FILE\n", 0)
+    && capture(argv[1], NULL, 64, 1, "Usage: first-line FILE [DELIMITER]\n", 0)
     && capture(argv[1], argv[2], 0, 1, "", 0)
     && capture(argv[1], argv[2], 1, 1, "", 1));
 }

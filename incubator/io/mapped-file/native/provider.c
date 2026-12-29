@@ -272,6 +272,62 @@ static bool mm_region_find_byte(wit_call *c, mm_region *r, uint64_t offset, uint
   return true;
 }
 
+// Extends the longest needle prefix after one more byte.
+static size_t advance(wit_bytes needle, const size_t *prefix, size_t matched, uint8_t byte) {
+  while (matched && needle.data[matched] != byte) matched = prefix[matched - 1];
+  return matched + (needle.data[matched] == byte);
+}
+
+// Uses the Knuth-Morris-Pratt prefix table for a linear scan of the remaining candidates.
+static bool search_dense(mm_region *r, size_t start, size_t end, wit_bytes needle,
+                         wit_option_u64 *out, mm_system_error *error) {
+  const uint8_t *first = memchr(r->base + start, needle.data[0], end - start - needle.size + 1);
+  if (!first) return true;
+  start = (size_t)(first - r->base);
+  size_t *prefix = needle.size <= SIZE_MAX / sizeof *prefix ? malloc(needle.size * sizeof *prefix) : NULL;
+  if (!prefix) return fail(error, ENOMEM);
+  prefix[0] = 0;
+  for (size_t i = 1; i < needle.size; ++i) {
+    prefix[i] = advance(needle, prefix, prefix[i - 1], needle.data[i]);
+  }
+  size_t matched = 0;
+  for (size_t i = start; i < end; ++i) {
+    matched = advance(needle, prefix, matched, r->base[i]);
+    if (matched == needle.size) {
+      *out = (wit_option_u64){true, i + 1 - needle.size};
+      break;
+    }
+  }
+  free(prefix);
+  return true;
+}
+
+static bool mm_region_find(wit_call *c, mm_region *r, uint64_t offset, uint64_t length, wit_bytes needle,
+                           wit_option_u64 *out, mm_system_error *error) {
+  if (needle.size == 1) return mm_region_find_byte(c, r, offset, length, needle.data[0], out, error);
+  if (!range(r, offset, length, PROT_READ, error)) return false;
+  if (!needle.size) {
+    *out = (wit_option_u64){true, offset};
+    return true;
+  }
+  *out = (wit_option_u64){0};
+  size_t last = needle.size - 1, checked = 0, end = offset + length;
+  for (size_t start = offset; needle.size <= end - start;) {
+    const uint8_t *hit = memchr(r->base + start + last, needle.data[last], end - start - last);
+    if (!hit) break;
+    size_t pos = (size_t)(hit - r->base) - last;
+    // Verify at most one needle beyond the number of bytes already skipped.
+    if (checked > pos - offset) return search_dense(r, pos, end, needle, out, error);
+    if (!memcmp(r->base + pos, needle.data, last)) {
+      *out = (wit_option_u64){true, pos};
+      break;
+    }
+    checked += needle.size;
+    start = pos + 1;
+  }
+  return true;
+}
+
 static bool pages(wit_call *c, mm_region *r, uint64_t offset, uint64_t length, mm_system_error *error) {
   if (!length || offset % mm_page_size(c)) return fail(error, EINVAL);
   return range(r, offset, length, 0, error);

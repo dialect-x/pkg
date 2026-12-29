@@ -6,22 +6,22 @@
 (import std/text)
 (import std/utf8)
 
-(fn/private count [(file t/resource--file)] (result/T i64/T t/record--system-error)
+(fn/private count [(file t/resource--file) (marker byte-array/T)] (result/T i64/T t/record--system-error)
   (let/* [
     (zero (i64/from-i32 0))
     (size (try/result (mm/mapping--file--size file)))]
     (if (i64/= size zero) (variant _ Ok zero)
       (let/* [
         (r (try/result (mm/mapping--file--map file zero size (variant _ case-private) (variant _ case-read))))
-        (found (mm/mapping--region--find-byte r zero size 10))]
+        (found (mm/mapping--region--find r zero size marker))]
         (do
           (t/drop--region r)
           (variant _ Ok (option/value-or (try/result found) size)))))))
 
-(fn/private line-size [(path text/T)] (result/T i64/T t/record--system-error)
+(fn/private before [(path text/T) (marker byte-array/T)] (result/T i64/T t/record--system-error)
   (let/* [
     (file (try/result (mm/mapping--open path (variant _ case-read-only))))
-    (answer (count file))]
+    (answer (count file marker))]
     (do (t/drop--file file) answer)))
 
 (fn/private write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
@@ -34,14 +34,18 @@
     (_ (variant _ Err ())))
     (do (t/drop--output-stream out) answer)))
 
-; Prints the byte count before the first LF without transferring the file to the guest.
+(fn/private locate [(path text/T) (marker byte-array/T)] (result/T unit/T unit/T)
+  (match (before path marker)
+    ((Ok n) (write (mm/stdout--get-stdout) (text/format n)))
+    ((Err e)
+      (do
+        (write (mm/stderr--get-stderr) (text/format (get e name) " " (get e message)))
+        (raise ())))))
+
+; Prints the byte count before a UTF-8 delimiter or the first LF by default.
 (fn run--run [] (result/T unit/T unit/T)
   (match (mm/environment--get-arguments)
-    ((:array _ path)
-      (match (line-size path)
-        ((Ok n) (write (mm/stdout--get-stdout) (text/format n)))
-        ((Err e)
-          (do
-            (write (mm/stderr--get-stderr) (text/format (get e name) " " (get e message)))
-            (raise ())))))
-    (_ (do (write (mm/stderr--get-stderr) "Usage: first-line FILE") (raise ())))))
+    ((:array _ path) (locate path (byte-array/literal 10)))
+    ((:array _ path marker)
+      (match (utf8/encode marker) ((Ok bytes) (locate path bytes)) (_ (raise ()))))
+    (_ (do (write (mm/stderr--get-stderr) "Usage: first-line FILE [DELIMITER]") (raise ())))))
