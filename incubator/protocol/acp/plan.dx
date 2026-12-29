@@ -1,0 +1,73 @@
+; @module
+; Encodes ACP v1 checklists and identified plans.
+; The caller negotiates plan support and owns the state for each session.
+
+(import turn)
+(import std/array)
+(import std/equal)
+(import std/json)
+(import std/jsonrpc)
+(import std/option)
+(import std/result)
+(import std/text)
+
+; Preserves the content and the protocol spellings of priority and status.
+(struct Entry [(content text/T) (priority text/T) (status text/T)]
+  :derive [equal/Eq json/Encode json/Decode])
+
+; Replaces the session checklist, replaces one identified plan or removes it.
+; Markdown carries the complete document and an optional absolute path.
+(enum Change
+  (Checklist (array/T Entry))
+  (Items text/T (array/T Entry))
+  (Markdown text/T text/T (option/T text/T))
+  (Remove text/T)
+  :derive [equal/Eq])
+
+(struct/private ListUpdate [(sessionUpdate text/T) (entries (array/T Entry))] :derive [json/Encode])
+(struct/private Items [(type text/T) (planId text/T) (entries (array/T Entry))] :derive [json/Encode])
+(struct/private Document [(type text/T) (planId text/T) (content text/T)
+  (path (option/T text/T) :json/optional)] :derive [json/Encode])
+(struct/private Update [(sessionUpdate text/T) (plan json/T)] :derive [json/Encode])
+(struct/private Removal [(sessionUpdate text/T) (planId text/T)] :derive [json/Encode])
+
+(fn/private encode [(change Change)] json/T
+  (match change
+    ((Checklist entries) (json/of (new ListUpdate "plan" entries)))
+    ((Items id entries)
+      (json/of (new Update "plan_update" (json/of (new Items "items" id entries)))))
+    ((Markdown id content path)
+      (json/of (new Update "plan_update" (json/of (new Document "markdown" id content path)))))
+    ((Remove id) (json/of (new Removal "plan_removed" id)))))
+
+(fn/private entries [(v json/T)] (result/T (array/T Entry) json/DecodeError)
+  (json/decode-field v "entries" json/decode))
+
+(fn/private identified [(v json/T)] (result/T Change json/DecodeError)
+  (let id (try/result (json/decode-field v "planId" json/decode-text))
+    (match (try/result (json/decode-field v "type" json/decode-text))
+      ("items" (variant _ Ok (variant _ Items id (try/result (entries v)))))
+      ("markdown"
+        (variant _ Ok (variant _ Markdown id
+          (try/result (json/decode-field v "content" json/decode-text))
+          (try/result (json/decode-field-or-else v "path"
+            (json/decode-nullable json/decode-text) (lambda [] (variant _ None)))))))
+      (_ (raise (variant _ Validation "unknown ACP plan type"))))))
+
+(fn/private decode [(v json/T)] (result/T Change json/DecodeError)
+  (match (try/result (json/decode-field v "sessionUpdate" json/decode-text))
+    ("plan" (variant _ Ok (variant _ Checklist (try/result (entries v)))))
+    ("plan_update" (json/decode-field v "plan" identified))
+    ("plan_removed"
+      (variant _ Ok (variant _ Remove (try/result (json/decode-field v "planId" json/decode-text)))))
+    (_ (raise (variant _ Validation "unknown ACP plan update")))))
+
+; Omits an absent Markdown path.
+(impl json/Encode Change (encode encode))
+; Accepts an omitted or null Markdown path.
+(impl json/Decode Change (decode decode))
+
+; Builds a session/update notification. Send only Checklist to a client
+; that has not advertised the plan capability.
+(fn notify [(session text/T) (change Change)] jsonrpc/Request
+  (turn/update session change))

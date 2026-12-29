@@ -1,2 +1,2 @@
 ; Provides ACP sessions, configuration, commands, usage, prompt turns and permission replies.
-(library "acp" (expose turn listing metadata permission session available usage config))
+(library "acp" (expose turn listing metadata permission session available usage config plan))

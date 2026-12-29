@@ -87,6 +87,37 @@ The notification has no request ID.
 The agent completes the original prompt with a `Done` value.
 Unknown stop reasons fail decoding.
 
+## Publish a plan
+
+Use `plan` for [ACP v1 plan updates](https://agentclientprotocol.com/protocol/v1/agent-plan).
+Decode the `update` field of a `session/update` notification as a `plan/Change`.
+A `Checklist` replaces the session checklist.
+Send only this form unless the client advertised the `plan` capability at initialization.
+
+```dx
+(import plan)
+(import std/array)
+(import std/json)
+(import std/jsonrpc)
+
+(test "an empty checklist clears the previous steps"
+  (let change (variant plan/Change Checklist (array/literal _))
+    (and
+      (jsonrpc/is-notification (plan/notify "s" change))
+      (match ((json/decode plan/Change) (json/of change))
+        ((Ok (Checklist (:array))) true)
+        (_ false)))))
+```
+
+With the capability, use `Items` for a checklist with an ID or `Markdown` for a document.
+Each replaces the entire plan with that ID in that session, even when its type changes.
+Pass the complete Markdown text and optionally an absolute file path.
+The codec treats the path as data. It never opens a file.
+`Remove` drops one ID. Ignore a removal for an unknown ID.
+
+The caller supplies entry priorities (`high`, `medium`, `low`) and statuses
+(`pending`, `in_progress`, `completed`). The codec preserves these strings.
+
 ## Advertise commands
 
 Use `available` for the [ACP v1 command menu](https://agentclientprotocol.com/protocol/v1/slash-commands).
