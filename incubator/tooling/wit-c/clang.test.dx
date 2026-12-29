@@ -48,6 +48,28 @@
         "  %type: func();\n}\n")))
       (_ false))))
 
+(test "Clang imports only explicitly mapped integer typedefs without exposing C names"
+  (let/* [
+    (read (function "read" "Offset" (array/literal text/T "Size")))
+    (result (text/replace read "'spelling':'Offset'" "'spelling':'Offset','preciseIdentifier':'c:@T@Offset'"))
+    (input (text/replace result "'preciseIdentifier':''" "'preciseIdentifier':'c:api.h@T@Size'"))
+    (types ((map/create text/T text/T)))
+    (names (array/literal text/T "read"))
+    (run (lambda [(symbols text/T)]
+      (clang/interface (graph symbols) "demo:math/api@1.0.0" "api" names :integers types)))]
+    (and
+      (result/is-err (run input))
+      (do (map/put types "s64" "Offset") (result/is-err (run input)))
+      (do
+        (map/put types "u64" "Size")
+        (match (run input)
+          ((Ok s) (text/= s "package %demo:%math@1.0.0;\n\ninterface %api {\n  %read: func(a0: u64) -> s64;\n}\n"))
+          (_ false)))
+      (result/is-err (run result))
+      (result/is-err (run (text/replace input "c:@T@Offset" "c:@S@Offset")))
+      (result/is-err (run (text/replace input "c:api.h@T@Size" "c:@T@Other")))
+      (do (map/put types "s32" "Missing") (result/is-err (run input))))))
+
 (test "Clang pointer choices start at the result and collapse only a complete byte span"
   (let symbols (function "lookup" "const char *"
     (array/literal text/T "const char *" "int32_t" "const uint8_t *" "size_t" "unsigned int"))

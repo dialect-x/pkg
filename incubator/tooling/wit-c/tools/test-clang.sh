@@ -27,12 +27,15 @@ generate_sqlite() {
   dx run "$root/main.dx" --struct sqlite3_connection=sqlite3 "$@"
 }
 extract "$include/sqlite3.h" > sqlite.json
-generate_sqlite --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
+integers=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64)
+generate_sqlite "${integers[@]}" --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string \
   'stmt-readonly=borrow<stmt>' 'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
   'bind-parameter-index=borrow<stmt>,string' 'sql=option<string>,borrow<stmt>' \
-  'bind-int=borrow<stmt>' 'step=borrow<stmt>' 'column-int=borrow<stmt>' \
+  'bind-int=borrow<stmt>' 'bind-int64=borrow<stmt>' 'bind-zeroblob64=borrow<stmt>' \
+  'step=borrow<stmt>' 'column-int=borrow<stmt>' 'column-int64=borrow<stmt>' \
+  'last-insert-rowid=borrow<connection>' 'set-last-insert-rowid=borrow<connection>' \
   'errcode=borrow<connection>' 'errmsg=string,borrow<connection>' \
   'db-readonly=borrow<connection>,string' 'get-autocommit=borrow<connection>' < sqlite.json > sqlite/api.wit
 cat > sqlite/database.wit <<'WIT'
@@ -44,7 +47,7 @@ interface database {
 }
 WIT
 wasm-tools component wit sqlite --json > api.json
-generate_sqlite --direct "$id" sqlite3 < api.json > api.h
+generate_sqlite "${integers[@]}" --direct "$id" sqlite3 < api.json > api.h
 generate_sqlite "$factory" db "$id=sqlite3" < api.json > database.h
 cat > lib.dx <<'DX'
 ; Builds the generated SQLite client.
@@ -77,6 +80,7 @@ int sample_add(int a, int b);
 int sample_inspect(const char value[static 16]);
 int sample_print(const char *format, ...);
 typedef int sample_value;
+sample_value sample_echo(sample_value value);
 int sample_change(sample_value *out);
 struct Node;
 typedef struct Node Handle;
@@ -97,6 +101,9 @@ reject() {
   test ! -s "$stem.wit"
   grep -Eq "$reason" "$stem.err"
 }
+reject integer-syntax 'Expected --integer' --integer s32 --direct "$id" sqlite3 < api.json
+reject duplicate-integer 'Duplicate C integer mapping' --integer s32=A --integer s32=B --direct "$id" sqlite3 < api.json
+reject missing-integer 'Unsupported C type sample_value' --from-clang demo:sample/api@1.0.0 sample echo < sample.json
 reject inspect 'Array parameters' --from-clang demo:sample/api@1.0.0 sample add inspect=string < sample.json
 reject print 'Variadic functions' --from-clang demo:sample/api@1.0.0 sample add print=string < sample.json
 reject numeric 'Unsupported C type' --from-clang demo:sample/api@1.0.0 sample 'change=borrow<value>' < sample.json
@@ -128,9 +135,29 @@ static void sample_drop_node(Handle *value) { (void)value; }
 static void sample_drop_info(struct Info *value) { (void)value; }
 C
 check_header() {
-  "${CC:-cc}" -std=c11 -fsyntax-only -I"$root/native" -isystem "$sdk/include" "$1"
+  "${CC:-cc}" -std=c11 -fsyntax-only -I"$root/native" -isystem "$sdk/include" "$@"
 }
 check_header matching.c
+
+# Keep the function declaration consistent with the typedef even when the range is wrong.
+integer=(--integer s32=sample_value)
+dx run "$root/main.dx" "${integer[@]}" --from-clang demo:sample/api@1.0.0 sample echo < sample.json > value.wit
+wasm-tools component wit value.wit --json |
+  dx run "$root/main.dx" "${integer[@]}" --direct demo:sample/api@1.0.0 sample > value.h
+cat > echo.c <<'C'
+#include <stdint.h>
+typedef ITEM sample_value;
+sample_value sample_echo(sample_value value);
+#include "value.h"
+C
+check_header -DITEM=int32_t echo.c
+for type in uint32_t int16_t int64_t double _Bool 'void *'; do
+  if check_header "-DITEM=$type" echo.c 2>| range.err; then
+    echo "Unexpectedly accepted $type for s32" >&2
+    exit 1
+  fi
+  grep -Fq 'Expected sample_value to match s32' range.err
+done
 cat > wrong.c <<'C'
 struct sample_other;
 struct Node;

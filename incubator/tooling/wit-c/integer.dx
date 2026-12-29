@@ -1,0 +1,71 @@
+(import definition :as def)
+(import std/array)
+(import std/map)
+(import std/option)
+(import std/result)
+(import std/set)
+(import std/text)
+
+; Tracks the explicit integer typedefs that a single interface uses.
+(struct T [(types (map/T text/T text/T)) (names (map/T text/T text/T)) (used (set/T text/T))])
+
+(fn/private kinds [] (array/T text/T)
+  (array/literal text/T "s8" "u8" "s16" "u16" "s32" "u32" "s64" "u64"))
+
+; Validates the WIT integer names and builds a reverse index for C declarations.
+(fn create [(options (option/T (map/T text/T text/T)))] (result/T T text/T)
+  (let/* [
+    (types (option/value-or options ((map/create text/T text/T))))
+    (names ((map/create text/T text/T)))
+    (_ (try/result (array/try-for-each (kinds) (lambda [kind]
+      (match (map/get types kind)
+        ((None) (variant _ Ok ()))
+        ((Some name)
+          (if (! (def/c-symbol name)) (raise (text/format "Invalid C integer typedef " name))
+            (if (map/contains names name) (raise (text/format "Duplicate C integer typedef " name))
+              (do (map/put names name kind) (variant _ Ok ()))))))))))]
+    (if (= (map/size types) (map/size names))
+      (variant _ Ok (new T types names ((set/create text/T))))
+      (raise "Expected a WIT integer type"))))
+
+; Selects the WIT integer for a C typedef used in a Clang signature.
+(fn of-c [(aliases T) (name text/T)] (option/T text/T)
+  (match (map/get (get aliases names) name)
+    ((Some kind) (do (set/insert (get aliases used) kind) (variant _ Some kind)))
+    (_ (variant _ None))))
+
+; Replaces only the native type in a direct function prototype.
+(fn of-wit [(aliases T) (t def/Type)] def/Type
+  (match t
+    ((Scalar kind _)
+      (match (map/get (get aliases types) kind)
+        ((Some name) (do (set/insert (get aliases used) kind) (variant _ Scalar kind name)))
+        (_ t)))
+    (_ t)))
+
+; Requires each mapping to occur in a selected signature.
+(fn check [(aliases T)] (result/T unit/T text/T)
+  (if (= (set/size (get aliases used)) (map/size (get aliases types)))
+    (variant _ Ok ()) (raise "Unused C integer mapping")))
+
+(fn/private limits [(kind text/T) (name text/T)] text/T
+  (let/* [
+    (signed (text/starts-with kind "s"))
+    (bits (text/slice-code-units kind 1 (text/code-unit-length kind)))
+    (arm (lambda [(c text/T) (macro text/T)]
+      (let base (if (text/= c "char") "SCHAR" macro)
+        (if signed
+          (text/format "  signed " c " *: " base "_MIN == INT" bits "_MIN && " base "_MAX == INT" bits "_MAX,\n")
+          (text/format "  unsigned " c " *: U" macro "_MAX == UINT" bits "_MAX,\n")))))]
+    (text/format "_Static_assert(_Generic((" name " *)0,\n"
+      (arm "char" "CHAR") (arm "short" "SHRT") (arm "int" "INT") (arm "long" "LONG") (arm "long long" "LLONG")
+      "  default: 0), \"Expected " name " to match " kind "\");\n")))
+
+; Checks the range of each selected C integer independently of the function prototype.
+(fn assertions [(aliases T)] text/T
+  (if (= (map/size (get aliases types)) 0) ""
+    (text/format "#include <limits.h>\n"
+      (text/join (array/map (kinds) (lambda [kind]
+        (match (map/get (get aliases types) kind)
+          ((Some name) (limits kind name))
+          (_ "")))) "") "\n")))

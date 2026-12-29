@@ -42,6 +42,59 @@
           (! (text/contains h "static bool exports_demo_sample_api_put"))))
       (_ false))))
 
+(test "integer typedefs affect direct prototypes and keep typed callbacks and converters unchanged"
+  (let/* [
+    (input (document "{'name':'count','kind':{'type':'s64'}}" "'count':0" (text/format
+      "'count-bytes':{'kind':'freestanding','params':[{'name':'n','type':'u64'}],'result':0},"
+      (read-call "'s64'"))))
+    (types ((map/create text/T text/T)))
+    (direct ((map/create text/T text/T)))
+    (_ (map/put types "s64" "Offset"))
+    (_ (map/put types "u64" "Size"))
+    (_ (map/put direct "count-bytes" "measure"))]
+    (match (binding/header input "demo:sample/api@1.0.0" "api" :direct direct :integers types)
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&measure, Offset (*)(Size)")
+          (text/contains h "Offset (*const wcb_target_api_count_bytes)(Size) = &measure;")
+          (text/contains h "static int64_t api_read_all(wit_call *c);")
+          (text/contains h "uint64_t a0 = wit_read_u64(c, &args[0]);")
+          (text/contains h "return wit_write_s64(out);")
+          (text/contains h "signed long long *: LLONG_MIN == INT64_MIN && LLONG_MAX == INT64_MAX")
+          (text/contains h "unsigned long *: ULONG_MAX == UINT64_MAX")))
+      (_ false))))
+
+(fn/private integer-error [(types (map/T text/T text/T)) (reason text/T)] bool/T
+  (let input (document "" "" (read-call "'s64'"))
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "api" :integers types)
+      ((Err e) (text/contains e reason))
+      (_ false))))
+
+(test "integer mappings require a distinct C identifier and a direct WIT integer"
+  (let/* [
+    (input (document "" "" (read-call "'s64'")))
+    (id "demo:sample/api@1.0.0")
+    (types ((map/create text/T text/T)))
+    (_ (map/put types "s64" "Offset"))]
+    (and
+      (result/is-err (binding/header input id "api" :integers types))
+      (result/is-err (binding/direct-header (document "" "" (read-call "'f64'")) id "api" :integers types))
+      (do
+        (map/put types "u32" "Offset")
+        (integer-error types "Duplicate C integer typedef Offset"))
+      (array/all (array/literal text/T "" "1type" "int *" "x;" "wit_bad" "wcb_bad")
+        (lambda [name]
+          (let bad ((map/create text/T text/T))
+            (do
+              (map/put bad "s64" name)
+              (integer-error bad "Invalid C integer typedef")))))
+      (array/all (array/literal text/T "char" "bool" "u128" "f64")
+        (lambda [kind]
+          (let bad ((map/create text/T text/T))
+            (do
+              (map/put bad kind "NotAnInteger")
+              (integer-error bad "Expected a WIT integer type"))))))))
+
 (test "direct character bindings keep Unicode conversion distinct from u32"
   (let input (document "" ""
     "'first':{'kind':'freestanding','params':[{'name':'letter','type':'char'}],'result':'char'}")

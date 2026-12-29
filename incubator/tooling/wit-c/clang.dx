@@ -1,4 +1,5 @@
 (import definition :as def)
+(import integer)
 (import std/array)
 (import std/iter)
 (import std/json)
@@ -28,8 +29,23 @@
       (_ (raise "Missing C declaration spelling"))))))
     (variant _ Ok (text/trim (text/join pieces "")))))
 
-; Requires a caller decision for each borrowed pointer, in C declaration order.
-(fn/private scalar [(name text/T) (choices (iter/T text/T))] (result/T text/T text/T)
+(struct/private Selection [(prefix text/T) (resources (vector/T text/T)) (choices (iter/T text/T))
+  (structs (map/T text/T text/T)) (by-tag (map/T text/T text/T)) (aliases (map/T text/T (option/T json/T)))
+  (integers integer/T)])
+
+(fn/private type-id [(f json/T)] text/T
+  (match (field f "kind")
+    ((String "typeIdentifier") (match (field f "preciseIdentifier") ((String s) s) (_ "")))
+    (_ "")))
+
+; Clang can put a header name before the typedef marker in a C identifier.
+(fn/private typedef [(parts (array/T json/T)) (name text/T)] bool/T
+  (let suffix (text/format "@T@" name)
+    (array/any parts (lambda [f]
+      (let id (type-id f) (and (text/starts-with id "c:") (text/ends-with id suffix)))))))
+
+; Accepts an explicit integer mapping only for a named C typedef.
+(fn/private scalar [(name text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
   (match name
     ((:or "bool" "_Bool") (variant _ Ok "bool"))
     ("int8_t" (variant _ Ok "s8"))
@@ -43,16 +59,16 @@
     ("float" (variant _ Ok "f32"))
     ("double" (variant _ Ok "f64"))
     ("const char *"
-      (match (iter/next choices)
+      (match (iter/next (get p choices))
         ((Some (:as (:or "string" "option<string>") t)) (variant _ Ok t))
         (_ (raise "Select string or option<string> for each borrowed const char *"))))
-    (_ (raise (text/format "Unsupported C type " name)))))
-
-(struct/private Pointers [(prefix text/T) (resources (vector/T text/T)) (choices (iter/T text/T))
-  (structs (map/T text/T text/T)) (by-tag (map/T text/T text/T)) (aliases (map/T text/T (option/T json/T)))])
+    (_
+      (match (integer/of-c (get p integers) name)
+        ((Some kind) :when (typedef parts name) (variant _ Ok kind))
+        (_ (raise (text/format "Unsupported C type " name)))))))
 
 ; Uses the generated resource name after resolving a native struct tag.
-(fn/private borrowed [(key text/T) (raw text/T) (p Pointers)] (result/T text/T text/T)
+(fn/private borrowed [(key text/T) (raw text/T) (p Selection)] (result/T text/T text/T)
   (let/* [
     (first (text/code-unit-length (get p prefix)))
     (name (text/replace (text/slice-code-units key first (text/code-unit-length key)) "_" "-"))
@@ -69,15 +85,11 @@
 
 (fn/private tagged [(parts (array/T json/T)) (tag text/T)] bool/T
   (let id (text/format "c:@S@" tag)
-    (array/any parts (lambda [f]
-      (match (field f "kind")
-        ((String "typeIdentifier")
-          (match (field f "preciseIdentifier") ((String s) (text/= s id)) (_ false)))
-        (_ false))))))
+    (array/any parts (lambda [f] (text/= (type-id f) id)))))
 
 ; Clang gives a const-qualified alias the same struct identifier as an unqualified one.
 ; Follow a differently named typedef only for a mapped tag and an exact declaration.
-(fn/private alias-tag [(p Pointers) (name text/T)] (result/T text/T text/T)
+(fn/private alias-tag [(p Selection) (name text/T)] (result/T text/T text/T)
   (match (map/get (get p aliases) name)
     ((None) (variant _ Ok name))
     ((Some (None)) (raise (text/format "Duplicate C typedef " name)))
@@ -93,9 +105,9 @@
           (_ (raise (text/format "Unsupported C type " name " *"))))))))
 
 ; Resolves the tag before taking a borrow so the diagnostic keeps the original C spelling.
-(fn/private input-type [(raw text/T) (parts (array/T json/T)) (p Pointers)] (result/T text/T text/T)
+(fn/private input-type [(raw text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
   (if (or (! (text/ends-with raw " *")) (text/= raw "const char *"))
-    (scalar raw (get p choices))
+    (scalar raw parts p)
     (let/* [
       (base (text/slice-code-units raw 0 (- (text/code-unit-length raw) 2)))
       (tag (if (text/starts-with base "struct ") (text/slice-code-units base 7 (text/code-unit-length base))
@@ -106,7 +118,7 @@
         (borrowed key raw p)
         (raise (text/format "Unsupported C type " raw))))))
 
-(fn/private parameters [(args (array/T json/T)) (at i32/T) (p Pointers) (out (vector/T text/T))]
+(fn/private parameters [(args (array/T json/T)) (at i32/T) (p Selection) (out (vector/T text/T))]
   (result/T text/T text/T)
   (if (= at (array/length args)) (variant _ Ok (text/join (array/of-vector out) ", "))
     (let/* [
@@ -124,7 +136,7 @@
         (vector/push out (text/format "a" (vector/length out) ": " t))
         (parameters args (+ at (if bytes 2 1)) p out)))))
 
-(fn/private signature [(symbol json/T) (p Pointers)] (result/T text/T text/T)
+(fn/private signature [(symbol json/T) (p Selection)] (result/T text/T text/T)
   (let/* [
     (parts (try/result (fragments symbol "declarationFragments")))
     (decl (try/result (spelling parts)))
@@ -132,8 +144,9 @@
     (_ (if (text/contains decl "...") (raise "Variadic functions need a C wrapper") ()))
     (_ (if (text/contains decl "[") (raise "Array parameters need a C wrapper") ()))
     (sig (field symbol "functionSignature"))
-    (ret (try/result (spelling (try/result (fragments sig "returns")))))
-    (result (if (text/= ret "void") "" (text/format " -> " (try/result (scalar ret (get p choices))))))
+    (returns (try/result (fragments sig "returns")))
+    (ret (try/result (spelling returns)))
+    (result (if (text/= ret "void") "" (text/format " -> " (try/result (scalar ret returns p)))))
     (args (match (json/field sig "parameters")
       ((Some (Array items)) items)
       ((None) (array/literal json/T))
@@ -162,7 +175,7 @@
       (variant _ Ok table))))
 
 (fn/private declarations [(graph json/T) (prefix text/T) (names (array/T text/T))
-  (structs (map/T text/T text/T))] (result/T text/T text/T)
+  (structs (map/T text/T text/T)) (integers integer/T)] (result/T text/T text/T)
   (let/* [
     (aliases ((map/create text/T (option/T json/T))))
     (table (try/result (functions graph aliases)))
@@ -188,9 +201,11 @@
           ((Some (None)) (raise (text/format "Duplicate C function " symbol)))
           (_ (raise (text/format "Missing C function " symbol)))))
         (_ (map/put table symbol (variant _ None)))
-        (body (try/result (signature entry (new Pointers stem resources (iter/of-array choices) structs by-tag aliases))
+        (selection (new Selection stem resources (iter/of-array choices) structs by-tag aliases integers))
+        (body (try/result (signature entry selection)
           :map-error (lambda [reason] (text/format symbol ": " reason))))]
         (variant _ Ok (text/format "  %" name ": " body ";\n")))))))
+    (_ (try/result (integer/check integers)))
     (used (array/of-vector resources))
     (_ (try/result (def/check-structs structs (array/map used (lambda [s] (text/format stem (def/ident s)))))))
     (handles (try/result (array/try-map used (lambda [name]
@@ -204,15 +219,18 @@
 ; A suffix such as `=option<string>,borrow<stmt>` declares borrowed pointer types in return-then-argument order.
 ; Each `borrow<name>` argument declares one resource for the corresponding native struct pointer.
 ; @param structs Maps prefixed resource names to C struct tags, including tags used through a plain typedef.
+; @param integers Maps WIT integer types to C typedefs checked by the generated header.
 (fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
-  (structs (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (structs (option/T (map/T text/T text/T)) :optional)
+  (integers (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (_ (try/result (def/check-prefix prefix)))
     (_ (if (= (array/length names) 0) (raise "Select one or more C functions") ()))
     (path (match (wit-id/parse id)
       ((Some value) (get value path))
       (_ (raise "Expected namespace:package/interface@version"))))
-    (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T))))))]
+    (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T)))
+      (try/result (integer/create integers)))))]
     (match (text/split-once path "/")
       ((Some [pkg name])
         (let version (text/slice id (text/code-unit-length path) (text/code-unit-length id))
