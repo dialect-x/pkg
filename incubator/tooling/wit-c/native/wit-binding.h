@@ -108,7 +108,25 @@ const char *wit_read_c_string(wit_call *, const wit_val *);
 // Copies a borrowed C result and traps on NULL or malformed UTF-8.
 wit_val wit_write_c_string(wit_call *, const char *);
 
-// Declares conversions for scalars, borrowed strings and byte slices with their optional types.
+// Represents an optional UTF-8 slice.
+typedef struct { bool present; wit_string value; } wit_option_string;
+
+// Represents an optional byte slice.
+typedef struct { bool present; wit_bytes value; } wit_option_bytes;
+
+// Borrows UTF-8 bytes from a WIT string.
+wit_string wit_read_string(wit_call *, const wit_val *);
+
+// Packs a WIT byte list into temporary call storage.
+wit_bytes wit_read_bytes(wit_call *, const wit_val *);
+
+// Validates and copies a UTF-8 slice including embedded NULs.
+wit_val wit_write_string(wit_call *, wit_string);
+
+// Copies a byte slice after checking its pointer and length.
+wit_val wit_write_bytes(wit_call *, wit_bytes);
+
+// Declares conversions for scalars that can always be returned.
 #define WIT_CONVERSIONS(name, type) \
   typedef struct { bool present; type value; } wit_option_##name; \
   type wit_read_##name(wit_call *, const wit_val *); \
@@ -125,8 +143,6 @@ WIT_CONVERSIONS(s64, int64_t);
 WIT_CONVERSIONS(u64, uint64_t);
 WIT_CONVERSIONS(f32, float);
 WIT_CONVERSIONS(f64, double);
-WIT_CONVERSIONS(string, wit_string);
-WIT_CONVERSIONS(bytes, wit_bytes);
 #undef WIT_CONVERSIONS
 
 #endif

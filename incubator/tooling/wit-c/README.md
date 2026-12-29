@@ -231,13 +231,20 @@ Register all providers with the same host so their resource types stay distinct.
 
 ## Manage ownership
 
+When upgrading the generator or native runtime, regenerate the headers from the same revision.
+The internal writers for strings and bytes now take the current `wit_call` to report conversion errors.
+Provider callback signatures stay the same.
+
 - A `wit_string` borrows UTF-8 bytes with an explicit size.
   An embedded NUL is data.
   A `wit_bytes` borrows a byte list with the same lifetime.
   A list borrows an array of typed elements for the same call.
   Copy inputs that must survive the callback, including any nested slices.
   Use `wit_terminate` for a C string parameter and handle a null return for embedded NUL or allocation failure.
-  Use `wit_valid_text` to validate native UTF-8 before returning a WIT string.
+  The generated binding checks each returned string for UTF-8, including text after an embedded NUL.
+  A nonempty string or byte list needs a non-null pointer.
+  Invalid results trap before the component receives them.
+  Call `wit_valid_text` inside a callback to report malformed native data as a typed WIT error instead.
 - Keep returned strings, lists and their elements valid until the binding copies them after the callback returns.
   Borrow stable native data, use `wit_copy` for a temporary string or allocate call storage with `wit_alloc`.
   A pointer to a local array expires too soon.

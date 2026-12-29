@@ -23,7 +23,7 @@
 (fn/private write [(p text/T) (t def/Type) (v text/T)] text/T
   (match t
     ((Unit) "wit_unit()")
-    ((Scalar (:as (:or "char" "c_string") name) _) (text/format "wit_write_" name "(c, " v ")"))
+    ((Scalar (:as (:or "char" "c_string" "string" "bytes") name) _) (text/format "wit_write_" name "(c, " v ")"))
     ((Scalar name _) (text/format "wit_write_" name "(" v ")"))
     ((Named name _) (text/format "wcb_write_" p "_" name "(c, " v ")"))
     ((Resource _ i _) (text/format "wit_own(c, " i ", " v ")"))))

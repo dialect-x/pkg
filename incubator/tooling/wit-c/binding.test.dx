@@ -204,6 +204,7 @@
           (text/contains h "typedef wit_option_bytes demo_block;")
           (text/contains h "bool present; demo_block value; } demo_option_block;")
           (text/contains h "wit_read_bytes(c, item)")
+          (text/contains h "v.present ? wit_write_bytes(c, v.value) : wit_unit()")
           (text/contains h "wcb_write_demo_block(c, v.value)")))
       (_ false))))
 
@@ -252,7 +253,7 @@
           (text/contains h "demo_row *demo_new_row(wit_call *c, uint32_t arg_id)")
           (text/contains h "bool demo_new_table(wit_call *c, demo_table **out, wit_string *error)")
           (text/contains h "wit_result(true, wit_own(c, 1, out))")
-          (text/contains h "wit_result(false, wit_write_string(error))")
+          (text/contains h "wit_result(false, wit_write_string(c, error))")
           (match (binding/functions source "demo:sample/api@1.0.0")
             ((Ok (:array "[constructor]row" "[constructor]table")) true)
             (_ false))))

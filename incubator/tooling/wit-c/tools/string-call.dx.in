@@ -1,8 +1,10 @@
 (import incoming :as host)
+(import std/byte-array)
+(import std/equal)
 (import std/result)
 (import std/text)
 
-; Checks a direct C string beside a length-delimited provider input.
+; Checks direct C strings and length-delimited provider inputs and results.
 (fn run--run [] (result/T unit/T unit/T)
   (match (host/environment--get-arguments)
     ((:array _ "success")
@@ -10,8 +12,15 @@
         (text/= (host/path--name "root/notes/🍋.txt") "🍋.txt")
         (text/= (host/path--name "dir/") "")
         (text/= (host/path--name "") "")
-        (= (host/path--length "a\u0000🍋") 6))
+        (= (host/path--length "a\u0000🍋") 6)
+        (match (host/path--piece 0) ((Ok "a\u0000b") true) (_ false))
+        (match (host/path--piece 1) ((Err b) (equal/same b (byte-array/literal 0 255 128))) (_ false))
+        (match (host/path--piece 2) ((Ok "") true) (_ false))
+        (match (host/path--piece 3) ((Err b) (= (byte-array/length b) 0)) (_ false)))
         (variant _ Ok ()) (raise ())))
     ((:array _ "nul") (do (host/path--name "stop\u0000here") (raise ())))
+    ((:array _ "invalid-text") (do (host/path--piece 4) (raise ())))
+    ((:array _ "null-text") (do (host/path--piece 5) (raise ())))
+    ((:array _ "null-bytes") (do (host/path--piece 6) (raise ())))
     ((:array _ input) (do (host/path--name input) (raise ())))
     (_ (raise ()))))
