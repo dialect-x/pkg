@@ -5,9 +5,9 @@ The host registers only the requested WIT interfaces alongside WASI.
 Native providers run with the process's permissions.
 Use trusted components and inputs.
 
-Use dX v0.21.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Use dX v0.22.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
 For SQLite, install development headers and a library at version 3.37 or later.
-The examples run on Apple Silicon macOS and Linux ARM64.
+The examples run on Apple Silicon macOS, Linux ARM64 and Linux amd64.
 
 ## Run both providers
 

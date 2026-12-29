@@ -16,7 +16,7 @@ Run trusted guests because the provider opens files with the host process's perm
 
 ## Count bytes before the first newline
 
-Use dX v0.21.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with WASI and component support.
+Use dX v0.22.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with WASI and component support.
 Run these commands from the collection root.
 
 ```sh

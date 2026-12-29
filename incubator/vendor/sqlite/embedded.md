@@ -12,7 +12,7 @@ The guest has the SQL capabilities of the supplied connection, including any fil
 
 ## Try the package
 
-With dX v0.21.0, a C11 compiler, the SQLite development files and the Wasmtime C API, run these commands from the collection root.
+With dX v0.22.0, a C11 compiler, the SQLite development files and the Wasmtime C API, run these commands from the collection root.
 The [integration checks](host-check.dx) use SQLite 3.35 or later for [RETURNING](https://www.sqlite.org/lang_returning.html).
 They run against an in-memory database.
 

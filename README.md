@@ -7,7 +7,7 @@ The containing directory is the path you give `dx fetch`.
 ## Find a package
 
 Use the current dX release to test the [stable packages](stable) together.
-This collection was checked with [dX v0.21.0](https://github.com/dialect-x/dx/releases/tag/v0.21.0).
+This collection was checked with [dX v0.22.0](https://github.com/dialect-x/dx/releases/tag/v0.22.0).
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -281,8 +281,30 @@ dx deps --compare-lock dx.lock --candidate "$transfer/color.lock"
 After reviewing the proposal, use the [receiver's previous lock](https://github.com/dialect-x/dx/blob/v0.21.0/docs/guide/package-updates.md#send-only-new-snapshots) to skip the two snapshots it already has.
 
 ```sh
-dx fetch --accept-lock "$transfer/color.lock" &&
-  dx fetch --locked --export "$transfer/update" --since-lock "$transfer/panels/dx.lock"
+dx fetch --accept-lock "$transfer/color.lock"
+```
+
+With [dX v0.22.0](https://github.com/dialect-x/dx/releases/tag/v0.22.0) or later, you can [estimate the transfer](https://github.com/dialect-x/dx/blob/v0.22.0/docs/spec/dependencies.md#planning-a-snapshot-transfer) before copying anything.
+Compare a shipment for both projects with an update for the receiver.
+
+```sh
+dx fetch --locked --plan . "$transfer/panels"
+dx fetch --locked --plan --since-lock "$transfer/panels/dx.lock"
+```
+
+The first report counts Layout and Frame twice under `requested` and once each under `transfer`.
+The second report leaves just Color to send.
+
+| Selection | Snapshots | Files | Source bytes |
+| --- | ---: | ---: | ---: |
+| Both projects requested | 5 | 23 | 43,989 |
+| Both projects together | 3 | 13 | 24,467 |
+| Update only | 1 | 3 | 4,945 |
+
+Export the update from the sending project.
+
+```sh
+dx fetch --locked --export "$transfer/update" --since-lock "$transfer/panels/dx.lock"
 ```
 
 The command lists all three packages and copies just the Color snapshot.
@@ -298,7 +320,26 @@ cp lib.dx dx.lock color.test.dx "$transfer/panels/" &&
   ) && cmp dx.lock "$transfer/panels/dx.lock"
 ```
 
-If the receiver no longer has one of the earlier snapshots, send a [full export](#move-the-reviewed-packages-offline) without `--since-lock`.
+### Restore a clean project from two transfers
+
+With dX v0.22.0 or later, you can [restore from both directories](https://github.com/dialect-x/dx/blob/v0.22.0/docs/spec/dependencies.md#restoring-snapshots-without-git) on a new machine.
+Copy just the project files and let the lock select the snapshots.
+
+```sh
+mkdir "$transfer/fresh" &&
+  cp lib.dx dx.lock panels.test.dx color.test.dx "$transfer/fresh/" &&
+  (
+    cd "$transfer/fresh" &&
+      dx fetch --locked --from ../offline --from ../delivered &&
+      dx test panels.test.dx color.test.dx
+  ) && cmp dx.lock "$transfer/fresh/dx.lock"
+```
+
+The two tests should pass and the lock should stay unchanged.
+The first directory supplies Layout and Frame.
+The second supplies Color.
+A damaged snapshot in the first directory stops the restore even when the second contains a valid copy.
+If the receiver has lost both its cache and the original export, send a [full export](#move-the-reviewed-packages-offline) without `--since-lock`.
 
 ## Test the collection
 

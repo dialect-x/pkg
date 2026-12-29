@@ -7,7 +7,7 @@ The [runtime](native/wit.h) keeps those pointers on the host and runs the resour
 
 ## Run the example
 
-Use dX v0.21.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Use dX v0.22.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
 Run these commands from the collection root.
 
 ```sh

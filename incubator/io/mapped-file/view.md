@@ -172,7 +172,7 @@ A nonempty file must fit in the available virtual address space.
 
 ## Run the checks
 
-With dX v0.21.0, a C11 compiler and the Wasmtime 48 C API, run these commands from the collection root.
+With dX v0.22.0, a C11 compiler and the Wasmtime 48 C API, run these commands from the collection root.
 
 ```sh
 dx test incubator/io/mapped-file
