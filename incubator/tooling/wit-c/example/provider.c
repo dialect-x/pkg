@@ -26,6 +26,10 @@ static buf_snapshot *buf_copy(wit_call *call, wit_bytes input) {
   return s;
 }
 
+static buf_snapshot *buf_new_snapshot(wit_call *call, wit_string text) {
+  return buf_copy(call, (wit_bytes){(const uint8_t *)text.data, text.size});
+}
+
 static void buf_drop_snapshot(buf_snapshot *s) {
   s->stats->dropped++;
   free(s);
@@ -62,7 +66,7 @@ static bool buf_check(wit_call *call, wit_bytes bytes) {
   return bytes.size != 0;
 }
 
-static buf_stats buf_counts(wit_call *call) {
+static buf_stats buf_snapshot_counts(wit_call *call) {
   counts *stats = wit_data(call);
   return (buf_stats){stats->created, stats->dropped};
 }

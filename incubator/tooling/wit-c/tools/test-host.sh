@@ -20,10 +20,7 @@ dx fmt --check lib.dx app.dx
 dx deps --wit --target app --write-adapters app >/dev/null
 dx deps --wit --target app --check-adapters app
 dx build --target app -o test.wasm
-wasm-tools validate test.wasm
-wasm-tools component wit test.wasm > final.wit
-grep -Fq 'import demo:buffer/buffer@1.0.0;' final.wit
-grep -Fq 'export wasi:cli/run@0.2.6;' final.wit
+bash "$root/../../../tools/check-interface.sh" test.wasm buffer demo:buffer/buffer@1.0.0
 
 wasm-tools component wit cli --json |
   dx run "$root/main.dx" wasi:cli/environment@0.2.6 env > environment.h

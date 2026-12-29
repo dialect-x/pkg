@@ -207,23 +207,37 @@
           (_ (value index v)))))
     (_ (scalar v))))
 
-(fn/private symbol [(index Index) (name text/T) (kind json/T) (params (array/T Part))]
+(fn/private member-name [(kind text/T) (owner text/T) (name text/T)] (result/T text/T text/T)
+  (let prefix (text/format "[" kind "]" owner ".")
+    (if (text/starts-with name prefix)
+      (let member (try/result (name-of (text/slice-code-units name
+        (text/code-unit-length prefix) (text/code-unit-length name))))
+        (variant _ Ok (text/format (ident owner) "_" (ident member))))
+      (raise (text/format "Mismatched WIT " kind " owner")))))
+
+(fn/private symbol [(index Index) (name text/T) (kind json/T) (params (array/T Part)) (ok Type)]
   (result/T text/T text/T)
   (match kind
     ((String "freestanding") (variant _ Ok (ident (try/result (name-of name)))))
-    ((Object (:array {key "method" value owner}))
-      (let key (try/result (number owner))
-        (match (array/maybe-get params 0)
-          ((Some {name "self" item (Resource base i)})
-            (let/* [
-              (resource (vector/get (get index resources) i))
-              (prefix (text/format "[method]" (get resource name) "."))]
-              (if (and (= key (get resource key)) (text/starts-with name prefix))
-                (let method (try/result (name-of (text/slice-code-units name
-                  (text/code-unit-length prefix) (text/code-unit-length name))))
-                  (variant _ Ok (text/format base "_" (ident method))))
-                (raise "Mismatched WIT method owner"))))
-          (_ (raise "Expected a borrowed receiver")))))
+    ((Object (:array {key (:as (:or "constructor" "method" "static") tag) value id}))
+      (let/* [
+        (key (try/result (number id)))
+        (resources (get index resources))
+        (i (try/result (result/of-option (vector/find-index resources (lambda [d] (= (get d key) key)))
+          "Expected a local WIT resource")))
+        (owner (get (vector/get resources i) name))]
+        (match tag
+          ("constructor"
+            (match ok
+              ((Resource base slot) :when (and (= slot i) (text/= name (text/format "[constructor]" owner)))
+                (variant _ Ok (text/format "new_" base)))
+              (_ (raise "Mismatched WIT constructor owner or result"))))
+          ("method"
+            (match (array/maybe-get params 0)
+              ((Some {name "self" item (Resource _ slot)})
+                (if (= slot i) (member-name tag owner name) (raise "Mismatched WIT method owner")))
+              (_ (raise "Expected a borrowed receiver"))))
+          (_ (member-name tag owner name)))))
     (_ (raise (text/format "Unsupported WIT function " name)))))
 
 (fn/private function [(index Index) (member json/Member)] (result/T Function text/T)
@@ -235,19 +249,19 @@
       (variant _ Ok (new Part (try/result (name-field param))
         (try/result (resolve index (field param "type") true))))))))
     (_ (try/result (unique (array/map params (lambda [p] (get p name))))))
-    (stem (try/result (symbol index name (field obj "kind") params)))
     (ret (field obj "result"))
     (kind (match ret
       ((Number _) (field (try/result (at (get index types) (try/result (number ret)))) "kind"))
-      (_ (variant json/T Null))))]
-    (match kind
-      ((Object (:array {key "result" value body}))
-        (let/* [
-          (ok (try/result (resolve index (field body "ok") false)))
-          (error (try/result (resolve index (field body "err") false)))]
-          (variant _ Ok (new Function name stem params ok error true))))
-      (_ (variant _ Ok (new Function name stem params
-        (try/result (resolve index ret false)) (variant _ Unit) false))))))
+      (_ (variant json/T Null))))
+    (arms (match kind
+      ((Object (:array {key "result" value body})) (variant (option/T json/T) Some body))
+      (_ (variant (option/T json/T) None))))
+    (ok (try/result (resolve index (match arms ((Some body) (field body "ok")) ((None) ret)) false)))
+    (error (match arms
+      ((Some body) (try/result (resolve index (field body "err") false)))
+      ((None) (variant Type Unit))))
+    (stem (try/result (symbol index name (field obj "kind") params ok)))]
+    (variant _ Ok (new Function name stem params ok error (option/is-some arms)))))
 
 (fn/private lookup [(document json/T) (id text/T)] (result/T json/T text/T)
   (let/* [

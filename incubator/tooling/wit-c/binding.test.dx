@@ -77,6 +77,70 @@
         (_ false))
       (result/is-err (binding/functions source "demo:sample/api@1.0.1")))))
 
+(fn/private resources [(functions text/T)] json/T
+  (document
+    (text/format
+      "{'name':'row','kind':'resource'},{'kind':{'handle':{'own':0}}},"
+      "{'name':'table','kind':'resource'},{'kind':{'handle':{'own':2}}},"
+      "{'kind':{'result':{'ok':3,'err':'string'}}},{'kind':{'handle':{'borrow':0}}}")
+    "'row':0,'table':2" functions))
+
+(test "constructors transfer their own resource including a fallible success arm"
+  (let source (resources (text/format
+    "'[constructor]row':{'kind':{'constructor':0},'params':[{'name':'id','type':'u32'}],'result':1},"
+    "'[constructor]table':{'kind':{'constructor':2},'params':[],'result':4}"))
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "demo_row *demo_new_row(wit_call *c, uint32_t arg_id)")
+          (text/contains h "bool demo_new_table(wit_call *c, demo_table **out, wit_string *error)")
+          (text/contains h "wit_result(true, wit_own(c, 1, out))")
+          (text/contains h "wit_result(false, wit_write_string(error))")
+          (match (binding/functions source "demo:sample/api@1.0.0")
+            ((Ok (:array "[constructor]row" "[constructor]table")) true)
+            (_ false))))
+      (_ false))))
+
+(test "static calls have explicit parameters and no implicit receiver"
+  (let source (resources (text/format
+    "'[static]row.size':{'kind':{'static':0},'params':[],'result':'u32'},"
+    "'[static]table.of-row':{'kind':{'static':2},'params':[{'name':'input','type':5}],'result':3}"))
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "uint32_t demo_row_size(wit_call *c)")
+          (text/contains h "demo_table *demo_table_of_row(wit_call *c, demo_row *arg_input)")
+          (text/contains h "wit_borrow(c, &args[0], 0)")
+          (text/contains h "\"[static]table.of-row\", 1, 1, wcb_call_demo_table_of_row")))
+      (_ false))))
+
+(test "constructor spelling, owner and returned resource must all agree"
+  (and
+    (rejected (resources "'[constructor]row':{'kind':{'constructor':2},'params':[],'result':3}")
+      "Mismatched WIT constructor")
+    (rejected (resources "'[constructor]row':{'kind':{'constructor':0},'params':[],'result':4}")
+      "Mismatched WIT constructor")
+    (rejected (resources "'[constructor]row':{'kind':{'constructor':0},'params':[],'result':'s32'}")
+      "Mismatched WIT constructor")
+    (rejected (resources "'[constructor]row':{'kind':{'constructor':0},'params':[],'result':5}")
+      "Expected own resource")))
+
+(test "static calls check their linker name and resource index"
+  (and
+    (rejected (resources "'[static]row.size':{'kind':{'static':2},'params':[]}") "Mismatched WIT static")
+    (rejected (resources "'[method]row.size':{'kind':{'static':0},'params':[]}") "Mismatched WIT static")
+    (rejected (resources "'[static]row.':{'kind':{'static':0},'params':[]}") "identifier")
+    (rejected (resources "'[static]row.size':{'kind':{'static':1},'params':[]}") "Expected a local WIT resource")))
+
+(test "constructors and static calls cannot hide a free function"
+  (and
+    (rejected (resources (text/format
+      "'[constructor]row':{'kind':{'constructor':0},'params':[],'result':1},"
+      "'new-row':{'kind':'freestanding','params':[]}")) "Duplicate C name new_row")
+    (rejected (resources (text/format
+      "'[static]row.copy':{'kind':{'static':0},'params':[]},"
+      "'row-copy':{'kind':'freestanding','params':[]}")) "Duplicate C name row_copy")))
+
 (test "the generator rejects a method on the wrong resource"
   (rejected
     (document

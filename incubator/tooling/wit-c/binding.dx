@@ -133,11 +133,15 @@
       ("variant" (variant-type p t parts))
       (_ (trap)))))
 
+; Keep all pointer stars beside the declarator, including a constructor's double pointer.
+(fn/private declaration [(p text/T) (t def/Type) (name text/T)] text/T
+  (text/format (native p t) (match t ((Resource _ _) "") (_ " ")) name))
+
 (fn/private output-param [(p text/T) (t def/Type) (name text/T)] text/T
-  (if (has-value t) (text/format ", " (native p t) " *" name) ""))
+  (if (has-value t) (text/format ", " (declaration p t (text/format "*" name))) ""))
 
 (fn/private local [(p text/T) (t def/Type) (name text/T)] text/T
-  (if (has-value t) (text/format "  " (native p t) " " name " = {0};\n") ""))
+  (if (has-value t) (text/format "  " (declaration p t name) " = {0};\n") ""))
 
 (fn/private call [(p text/T) (f def/Function)] text/T
   (let/* [
@@ -146,13 +150,13 @@
     (ok (get f ok))
     (err (get f error))
     (fallible (get f fallible))
-    (head (if fallible "bool" (native p ok)))
+    (head (if fallible (text/format "bool " symbol) (declaration p ok symbol)))
     (args (array/map params (lambda [arg]
-      (text/format ", " (native p (get arg item)) " arg_" (def/ident (get arg name))))))
+      (text/format ", " (declaration p (get arg item) (text/format "arg_" (def/ident (get arg name))))))))
     (outputs (if fallible (text/format (output-param p ok "out") (output-param p err "error")) ""))
     (reads (array/map-indexed params (lambda [i part]
       (let t (get part item)
-        (text/format "  " (native p t) " a" i " = " (read p t (text/format "&args[" i "]")) ";\n")))))
+        (text/format "  " (declaration p t (text/format "a" i)) " = " (read p t (text/format "&args[" i "]")) ";\n")))))
     (actual (text/join (array/map-indexed params (lambda [i _] (text/format ", a" i))) ""))
     (start (text/format symbol "(c" actual))
     (invoke (if fallible
@@ -161,9 +165,9 @@
         "    return wit_result(true, " (write p ok "out") ");\n"
         "  return wit_result(false, " (write p err "error") ");\n")
       (if (has-value ok)
-        (text/format "  " (native p ok) " out = " start ");\n  return " (write p ok "out") ";\n")
+        (text/format "  " (declaration p ok "out") " = " start ");\n  return " (write p ok "out") ";\n")
         (text/format "  " start ");\n  return wit_unit();\n"))))]
-    (text/format "static " head " " symbol "(wit_call *c" (text/join args "") outputs ");\n"
+    (text/format "static " head "(wit_call *c" (text/join args "") outputs ");\n"
       "static wit_val wcb_call_" symbol "(wit_call *c, const wit_val *args) {\n"
       (if (= (array/length params) 0) "  (void)args;\n"
         (text/format (text/join reads "") "  if (!wit_valid(c)) return wit_unit();\n"))

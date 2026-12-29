@@ -7,7 +7,7 @@ The [runtime](native/wit.h) keeps those pointers on the host and runs the resour
 
 ## Run the example
 
-Use dX v0.22.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Use dX v0.23.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
 Run these commands from the collection root.
 
 ```sh
@@ -75,13 +75,43 @@ To build a guest, [declare a component target](example/lib.dx.in) with a [world]
 Run `dx deps --wit --target app --write-adapters app` and `dx build --target app -o app.wasm` in the guest project.
 The [complete build](tools/test-host.sh) stages the sources in a temporary directory and verifies the imports and exports of the resulting component.
 
-The `--functions` mode prints the linker names of a supported interface, including each method's resource.
+The `--functions` mode prints the linker names of a supported interface, including the resource name for each constructor, method and static function.
 Compare the contract with an independent command to see which operations the compiler retained.
 
 ```sh
 wasm-tools component wit "$root/example/buffer.wit" --json |
   dx run "$root/main.dx" --functions demo:buffer/buffer@1.0.0
 ```
+
+## Construct a resource
+
+In a [WIT resource](https://component-model.bytecodealliance.org/design/wit.html#resources), a constructor returns an owned handle.
+Only instance methods take an implicit borrowed receiver.
+A static function can still accept explicit borrowed parameters.
+
+For the [snapshot example](example/buffer.wit) the generated C declarations include the following functions.
+
+```c
+static buf_snapshot *buf_new_snapshot(wit_call *c, wit_string arg_text);
+static buf_stats buf_snapshot_counts(wit_call *c);
+static void buf_drop_snapshot(buf_snapshot *value);
+```
+
+Use the constructor to capture the UTF-8 bytes of text, including any embedded NUL.
+Use the free function `copy` to capture arbitrary bytes.
+The host takes ownership of the pointer returned by `buf_new_snapshot` and passes it to `buf_drop_snapshot` once.
+A null pointer traps.
+`buf_snapshot_counts` has no snapshot argument and can run before the first constructor call.
+
+A fallible constructor such as `constructor(text: string) -> result<snapshot, string>;` would generate a different declaration.
+
+```c
+static bool buf_new_snapshot(wit_call *c, wit_string arg_text, buf_snapshot **out, wit_string *error);
+```
+
+Set `*out` to a new resource and return `true` on success.
+Set `*error` and return `false` to report an ordinary failure without transferring a resource.
+The generator checks the constructor's owner against its return type and rejects a C name collision before writing the header.
 
 ## Choose a host
 
@@ -122,7 +152,7 @@ Register all providers with the same host so their resource types stay distinct.
 
 ## Supported interfaces
 
-The generator accepts synchronous functions and resource methods in one versioned interface.
+The generator accepts synchronous functions, constructors, methods and static functions in one versioned interface.
 Use lowercase ASCII names with digits and hyphens and a single lowercase word for the prefix.
 The prefixes `wit` and `wcb` are reserved.
 The generator rejects collisions after converting hyphens to underscores.
