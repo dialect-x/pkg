@@ -21,7 +21,12 @@ static buf_feature buf_available(wit_call *call, buf_feature requested) {
   return requested & (buf_feature_byte_ranges | buf_feature_labels);
 }
 
-static buf_snapshot *buf_copy(wit_call *call, wit_bytes input) {
+static uint64_t buf_size(wit_call *call, buf_image *value) {
+  (void)call;
+  return value->size;
+}
+
+static buf_image *buf_copy(wit_call *call, wit_bytes input) {
   buf_snapshot *s = input.size > SIZE_MAX - sizeof *s ? NULL : malloc(sizeof *s + input.size);
   if (!s) return NULL;
   s->stats = wit_data(call);

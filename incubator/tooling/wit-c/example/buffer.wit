@@ -49,8 +49,14 @@ interface buffer {
     read: func(part: span) -> result<list<u8>, fault>;
   }
 
+  /// Names the immutable result of a copy.
+  type image = snapshot;
+
   /// Copies bytes into an independent snapshot.
-  copy: func(bytes: list<u8>) -> snapshot;
+  copy: func(bytes: list<u8>) -> image;
+
+  /// Counts bytes without consuming the snapshot.
+  size: func(value: borrow<image>) -> u64;
 
   /// Returns its input unchanged.
   echo: func(input: payload) -> payload;

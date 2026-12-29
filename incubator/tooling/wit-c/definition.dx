@@ -25,7 +25,7 @@
 (struct Interface [(name text/T) (prefix text/T) (types (array/T Definition))
   (resources (array/T Definition)) (functions (array/T Function))])
 
-(enum/private State (Pending) (Visiting) (Defined Definition))
+(enum/private State (Pending) (Visiting) (Defined Type))
 
 ; An owner of -1 denotes the selected interface and other owners index the resolved interfaces.
 (struct/private Index [(types (array/T json/T)) (interfaces (array/T json/T))
@@ -140,12 +140,14 @@
         (match (field obj "kind")
           ((Object (:array {key "list" value (String "u8")}))
             (variant _ Ok (variant _ Scalar "bytes" "wit_bytes")))
-          ((String "resource") (raise "Expected a WIT handle"))
+          ((String "resource") :when (!= owner -1) (raise "Expected a local WIT resource"))
           (_
             (let/* [
               (scope (if (= owner (get index owner)) index (with index {owner owner})))
-              (d (try/result (definition scope key name)))]
-              (variant _ Ok (variant _ Named (ident (get d name)))))))))
+              (t (try/result (definition scope key name)))]
+              (match t
+                ((Resource _ _) :when (! alias) (raise "Expected a WIT handle"))
+                (_ (variant _ Ok t))))))))
     (_ (scalar v))))
 
 (fn/private member-parts [(index Index) (tag text/T) (body json/T)] (result/T (array/T Part) text/T)
@@ -189,9 +191,9 @@
     (variant _ Ok (new Definition key name tag parts))))
 
 ; Adds each type after its dependencies and detects cycles during traversal.
-(fn/private definition [(index Index) (key i32/T) (local (option/T text/T))] (result/T Definition text/T)
+(fn/private definition [(index Index) (key i32/T) (local (option/T text/T))] (result/T Type text/T)
   (match (array/get (get index states) key)
-    ((Defined d) (variant _ Ok d))
+    ((Defined t) (variant _ Ok t))
     ((Visiting) (raise "Recursive WIT type"))
     ((Pending)
       (let/* [
@@ -206,12 +208,18 @@
               (target (try/result (value index body true)))]
               (new Definition key name "type" (array/literal _ (new Part "target" target)))))
           ((Object (:array {key tag value body})) (try/result (aggregate index key tag body local)))
-          (_ (raise "Unsupported WIT type definition"))))]
+          (_ (raise "Unsupported WIT type definition"))))
+        (name (ident (get d name)))
+        ; An alias keeps its own C spelling and shares the original resource slot.
+        (t (match d
+          ({kind "resource"} (variant Type Resource name (vector/length (get index resources))))
+          ({kind "type" parts (:array {item (Resource _ i)})} (variant Type Resource name i))
+          (_ (variant Type Named name))))]
         (do
-          (array/set (get index states) key (variant _ Defined d))
+          (array/set (get index states) key (variant _ Defined t))
           (vector/push (get index names) d)
           (if (text/= (get d kind) "resource") (vector/push (get index resources) d) ())
-          (variant _ Ok d))))))
+          (variant _ Ok t))))))
 
 (fn/private resolve [(index Index) (v json/T) (input bool/T)] (result/T Type text/T)
   (match v
@@ -224,10 +232,11 @@
               (mode (if input "borrow" "own"))
               (target (try/result (number (field handle mode))
                 :map-error (lambda [_] (text/format "Expected " mode " resource"))))
-              (resources (get index resources))]
-              (match (vector/find-index resources (lambda [d] (= (get d key) target)))
-                ((Some i) (variant _ Ok (variant _ Resource (ident (get (vector/get resources i) name)) i)))
-                ((None) (raise "Expected a local WIT resource")))))
+              (name (try/result (result/of-option (map/get (get index local) target) "Expected a local WIT resource")))
+              (t (try/result (definition index target (variant _ Some name))))]
+              (match t
+                ((Resource _ _) (variant _ Ok t))
+                (_ (raise "Expected a local WIT resource")))))
           (_ (value index v)))))
     (_ (scalar v))))
 
@@ -253,8 +262,8 @@
         (match tag
           ("constructor"
             (match ok
-              ((Resource base slot) :when (and (= slot i) (text/= name (text/format "[constructor]" owner)))
-                (variant _ Ok (text/format "new_" base)))
+              ((Resource _ slot) :when (and (= slot i) (text/= name (text/format "[constructor]" owner)))
+                (variant _ Ok (text/format "new_" (ident owner))))
               (_ (raise "Mismatched WIT constructor owner or result"))))
           ("method"
             (match (array/maybe-get params 0)

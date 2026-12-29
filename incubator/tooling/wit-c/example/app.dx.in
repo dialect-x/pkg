@@ -21,6 +21,8 @@
         (host/buffer--copy (byte-array/literal i))))))
     (ok (and
       (match (host/buffer--snapshot--counts) ({created 24 dropped 0} true) (_ false))
+      (i64/= (host/buffer--size (array/get items 0)) (i64/from-i32 5))
+      (i64/= (host/buffer--size (array/get items 7)) (i64/from-i32 1))
       (match (host/buffer--snapshot--at (array/get items 0) 0) ((Some 0) true) (_ false))
       (match (host/buffer--snapshot--at (array/get items 0) 4) ((Some 139) true) (_ false))
       (match (host/buffer--snapshot--at (array/get items 0) 5) ((None) true) (_ false))
