@@ -31,20 +31,17 @@
 (fn/private failure [(code i32/T)] Error
   (variant Error Sqlite code (utf8/decode-lossy (host/bytes))))
 
-(fn/private check [(code i32/T)] (result/T unit/T Error)
-  (if (= code 0) (variant _ Ok ()) (raise (failure code))))
-
-(fn/private encode [(s text/T)] (result/T byte-array/T Error)
-  (result/map-error (utf8/encode s) (lambda [_] (variant _ InvalidText))))
-
 (fn/private stage [(bytes byte-array/T)] (result/T i32/T Error)
   (if (host/stage bytes)
     (variant _ Ok (byte-array/length bytes))
     (raise (variant _ TooLarge))))
 
+(fn/private stage-text [(s text/T)] (result/T i32/T Error)
+  (stage (try/result (utf8/encode s) :map-error (lambda [_] (variant Error InvalidText)))))
+
 (fn/private prepare [(sql text/T)] (result/T i32/T Error)
   (let/* [
-    (size (try/result (stage (try/result (encode sql)))))
+    (size (try/result (stage-text sql)))
     (code (host/prepare size))]
     (match code
       (0 (variant _ Ok (memory/load-i32 host/scratch 0)))
@@ -54,74 +51,83 @@
       (-4 (raise (variant _ Busy)))
       (_ (raise (failure code))))))
 
+; Binds one slot and returns the next one-based index.
 ; The type tags follow SQLite's storage class constants.
-(fn/private bind [(slot i32/T) (value Value)] (result/T unit/T Error)
-  (check
-    (match value
-      ((Integer n) (do (memory/store-i64 host/scratch 0 n) (host/bind slot 1 8)))
-      ((Real n) (do (memory/store-f64 host/scratch 0 n) (host/bind slot 2 8)))
-      ((Text s) (host/bind slot 3 (try/result (stage (try/result (encode s))))))
-      ((Blob bytes) (host/bind slot 4 (try/result (stage bytes))))
-      ((Null) (host/bind slot 5 0)))))
+(fn/private bind [(slot i32/T) (value Value)] (result/T i32/T Error)
+  (let code (match value
+    ((Integer n) (do (memory/store-i64 host/scratch 0 n) (host/bind slot 1 8)))
+    ((Real n) (do (memory/store-f64 host/scratch 0 n) (host/bind slot 2 8)))
+    ((Text s) (host/bind slot 3 (try/result (stage-text s))))
+    ((Blob bytes) (host/bind slot 4 (try/result (stage bytes))))
+    ((Null) (host/bind slot 5 0)))
+    (if (= code 0) (variant _ Ok (+ slot 1)) (raise (failure code)))))
 
-(fn/private bind-all [(params (array/T Value)) (at i32/T)] (result/T unit/T Error)
-  (if (= at (array/length params)) (variant _ Ok ())
-    (do
-      (try/result (bind (+ at 1) (array/get params at)))
-      (bind-all params (+ at 1)))))
-
-(fn/private read [(index i32/T) (name bool/T)] (result/T unit/T Error)
-  (let code (host/read index name)
-    (if (< code 0) (raise (variant _ TooLarge)) (check code))))
+(fn/private read-error [(code i32/T)] Error
+  (if (< code 0) (variant _ TooLarge) (failure code)))
 
 (fn/private read-text [] (result/T text/T Error)
   (result/map-error (utf8/decode (host/bytes)) (lambda [_] (variant _ InvalidText))))
 
 (fn/private column [(index i32/T)] (result/T text/T Error)
-  (do (try/result (read index true)) (read-text)))
+  (match (host/read index true)
+    (0 (read-text))
+    ((:as _ code) (raise (read-error code)))))
 
 (fn/private cell [(index i32/T)] (result/T Value Error)
-  (do
-    (try/result (read index false))
-    (variant _ Ok
-      (match (memory/load-i32 host/scratch 0)
-        (1 (variant Value Integer (memory/load-i64 host/scratch 8)))
-        (2 (variant Value Real (memory/load-f64 host/scratch 8)))
-        (3 (variant Value Text (try/result (read-text))))
-        (4 (variant Value Blob (host/bytes)))
-        (5 (variant Value Null))
-        (_ (trap))))))
+  (match (host/read index false)
+    (0
+      (variant _ Ok
+        (match (memory/load-i32 host/scratch 0)
+          (1 (variant Value Integer (memory/load-i64 host/scratch 8)))
+          (2 (variant Value Real (memory/load-f64 host/scratch 8)))
+          (3 (variant Value Text (try/result (read-text))))
+          (4 (variant Value Blob (host/bytes)))
+          (5 (variant Value Null))
+          (_ (trap)))))
+    ((:as _ code) (raise (read-error code)))))
 
-(fn/private rows [(code i32/T) (columns (array/T text/T))
-  (out (vector/T (array/T Value)))] (result/T Table Error)
+(type/alias/private Visitor (-> (array/T text/T) (array/T Value) bool/T))
+
+(fn/private rows [(code i32/T) (columns (array/T text/T)) (each Visitor)] (result/T (array/T text/T) Error)
   (match code
-    (100 (do
-      (vector/push out (try/result (array/try-init (array/length columns) cell)))
-      (rows (host/step) columns out)))
-    (101 (variant _ Ok (new Table columns (array/of-vector out))))
+    (100
+      (let row (try/result (array/try-init (array/length columns) cell))
+        (if (apply each columns row)
+          (rows (host/step) columns each)
+          (variant _ Ok columns))))
+    (101 (variant _ Ok columns))
     (_ (raise (failure code)))))
 
 ; SQLite may recompile on the first step after a schema change.
-(fn/private evaluate [(count i32/T) (params (array/T Value))] (result/T Table Error)
+(fn/private evaluate [(count i32/T) (params (array/T Value)) (each Visitor)] (result/T (array/T text/T) Error)
   (if (!= count (array/length params))
     (raise (variant _ ParameterCount count (array/length params)))
     (let/* [
-      (_ (try/result (bind-all params 0)))
+      (_ (try/result (array/try-fold params 1 bind)))
       (code (host/step))]
       (if (or (= code 100) (= code 101))
         (let names (try/result (array/try-init (memory/load-i32 host/scratch 0) column))
-          (rows code names ((vector/create (array/T Value)))))
+          (rows code names each))
         (raise (failure code))))))
 
-; Prepares one statement, binds every slot by index and returns all its rows.
-; Passes commands without result columns through the same path and returns an empty table.
-; Finalizes the statement on success and on every returned error.
-; A decoding error can follow a write, so use a transaction when rollback is required.
-(fn run [(sql text/T) (params (array/T Value) :default (array/literal _))] (result/T Table Error)
+; Calls each with shared column names and a fresh row until it returns false or the statement ends.
+; Returns the names even for an empty result and finalizes the statement on every return.
+; A stopped write can still commit and finalization can still fail.
+(fn visit [(sql text/T) (each (-> (array/T text/T) (array/T Value) bool/T))
+  (params (array/T Value) :default (array/literal _))] (result/T (array/T text/T) Error)
   (let/* [
     (count (try/result (prepare sql)))
-    (answer (evaluate count params))
+    (answer (evaluate count params each))
     (code (host/finish))]
     (match answer
       ((Err _) answer)
-      ((Ok _) (do (try/result (check code)) answer)))))
+      ((Ok _) (if (= code 0) answer (raise (failure code)))))))
+
+; Prepares one statement, binds every slot by index and returns all its rows.
+; Returns an empty table for a command without result columns.
+; A decoding error can follow a write, so use a transaction when rollback is required.
+(fn run [(sql text/T) (params (array/T Value) :default (array/literal _))] (result/T Table Error)
+  (let/* [
+    (out ((vector/create (array/T Value))))
+    (columns (try/result (visit sql (lambda [_ row] (do (vector/push out row) true)) params)))]
+    (variant _ Ok (new Table columns (array/of-vector out)))))
