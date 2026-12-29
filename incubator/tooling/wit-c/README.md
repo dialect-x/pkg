@@ -1,0 +1,126 @@
+# Native C providers for WIT
+
+Use one [WIT interface](https://component-model.bytecodealliance.org/design/wit.html) for a dX component and the C library that implements its imports.
+dX generates the guest adapters and this package generates the host callbacks for the [Wasmtime component linker](https://docs.wasmtime.dev/c-api/component_2linker_8h.html).
+The C implementation deals with named operations, typed values and ordinary pointers.
+The [runtime](native/wit.h) keeps those pointers on the host and runs the resource destructors.
+
+## Run the example
+
+Use dX v0.21.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Run these commands from the collection root.
+
+```sh
+export WASMTIME_C_API=/absolute/path/to/wasmtime-c-api
+dx test incubator/tooling/wit-c
+bash incubator/tooling/wit-c/tools/test-host.sh
+```
+
+The [example](example/buffer.wit) lets a [dX command](example/app.dx.in) read a native snapshot after changing its original byte array.
+The [provider](example/provider.c) copies the input once and frees it when the guest drops the resource.
+The script checks 26 drops on success and another drop during teardown after a trap.
+With AddressSanitizer and UndefinedBehaviorSanitizer installed, repeat the last command with `--sanitize`.
+
+## Generate a provider
+
+Select the exact interface name, including its version, and a short C prefix.
+The [generator](main.dx) reads the JSON produced by `wasm-tools component wit`.
+Generate into an empty build directory so a failed pipeline cannot overwrite a working header.
+
+```sh
+set -euCo pipefail
+root=$PWD/incubator/tooling/wit-c
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+wasm-tools component wit "$root/example/buffer.wit" --json |
+  dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf > "$work/buffer.h"
+cc -std=c11 -O2 -isystem "$WASMTIME_C_API/include" -I"$root/native" -I"$work" \
+  "$root/example/provider.c" "$root/native/wit.c" "$root/native/wit-command.c" \
+  -L"$WASMTIME_C_API/lib" -Wl,-rpath,"$WASMTIME_C_API/lib" -lwasmtime -o "$work/host"
+```
+
+Include the generated header in one C file and implement its static declarations there.
+For example, the WIT method `snapshot.at` becomes the following declaration.
+
+```c
+static wit_option_u8 buf_snapshot_at(wit_call *c, buf_snapshot *arg_self, uint32_t arg_index);
+```
+
+Return `(wit_option_u8){true, byte}` for a present byte or `(wit_option_u8){0}` for absence.
+For a WIT `result`, return true for success or false for failure and fill the corresponding output pointer.
+An empty arm omits its pointer.
+The compiler checks the C implementation against the header.
+
+To build a guest, [declare a component target](example/lib.dx.in) with a [world](example/app.wit) that imports the same interface.
+Run `dx deps --wit --target app --write-adapters app` and `dx build --target app -o app.wasm` in the guest project.
+The [complete build](tools/test-host.sh) stages the sources in a temporary directory and verifies the imports and exports of the resulting component.
+
+## Choose a host
+
+The [command helper](native/wit-command.h) accepts a component path followed by the guest arguments.
+It runs a `wasi:cli/run@0.2.x` export with standard I/O and the providers supplied by the application.
+Use trusted components and providers.
+Native code runs with the host process's permissions.
+Choose the providers deliberately because a native library may allow access beyond the guest's WASI filesystem.
+
+To embed another world, create a `wit_host` for one guest, call `wit_host_add` for each generated interface before instantiation and invoke your own exports through Wasmtime.
+Pass a context pointer to each registration and recover it with `wit_data`.
+Keep that context and the interfaces alive until `wit_host_delete` runs after store and linker teardown.
+Register all providers with the same host so their resource types stay distinct.
+
+## Manage ownership
+
+- A `wit_string` borrows UTF-8 bytes with an explicit size.
+  An embedded NUL is data.
+  A `wit_bytes` borrows a byte list with the same lifetime.
+  Copy inputs that must survive the callback.
+- A returned string or byte slice must stay valid until the binding copies it after the callback returns.
+  Borrow stable native data, use `wit_copy` for a temporary string or allocate call storage with `wit_alloc`.
+  A pointer to a local array expires too soon.
+- A resource input borrows the provider's native pointer for the call.
+  Returning an owned resource transfers one non-null native pointer to the host.
+  Implement the generated drop function to release it.
+  If one resource depends on another, retain the underlying native object until the last dependent releases it.
+  The guest can drop the owner first.
+- A returned WIT error is ordinary data.
+  Use `wit_fail` for a trap when the declared result cannot describe the failure.
+  Teardown releases any resources the guest did not drop.
+
+## Supported interfaces
+
+The generator accepts synchronous functions and resource methods in one versioned interface.
+Use lowercase ASCII names with digits and hyphens and a single lowercase word for the prefix.
+The prefixes `wit` and `wcb` are reserved.
+The generator rejects collisions after converting hyphens to underscores.
+
+| WIT | C |
+| --- | --- |
+| Boolean, integer or floating-point value | `bool`, a fixed-width integer, `float` or `double`. |
+| `string` or `list<u8>` | `wit_string` or `wit_bytes`. |
+| Enum | Prefixed C enum with a constant per case. |
+| Record of scalar values, strings or bytes | Struct with an `f_` prefix on each field. |
+| Variant of the same types or empty cases | Struct with a `tag` and a union named `of` when payloads exist. |
+| Borrowed resource input or owned resource output | Pointer to a provider-defined struct. |
+| Optional scalar, string or byte output | Struct containing `present` and `value`. |
+| Top-level result | Boolean status and output pointers for the nonempty arms. |
+
+Other shapes, including arbitrary lists, imported type aliases, nested records, asynchronous calls and owned resource inputs, need a different binding or an extension to the generator.
+Use matching WIT sources on both sides.
+Changes to a native library's C signatures, memory ownership or error conventions still require a review of the provider.
+
+## Call the generator from dX
+
+[Pin the package](../../../README.md#try-a-package) at `incubator/tooling/wit-c` and import `binding` through your dependency prefix.
+The Git pin supplies the dX library.
+Take the C runtime from the same collection revision when compiling a provider.
+
+```dx
+(import binding)
+(import std/json)
+(import std/result)
+
+(test "an absent WIT package fails before producing a header"
+  (match (json/read "{\"packages\":[],\"interfaces\":[]}")
+    ((Ok document) (result/is-err (binding/header document "demo:buffer/buffer@1.0.0" "buf")))
+    (_ false)))
+```

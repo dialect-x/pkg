@@ -1,0 +1,43 @@
+package demo:buffer@1.0.0;
+
+/// Borrows inputs for one call and owns persistent copies.
+interface buffer {
+  /// Describes a byte range.
+  record span {
+    start: u32,
+    size: u32,
+  }
+
+  /// Tracks snapshot lifetime.
+  record stats {
+    created: u32,
+    dropped: u32,
+  }
+
+  /// Identifies the end of a rejected range.
+  enum fault { start, end }
+
+  /// Preserves the payload's storage type.
+  variant payload { text(string), bytes(list<u8>), empty }
+
+  /// Owns one snapshot of a byte list.
+  resource snapshot {
+    /// Reads an optional byte at a zero-based offset.
+    at: func(index: u32) -> option<u8>;
+
+    /// Reads a checked range from this snapshot.
+    read: func(part: span) -> result<list<u8>, fault>;
+  }
+
+  /// Copies bytes into an independent snapshot.
+  copy: func(bytes: list<u8>) -> snapshot;
+
+  /// Returns its input unchanged.
+  echo: func(input: payload) -> payload;
+
+  /// Reports an error for an empty list.
+  check: func(bytes: list<u8>) -> result;
+
+  /// Counts creations and drops.
+  counts: func() -> stats;
+}

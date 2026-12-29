@@ -1,0 +1,77 @@
+#include "wit-command.h"
+#include "buffer.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { uint32_t created, dropped; } counts;
+
+struct buf_snapshot {
+  counts *stats;
+  size_t size;
+  uint8_t data[];
+};
+
+static buf_snapshot *buf_copy(wit_call *call, wit_bytes input) {
+  buf_snapshot *s = input.size > SIZE_MAX - sizeof *s ? NULL : malloc(sizeof *s + input.size);
+  if (!s) return NULL;
+  s->stats = wit_data(call);
+  s->stats->created++;
+  s->size = input.size;
+  if (s->size) memcpy(s->data, input.data, s->size);
+  return s;
+}
+
+static void buf_drop_snapshot(buf_snapshot *s) {
+  s->stats->dropped++;
+  free(s);
+}
+
+static wit_option_u8 buf_snapshot_at(wit_call *call, buf_snapshot *s, uint32_t i) {
+  (void)call;
+  if (i >= s->size) return (wit_option_u8){0};
+  return (wit_option_u8){true, s->data[i]};
+}
+
+static bool buf_snapshot_read(wit_call *call, buf_snapshot *s, buf_span part,
+                              wit_bytes *out, buf_fault *error) {
+  (void)call;
+  if (part.f_start > s->size) {
+    *error = buf_fault_start;
+    return false;
+  }
+  if (part.f_size > s->size - part.f_start) {
+    *error = buf_fault_end;
+    return false;
+  }
+  *out = (wit_bytes){s->data + part.f_start, part.f_size};
+  return true;
+}
+
+static buf_payload buf_echo(wit_call *call, buf_payload input) {
+  (void)call;
+  return input;
+}
+
+static bool buf_check(wit_call *call, wit_bytes bytes) {
+  (void)call;
+  return bytes.size != 0;
+}
+
+static buf_stats buf_counts(wit_call *call) {
+  counts *stats = wit_data(call);
+  return (buf_stats){stats->created, stats->dropped};
+}
+
+int main(int argc, char **argv) {
+  counts stats = {0};
+  const wit_provider provider = {&buf_interface, &stats};
+  int status = wit_command(argc, argv, &provider, 1);
+  if (stats.created != stats.dropped) {
+    fputs("Unreleased snapshot\n", stderr);
+    return 3;
+  }
+  if (stats.created) printf("Released %u\n", stats.dropped);
+  return status;
+}

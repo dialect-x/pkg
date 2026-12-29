@@ -1,0 +1,262 @@
+(import std/array)
+(import std/ascii)
+(import std/json)
+(import std/option)
+(import std/result)
+(import std/set)
+(import std/text)
+
+; Describes a supported argument or return value.
+(enum Type (Unit) (Scalar text/T text/T) (Named text/T) (Resource text/T i32/T) (Optional text/T))
+
+; Names a field, case or parameter with its resolved type.
+(struct Part [(name text/T) (item Type)])
+
+; Describes a named value type or resource declared in the interface.
+(struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))])
+
+; Keeps the exact linker spelling beside the C callback name and signature.
+(struct Function [(name text/T) (symbol text/T) (params (array/T Part))
+  (ok Type) (error Type) (fallible bool/T)])
+
+; Describes one selected interface from a resolved WIT document.
+(struct Interface [(name text/T) (prefix text/T) (types (array/T Definition))
+  (resources (array/T Definition)) (functions (array/T Function))])
+
+(struct/private Index [(types (array/T json/T)) (names (array/T Definition))
+  (resources (array/T Definition))])
+
+(fn/private field [(obj json/T) (key text/T)] json/T
+  (option/value-or (json/field obj key) (variant _ Null)))
+
+(fn/private items [(obj json/T) (key text/T)] (result/T (array/T json/T) text/T)
+  (match (field obj key)
+    ((Array xs) (variant _ Ok xs))
+    (_ (raise (text/format "Expected array " key)))))
+
+(fn/private entries [(obj json/T) (key text/T)] (result/T (array/T json/Member) text/T)
+  (match (field obj key)
+    ((Object xs) (variant _ Ok xs))
+    (_ (raise (text/format "Expected object " key)))))
+
+(fn/private number [(v json/T)] (result/T i32/T text/T)
+  (match (json/decode-i32 v)
+    ((Ok i) (if (>= i 0) (variant _ Ok i) (raise "Negative WIT index")))
+    (_ (raise "Expected a WIT index"))))
+
+(fn/private at [(xs (array/T json/T)) (i i32/T)] (result/T json/T text/T)
+  (match (array/maybe-get xs i)
+    ((Some value) (variant _ Ok value))
+    (_ (raise (text/format "Unknown WIT index " i)))))
+
+(fn/private valid [(s text/T) (start i32/T) (qualified bool/T)] bool/T
+  (if (= start (text/code-unit-length s)) (> start 0)
+    (let c (text/code-unit-at s start)
+      (and
+        (or (and (>= c 97) (<= c 122))
+          (and (> start 0)
+            (or (ascii/is-digit c) (= c 45)
+              (and qualified (or (= c 46) (= c 47) (= c 58) (= c 64) (= c 43))))))
+        (valid s (+ start 1) qualified)))))
+
+(fn/private name-of [(s text/T)] (result/T text/T text/T)
+  (if (and (valid s 0 false) (! (text/ends-with s "-")) (! (text/contains s "--")))
+    (variant _ Ok s) (raise (text/format "Unsupported WIT identifier " s))))
+
+(fn/private name-field [(obj json/T)] (result/T text/T text/T)
+  (match (field obj "name")
+    ((String s) (name-of s))
+    (_ (raise "Missing WIT name"))))
+
+; Translates a validated kebab-case name to its C spelling.
+(fn ident [(s text/T)] text/T (text/replace s "-" "_"))
+
+(fn/private scalar [(token json/T)] (result/T Type text/T)
+  (match token
+    ((String name)
+      (let c (match name
+        ("string" "wit_string")
+        ("bool" "bool")
+        ("s8" "int8_t") ("u8" "uint8_t")
+        ("s16" "int16_t") ("u16" "uint16_t")
+        ("s32" "int32_t") ("u32" "uint32_t")
+        ("s64" "int64_t") ("u64" "uint64_t")
+        ("f32" "float") ("f64" "double")
+        (_ ""))
+        (if (text/= c "") (raise (text/format "Unsupported WIT type " name))
+          (variant _ Ok (variant _ Scalar name c)))))
+    (_ (match (field token "list")
+      ((String "u8") (variant _ Ok (variant _ Scalar "bytes" "wit_bytes")))
+      (_ (raise "Expected a scalar, string or list<u8>"))))))
+
+(fn/private simple [(types (array/T json/T)) (v json/T)] (result/T Type text/T)
+  (match v
+    ((Number _) (scalar (field (try/result (at types (try/result (number v)))) "kind")))
+    (_ (scalar v))))
+
+(fn/private unique [(names (array/T text/T))] (result/T unit/T text/T)
+  (let seen ((set/create text/T))
+    (array/try-for-each names (lambda [s]
+      (if (set/insert seen s) (variant _ Ok ())
+        (raise (text/format "Duplicate C name " s)))))))
+
+(fn/private definition [(types (array/T json/T)) (member json/Member)] (result/T Definition text/T)
+  (let/* [
+    (name (try/result (name-of (get member key))))
+    (key (try/result (number (get member value))))
+    (obj (try/result (at types key)))
+    (kind (field obj "kind"))]
+    (do
+      (if (text/= name (try/result (name-field obj))) () (raise "Inconsistent WIT type name"))
+      (match kind
+        ((String "resource") (variant _ Ok (new Definition key name "resource" (array/literal _))))
+        ((Object (:array {key tag value body}))
+          (let/* [
+            (group (match tag
+              ("record" "fields")
+              ("variant" "cases")
+              ("enum" "cases")
+              (_ (raise (text/format "Unsupported WIT definition " name)))))
+            (raw (try/result (items body group)))
+            (parts (try/result (array/try-map raw (lambda [part]
+              (let/* [
+                (label (try/result (name-field part)))
+                (value (field part "type"))
+                (t (match value
+                  ((Null) (if (text/= tag "record") (raise "Missing record field type") (variant Type Unit)))
+                  (_ (try/result (simple types value)))))]
+                (variant _ Ok (new Part label t)))))))]
+            (do
+              (if (= (array/length parts) 0) (raise (text/format "Empty definition " name)) ())
+              (try/result (unique (array/map parts (lambda [p] (get p name)))))
+              (variant _ Ok (new Definition key name tag parts)))))
+        (_ (raise (text/format "Unsupported WIT type " name)))))))
+
+(fn/private resolve [(index Index) (v json/T) (input bool/T)] (result/T Type text/T)
+  (match v
+    ((Null) (if input (raise "Missing argument type") (variant _ Ok (variant _ Unit))))
+    ((Number _)
+      (let/* [
+        (key (try/result (number v)))
+        (kind (field (try/result (at (get index types) key)) "kind"))]
+        (match (array/find (get index names) (lambda [d] (= (get d key) key)))
+          ((Some def)
+            (if (text/= (get def kind) "resource") (raise "Expected a WIT handle")
+              (variant _ Ok (variant _ Named (ident (get def name))))))
+          ((None)
+            (match kind
+              ((Object (:array {key "handle" value handle}))
+                (let/* [
+                  (mode (if input "borrow" "own"))
+                  (target (try/result (number (field handle mode))
+                    :map-error (lambda [_] (text/format "Expected " mode " resource"))))
+                  (resources (get index resources))]
+                  (match (array/find-index resources (lambda [d] (= (get d key) target)))
+                    ((Some i) (variant _ Ok (variant _ Resource (ident (get (array/get resources i) name)) i)))
+                    ((None) (raise "Expected a local WIT resource")))))
+              ((Object (:array {key "option" value item}))
+                (if input (raise "Optional inputs are unsupported")
+                  (match (try/result (simple (get index types) item))
+                    ((Scalar name _) (variant _ Ok (variant _ Optional name)))
+                    (_ (raise "Expected optional scalar")))))
+              (_ (scalar kind)))))))
+    (_ (scalar v))))
+
+(fn/private symbol [(index Index) (name text/T) (kind json/T) (params (array/T Part))]
+  (result/T text/T text/T)
+  (match kind
+    ((String "freestanding") (variant _ Ok (ident (try/result (name-of name)))))
+    ((Object (:array {key "method" value owner}))
+      (let key (try/result (number owner))
+        (match (array/maybe-get params 0)
+          ((Some {name "self" item (Resource base i)})
+            (let/* [
+              (resource (array/get (get index resources) i))
+              (prefix (text/format "[method]" (get resource name) "."))]
+              (if (and (= key (get resource key)) (text/starts-with name prefix))
+                (let method (try/result (name-of (text/slice-code-units name
+                  (text/code-unit-length prefix) (text/code-unit-length name))))
+                  (variant _ Ok (text/format base "_" (ident method))))
+                (raise "Mismatched WIT method owner"))))
+          (_ (raise "Expected a borrowed receiver")))))
+    (_ (raise (text/format "Unsupported WIT function " name)))))
+
+(fn/private function [(index Index) (member json/Member)] (result/T Function text/T)
+  (let/* [
+    (name (get member key))
+    (obj (get member value))
+    (raw (try/result (items obj "params")))
+    (params (try/result (array/try-map raw (lambda [param]
+      (variant _ Ok (new Part (try/result (name-field param))
+        (try/result (resolve index (field param "type") true))))))))
+    (_ (try/result (unique (array/map params (lambda [p] (get p name))))))
+    (stem (try/result (symbol index name (field obj "kind") params)))
+    (ret (field obj "result"))
+    (kind (match ret
+      ((Number _) (field (try/result (at (get index types) (try/result (number ret)))) "kind"))
+      (_ (variant json/T Null))))]
+    (match kind
+      ((Object (:array {key "result" value body}))
+        (let/* [
+          (ok (try/result (resolve index (field body "ok") false)))
+          (error (try/result (resolve index (field body "err") false)))]
+          (variant _ Ok (new Function name stem params ok error true))))
+      (_ (variant _ Ok (new Function name stem params
+        (try/result (resolve index ret false)) (variant _ Unit) false))))))
+
+(fn/private lookup [(document json/T) (id text/T)] (result/T json/T text/T)
+  (let/* [
+    (packages (try/result (items document "packages")))
+    (interfaces (try/result (items document "interfaces")))]
+    (match (text/split id "/")
+      ((:array namespace rest)
+        (match (text/split rest "@")
+          ((:array name version)
+            (let package (text/format namespace "@" version)
+              (match (array/find packages (lambda [obj]
+                (match (field obj "name") ((String s) (text/= package s)) (_ false))))
+                ((Some p)
+                  (match (json/field (field p "interfaces") name)
+                    ((Some key) (at interfaces (try/result (number key))))
+                    (_ (raise (text/format "Unknown WIT interface " id)))))
+                (_ (raise (text/format "Unknown WIT package " package))))))
+          (_ (raise "Expected an interface version"))))
+      (_ (raise "Expected namespace:package/interface@version")))))
+
+(fn/private reserve [(seen (set/T text/T)) (s text/T)] (result/T unit/T text/T)
+  (if (set/insert seen s) (variant _ Ok ()) (raise (text/format "Duplicate C name " s))))
+
+(fn/private check-symbols [(api Interface)] (result/T unit/T text/T)
+  (let seen ((set/create text/T))
+    (do
+      (try/result (reserve seen "interface"))
+      (try/result (array/try-for-each (get api types) (lambda [d]
+        (let name (ident (get d name))
+          (do
+            (try/result (reserve seen name))
+            (match (get d kind)
+              ("resource" (reserve seen (text/format "drop_" name)))
+              ("record" (variant _ Ok ()))
+              (_ (array/try-for-each (get d parts) (lambda [p]
+                (reserve seen (text/format name "_" (ident (get p name)))))))))))))
+      (array/try-for-each (get api functions) (lambda [f] (reserve seen (get f symbol)))))))
+
+; Selects one exact interface from wasm-tools WIT JSON and checks its supported C surface.
+(fn parse [(document json/T) (id text/T) (prefix text/T)] (result/T Interface text/T)
+  (let/* [
+    (short (try/result (name-of prefix)))
+    (_ (if (or (text/contains short "-") (text/= short "wit") (text/= short "wcb"))
+      (raise "Expected a single C prefix other than wit or wcb") ()))
+    (_ (if (valid id 0 true) () (raise "Expected an ASCII interface identifier")))
+    (iface (try/result (lookup document id)))
+    (types (try/result (items document "types")))
+    (names (try/result (array/try-map (try/result (entries iface "types"))
+      (lambda [m] (definition types m)))))
+    (resources (array/filter names (lambda [d] (text/= (get d kind) "resource"))))
+    (index (new Index types names resources))
+    (functions (try/result (array/try-map (try/result (entries iface "functions"))
+      (lambda [m] (result/map-error (function index m) (lambda [s] (text/format (get m key) " - " s)))))))
+    (api (new Interface id short names resources functions))]
+    (do
+      (try/result (check-symbols api))
+      (variant _ Ok api))))
