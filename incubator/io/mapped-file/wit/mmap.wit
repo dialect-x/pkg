@@ -48,6 +48,10 @@ interface mapping {
     sync: func(offset: u64, length: u64, how: flush) -> result<_, system-error>;
     /// Applies madvise to a range starting on a page boundary.
     advise: func(offset: u64, length: u64, hint: advice) -> result<_, system-error>;
+    /// Keeps the pages of a nonempty range resident with mlock.
+    lock: func(offset: u64, length: u64) -> result<_, system-error>;
+    /// Allows the kernel to reclaim the pages of a locked range with munlock.
+    unlock: func(offset: u64, length: u64) -> result<_, system-error>;
     /// Returns one mincore residency bit per page as a list of bytes.
     residency: func(offset: u64, length: u64) -> result<list<u8>, system-error>;
     /// Releases this range of pages immediately with munmap.

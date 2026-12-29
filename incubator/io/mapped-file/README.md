@@ -4,7 +4,7 @@ Use [`dx:mmap/mapping@0.1.0`](wit/mmap.wit) to map regular files or allocate ano
 A file descriptor and its mappings have independent lifetimes.
 Map a page-aligned range, close the descriptor and use each region until the guest unmaps or drops it.
 
-The [native provider](native/provider.c) calls the operating system's [`mmap`](https://man7.org/linux/man-pages/man3/mmap.3p.html), `mprotect`, `msync`, `madvise`, `mincore` and `munmap`.
+The [native provider](native/provider.c) calls the operating system's [`mmap`](https://man7.org/linux/man-pages/man3/mmap.3p.html), `mprotect`, `msync`, `madvise`, `mlock`, `munlock`, `mincore` and `munmap`.
 This package defines the WIT contract.
 File descriptors and addresses stay in the host.
 For read-only slices, record iteration and a core Wasm adapter for an application-selected file, see [file views](view.md).
@@ -79,14 +79,23 @@ It extends shorter files and preserves any remaining bytes.
 | `region.fill`, `region.find-byte`, `region.copy-within` | Work directly on the native mapping. Search returns a region-relative byte offset. Copy accepts overlaps. |
 | `region.sync` | Request synchronous or asynchronous writeback of a shared file range with [`msync`](https://man7.org/linux/man-pages/man3/msync.3p.html). Explicit sync reports errors before unmapping. |
 | `region.advise` | Pass an access hint to [`madvise`](https://man7.org/linux/man-pages/man2/madvise.2.html). The `dont-need` hint can discard private changes on Linux. |
+| `region.lock`, `region.unlock` | Keep pages resident with [`mlock`](https://man7.org/linux/man-pages/man3/mlock.3p.html) and release the lock with `munlock`. |
 | `region.residency` | Return one byte per page from [`mincore`](https://man7.org/linux/man-pages/man2/mincore.2.html). A value of one reports a resident page at the time of the call. |
 | `region.unmap` | Release all pages owned by this region and report the system result. |
 
 Offsets and lengths use unsigned 64-bit WIT integers except for the 32-bit byte count of a single read.
 The dX adapters use the bit patterns of `i64/T` and `i32/T`.
 Byte operations allow an empty range at the end.
-Sync, advice and residency require a page-aligned start and a positive length.
+Sync, advice, locking, unlocking and residency queries require a page-aligned start and a positive length.
 Get the page size from the host because it differs between systems.
+
+Use `lock` to avoid page faults from swapping during a latency-sensitive operation.
+The kernel locks every page touched by the range, even if the last page is partial.
+This is a memory lock and does not prevent another writer from changing the file.
+A host can refuse the request with `EAGAIN`, `ENOMEM` or `EPERM` because of resource limits or privileges.
+After a successful lock, call `unlock` on the same range when finished.
+Avoid overlapping lock requests because [Linux](https://man7.org/linux/man-pages/man2/mlock.2.html) and [Darwin](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/mlock.2) handle repeated locks differently.
+Unmapping releases locks on the unmapped pages.
 
 Drop each resource through `wit-type` even after a successful explicit close or unmap.
 The host releases remaining resources on teardown.
@@ -103,5 +112,8 @@ bash incubator/io/mapped-file/tools/test-provider.sh --sparse --sanitize
 ```
 
 The [tests](tools/check.dx.in) exercise every operation through a WASI command.
+The ordinary build checks that a locked page is resident and reuses one page of lock allowance after unlocking.
+It reports when host policy prevents locking.
+Run this build even when testing with sanitizers because AddressSanitizer can intercept the locking calls without locking any memory.
 The optional sparse case maps a 4 GiB file plus four bytes on a filesystem that supports sparse files.
 The sanitizer build needs AddressSanitizer and UndefinedBehaviorSanitizer.
