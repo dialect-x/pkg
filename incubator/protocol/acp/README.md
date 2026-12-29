@@ -118,6 +118,44 @@ Clients decide which names to show and how to handle user input.
       (_ false))))
 ```
 
+## Read a session configuration
+
+Use `config` for the select and boolean controls in [ACP session configuration](https://agentclientprotocol.com/protocol/v1/session-config-options).
+The agent sends an ordered list of controls.
+When a request returns a new list, the client replaces the entire previous list.
+A select control can contain a flat list or groups of choices.
+Use `offered` to check a proposed identifier against the latest menu.
+
+```dx
+(import config)
+(import std/array)
+(import std/json)
+(import std/result)
+
+(test "choose a value from the new menu"
+  (let/* [
+    (item (new config/Choice "fast" "Fast" (variant _ None)))
+    (menu (variant config/Menu Flat (array/literal _ item)))
+    (field (new config/Field "speed" "Speed" (variant _ Some "speed")
+      (variant _ None) (variant _ Select "fast" menu)))
+    (response (json/of (new config/Snapshot (array/literal _ field))))]
+    (match ((json/decode config/Snapshot) response)
+      ((Ok {configOptions (:array {id "speed" control (Select _ choices)})})
+        (and (config/offered choices "fast") (! (config/offered choices "slow"))))
+      (_ false))))
+```
+
+A `Toggle` carries a boolean and has no choice list.
+The caller must negotiate support before sending one.
+A `Select` carries a text identifier even if that identifier is `"true"`.
+An empty list of choices decodes as `Flat`.
+Missing and null descriptions and categories both decode as `None`.
+
+`Snapshot` expects every entry to be a supported control.
+A client that also accepts future control types can dispatch by `type` and decode individual known entries as `Field`.
+Treat a malformed known control as a decoding error.
+The caller checks the size, identifiers, display text and duplicate entries before using a menu.
+
 ## Report context and cost
 
 Use `usage` for the [ACP v1 usage update](https://agentclientprotocol.com/protocol/v1/schema).

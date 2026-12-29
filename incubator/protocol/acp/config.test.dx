@@ -1,0 +1,125 @@
+(import config)
+(import std/array)
+(import std/equal)
+(import std/json)
+(import std/option)
+(import std/result)
+(import std/text)
+
+(struct/private WireChoice [(value text/T) (name text/T)] :derive [json/Encode])
+(struct/private WireGroup [(group text/T) (name text/T) (options (array/T WireChoice))] :derive [json/Encode])
+(struct/private WireSelect [(type text/T) (id text/T) (name text/T) (currentValue text/T) (options json/T)] :derive [json/Encode])
+(struct/private WireBoolean [(type text/T) (id text/T) (name text/T) (currentValue bool/T)] :derive [json/Encode])
+(struct/private WireBooleanWithOptions [(type text/T) (id text/T) (name text/T) (currentValue bool/T) (options json/T)] :derive [json/Encode])
+(struct/private WireTextBoolean [(type text/T) (id text/T) (name text/T) (currentValue text/T)] :derive [json/Encode])
+(struct/private WireSnapshot [(configOptions (array/T json/T))] :derive [json/Encode])
+(struct/private Ambiguous [(value text/T) (group text/T) (name text/T) (options (array/T WireChoice))] :derive [json/Encode])
+(struct/private Caption [(value text/T) (name text/T) (description json/T)] :derive [json/Encode])
+
+(struct/private Annotated
+  [(type text/T) (id text/T) (name text/T) (currentValue bool/T)
+    (category json/T) (description json/T)] :derive [json/Encode])
+
+(test "null annotations are optional but even a null choice list is forbidden on a boolean"
+  (let flag (new Annotated "boolean" "flag" "Flag" true (variant _ Null) (variant _ Null))
+    (and
+      (match ((json/decode config/Field) (json/of flag))
+        ((Ok {category (None) description (None) control (Toggle true)}) true)
+        (_ false))
+      (invalid (json/of (new WireBooleanWithOptions "boolean" "flag" "Flag" true (variant _ Null)))))))
+
+(test "an empty grouped menu is indistinguishable from an empty flat menu on the wire"
+  (let input (new config/Field "x" "Mode" (variant _ None) (variant _ None)
+    (variant _ Select "mode" (variant _ Grouped (array/literal config/Group))))
+    (match ((json/decode config/Field) (json/of input))
+      ((Ok {control (Select "mode" (Flat (:array)))}) true)
+      (_ false))))
+
+(fn/private selection [(items json/T)] json/T
+  (json/of (new WireSelect "select" "mode" "Mode" "true" items)))
+
+(fn/private flag [] json/T (json/of (new WireBoolean "boolean" "flag" "Flag" true)))
+
+(fn/private read [(items (array/T json/T))] (result/T config/Snapshot json/DecodeError)
+  ((json/decode config/Snapshot) (json/of (new WireSnapshot items))))
+
+(fn/private invalid [(v json/T)] bool/T
+  (result/is-err (read (array/literal _ (flag) v))))
+
+(fn/private choice [] WireChoice (new WireChoice "true" "True"))
+
+(test "flat text values and boolean values remain distinct and in order"
+  (match (read (array/literal _ (selection (json/of (array/literal _ (choice)))) (flag)))
+    ((Ok {configOptions (:array
+      {id "mode" category (None) description (None) control (Select "true" (Flat (:array {value "true" description (None)})))}
+      {id "flag" control (Toggle true)})}) true)
+    (_ false)))
+
+(test "grouped menus preserve identifiers and compare the entire choice value"
+  (let groups (array/literal _
+    (new WireGroup "slow" "Slow" (array/literal WireChoice))
+    (new WireGroup "fast" "Fast" (array/literal _ (new WireChoice "one=two" "One"))))
+    (match (read (array/literal _ (selection (json/of groups))))
+      ((Ok {configOptions (:array {control (Select "true" menu)})})
+        (and (config/offered menu "one=two")
+          (! (config/offered menu "one")) (! (config/offered menu "true"))
+          (match menu
+            ((Grouped (:array {group "slow"} {group "fast"})) true)
+            (_ false))))
+      (_ false))))
+
+(test "an empty selection has no offered values"
+  (match (read (array/literal _ (selection (json/of (array/literal WireChoice)))))
+    ((Ok {configOptions (:array {control (Select "true" (Flat (:array)))})}) true)
+    (_ false)))
+
+(test "null descriptions are absent while invalid captions fail decoding"
+  (let input (lambda [(v json/T)] (selection (json/of (array/literal _ (new Caption "x" "X" v)))))
+    (and
+      (match (read (array/literal _ (apply input (variant _ Null))))
+        ((Ok {configOptions (:array {control (Select _ (Flat (:array {description (None)})))})}) true)
+        (_ false))
+      (invalid (apply input (json/of false))))))
+
+(test "a malformed known control invalidates the whole snapshot"
+  (and
+    (invalid (json/of (new WireTextBoolean "boolean" "flag" "Flag" "true")))
+    (invalid (json/of (new WireBooleanWithOptions "boolean" "flag" "Flag" true (json/of (array/literal WireChoice)))))
+    (invalid (json/of (new WireBoolean "select" "other" "Other" true)))
+    (invalid (selection (json/of "invalid")))))
+
+(test "a snapshot of supported controls rejects unknown tags"
+  (invalid (json/of (new WireTextBoolean "future" "f" "Future" "x"))))
+
+(test "flat and grouped choices cannot share one menu"
+  (let group (json/of (new WireGroup "g" "Group" (array/literal WireChoice)))
+    (and
+      (invalid (selection (json/of (array/literal _ (json/of (choice)) group))))
+      (invalid (selection (json/of (array/literal _ group (json/of (choice))))))
+      (invalid (selection (json/of (array/literal _
+        (new Ambiguous "x" "g" "Group" (array/literal WireChoice)))))))))
+
+(test "a boolean encodes a JSON boolean and no options"
+  (let field (json/of (new config/Field "flag" "Flag" (variant _ None) (variant _ None)
+    (variant _ Toggle false)))
+    (and (match (json/field field "type") ((Some (String "boolean")) true) (_ false))
+      (match (json/field field "currentValue") ((Some (Bool false)) true) (_ false))
+      (option/is-none (json/field field "options")))))
+
+(test "category, labels and descriptions survive a typed replacement"
+  (let/* [
+    (item (new config/Choice "fast" "Fast" (variant _ Some "Short responses")))
+    (group (new config/Group "g" "Speed" (array/literal _ item)))
+    (mode (new config/Field "mode" "Mode" (variant _ Some "future") (variant _ Some "Mode description")
+      (variant _ Select "fast" (variant _ Grouped (array/literal _ group)))))
+    (flat (new config/Field "style" "Style" (variant _ None) (variant _ None)
+      (variant _ Select "fast" (variant _ Flat (array/literal _ item)))))
+    (s (new config/Snapshot (array/literal _ mode flat)))]
+    (match ((json/decode config/Snapshot) (json/of s))
+      ((Ok decoded) (equal/same s decoded))
+      (_ false))))
+
+(test "an empty snapshot clears all fields"
+  (match (read (array/literal json/T))
+    ((Ok {configOptions (:array)}) true)
+    (_ false)))
