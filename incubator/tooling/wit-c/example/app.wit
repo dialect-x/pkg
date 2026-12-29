@@ -3,6 +3,7 @@ package demo:app@1.0.0;
 /// Exercises the C provider from a WASI command.
 world app {
   import demo:buffer/buffer@1.0.0;
+  import demo:buffer/archive@1.0.0;
   import wasi:cli/environment@0.2.6;
   export wasi:cli/run@0.2.6;
 }

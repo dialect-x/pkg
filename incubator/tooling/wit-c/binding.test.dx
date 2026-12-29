@@ -1,6 +1,7 @@
 (import binding)
 (import std/array)
 (import std/json)
+(import std/map)
 (import std/result)
 (import std/text)
 
@@ -394,6 +395,55 @@
 
 (test "anonymous aliases cannot introduce C type names"
   (rejected (document "{'kind':{'type':'s16'}}" "" (read-call "0")) "Expected a named WIT alias"))
+
+(fn/private shared-resource [(owner text/T :default "1") (target text/T :default "3")] json/T
+  (let raw (text/format
+    "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0}},"
+    "{'name':'demo:fs@2.1.0','interfaces':{'store':" owner "}}],"
+    "'interfaces':[{'name':'api','package':0,'types':{'local':2,'entry':3,'leaf':4},'functions':{"
+    "'copy':{'kind':'freestanding','params':[{'name':'source','type':5}],'result':6}}},"
+    "{'name':'store','package':1,'types':{'file':0,'node':1},'functions':{}}],"
+    "'types':[{'name':'file','owner':{'interface':1},'kind':'resource'},"
+    "{'name':'node','owner':{'interface':1},'kind':{'type':0}},"
+    "{'name':'local','kind':'resource'},{'name':'entry','kind':{'type':1}},"
+    "{'name':'leaf','kind':{'type':3}},{'kind':{'handle':{'borrow':" target "}}},"
+    "{'kind':{'handle':{'own':4}}}]}")
+    (match (json/read (text/replace raw "'" "\"")) ((Ok value) value) (_ (trap)))))
+
+(fn/private linked [(input json/T) (prefix text/T) (extra bool/T :default false)] (result/T text/T text/T)
+  (let sources ((map/create text/T text/T))
+    (do
+      (map/put sources "demo:fs/store@2.1.0" prefix)
+      (if extra (map/put sources "demo:fs/store@2.1.1" "other") ())
+      (binding/header input "demo:sample/api@1.0.0" "demo" :providers sources))))
+
+(test "imported aliases name the declaring provider and reuse its resource"
+  (let input (shared-resource)
+    (and
+      (match (binding/functions input "demo:sample/api@1.0.0") ((Ok (:array "copy")) true) (_ false))
+      (match (linked input "fs")
+        ((Ok h)
+          (and
+            (text/contains h "extern const wit_interface fs_interface;")
+            (text/contains h "typedef struct fs_file demo_store_file;")
+            (text/contains h "typedef demo_store_node demo_entry;")
+            (text/contains h "demo_leaf *demo_copy(wit_call *c, demo_entry *arg_source)")
+            (text/contains h "wit_borrow(c, &args[0], 1)")
+            (text/contains h "wit_own(c, 1, out)")
+            (text/contains h ".name = \"file\", .owner = &fs_interface, .owner_name = \"demo:fs/store@2.1.0\"")
+            (! (text/contains h "drop_store_file"))))
+        (_ false)))))
+
+(test "resource imports check owners, local aliases and C prefixes"
+  (let input (shared-resource)
+    (and
+      (rejected input "Missing C prefix for resource owner demo:fs/store@2.1.0")
+      (rejected (shared-resource :owner "0") "Inconsistent WIT resource owner")
+      (rejected (shared-resource :target "0") "Expected a local WIT resource")
+      (result/is-err (linked input "demo"))
+      (result/is-err (linked input "wit"))
+      (result/is-err (linked input "bad-name"))
+      (result/is-err (linked input "fs" :extra true)))))
 
 (test "resource aliases keep one slot across forward references and typed handles"
   (let input (document (text/format

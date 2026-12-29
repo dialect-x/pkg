@@ -17,9 +17,11 @@ bash incubator/tooling/wit-c/tools/test-host.sh
 ```
 
 The [example](example/buffer.wit) lets a [dX command](example/app.dx.in) read a native snapshot after changing its original byte array.
-The [provider](example/provider.c) copies the input once and frees it when the guest drops the resource.
+The [provider](example/provider.c) saves a second snapshot through the archive interface.
+The guest drops the original and reads the saved copy using the buffer interface.
 The guest also asks which buffer operations the provider supports using a set of named flags.
-The script checks 26 drops on success and another drop during teardown after a trap.
+The script checks 26 buffer drops and one archive drop on success.
+A separate case traps after the guest drops the original and leaves the saved copy for teardown.
 With AddressSanitizer and UndefinedBehaviorSanitizer installed, repeat the last command with `--sanitize`.
 
 The same command can run with a [C implementation](example/environment.c) of [WASI CLI environment 0.2.6](https://github.com/WebAssembly/wasi-cli/blob/v0.2.6/wit/environment.wit).
@@ -37,8 +39,10 @@ set -euCo pipefail
 root=$PWD/incubator/tooling/wit-c
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-wasm-tools component wit "$root/example/buffer.wit" --json |
-  dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf > "$work/buffer.h"
+wasm-tools component wit "$root/example/buffer.wit" --json > "$work/buffer.json"
+dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf < "$work/buffer.json" > "$work/buffer.h"
+dx run "$root/main.dx" demo:buffer/archive@1.0.0 arc demo:buffer/buffer@1.0.0=buf \
+  < "$work/buffer.json" > "$work/archive.h"
 wasm-tools component wit "$root/example/cli.wit" --json |
   dx run "$root/main.dx" wasi:cli/environment@0.2.6 env > "$work/environment.h"
 cc -std=c11 -O2 -isystem "$WASMTIME_C_API/include" -I"$root/native" -I"$work" \
@@ -46,6 +50,9 @@ cc -std=c11 -O2 -isystem "$WASMTIME_C_API/include" -I"$root/native" -I"$work" \
   "$root/native/wit.c" "$root/native/wit-command.c" \
   -L"$WASMTIME_C_API/lib" -Wl,-rpath,"$WASMTIME_C_API/lib" -lwasmtime -o "$work/host"
 ```
+
+Regenerate all headers and rebuild providers with the same runtime revision when upgrading.
+The internal resource descriptor now records the declaring interface for imports.
 
 Include each generated header in one C file and implement its static declarations there.
 For example, the WIT method `snapshot.find` takes an optional range and returns an optional offset.
@@ -223,6 +230,36 @@ With the prefix `buf`, the generated header contains `typedef buf_snapshot buf_i
 The [provider](example/provider.c) implements one destructor, `buf_drop_snapshot`.
 A value from `copy` can call a method of `snapshot` and a value from the constructor can go straight to `size`.
 
+## Share a resource between providers
+
+The [archive interface](example/buffer.wit) borrows a snapshot from the buffer provider and returns an independent copy.
+
+```wit
+interface archive {
+  use buffer.{image as source};
+  type saved = source;
+  save: func(value: borrow<source>) -> saved;
+}
+```
+
+Pass one `OWNER=PREFIX` argument for each interface that declares an imported resource.
+Use the full versioned owner ID even if a different interface reexports the type.
+The [build above](#generate-a-provider) passes `demo:buffer/buffer@1.0.0=buf`.
+The generated `arc_source` and `arc_saved` both name `struct buf_snapshot`.
+
+```c
+static arc_saved *arc_save(wit_call *call, arc_source *value) {
+  return buf_copy(call, (wit_bytes){value->data, value->size});
+}
+```
+
+Register the owner before its consumers.
+The host checks the provider object, interface ID and resource name at registration.
+Each call still receives its own provider's `wit_data`.
+Only the original provider defines the destructor.
+Supply the same mapping to `binding/header` as a text map via `:providers` when generating headers from dX.
+Listing functions with `--functions` needs no C prefixes.
+
 ## Share value types
 
 Use `type` for a local name or `use` to import a value type from another interface.
@@ -285,7 +322,7 @@ A named option also keeps its declared name, as in the [buffer example](example/
 An omitted label can appear next to an empty string in the same list.
 Options of scalars, strings and byte slices use the shared C types, so `env_option_string` is a typedef of `wit_option_string`.
 
-Resource imports from another interface, asynchronous calls and resources inside aggregates need a different binding or an extension to the generator.
+Asynchronous calls and resources inside aggregates need a different binding or an extension to the generator.
 Use matching WIT sources on both sides.
 Changes to a native library's C signatures, memory ownership or error conventions still require a review of the provider.
 

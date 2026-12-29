@@ -1,6 +1,7 @@
 (import definition :as def)
 (import std/array)
 (import std/json)
+(import std/map)
 (import std/option)
 (import std/result)
 (import std/text)
@@ -145,16 +146,22 @@
     "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
     "  (void)c;\n  return " (write p target "v") ";\n}\n"))
 
-(fn/private definition [(p text/T) (d def/Definition)] text/T
+(fn/private definition [(p text/T) (d def/Definition) (providers (map/T text/T text/T))] text/T
   (let/* [
     (name (def/ident (get d name)))
     (t (text/format p "_" name))
     (parts (get d parts))]
     (match (get d kind)
       ("resource"
-        (text/format "typedef struct " t " " t ";\n"
-          "static void " p "_drop_" name "(" t " *value);\n"
-          "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))
+        (match (get d origin)
+          ((Some {id id name resource})
+            (let owner (map/get-or providers id "")
+              (text/format "extern const wit_interface " owner "_interface;\n"
+                "typedef struct " owner "_" (def/ident resource) " " t ";\n")))
+          ((None)
+            (text/format "typedef struct " t " " t ";\n"
+              "static void " p "_drop_" name "(" t " *value);\n"
+              "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))))
       ("type"
         (let target (get (array/get parts 0) item)
           (match target
@@ -236,7 +243,27 @@
 (fn/private slice [(kind text/T) (p text/T) (n i32/T)] text/T
   (if (= n 0) "NULL, 0" (text/format "wcb_" p "_" kind "s, " n)))
 
-(fn/private emit [(api def/Interface) (direct bool/T)] text/T
+; Only providers that declare a referenced resource may supply a C prefix.
+(fn/private check-providers [(api def/Interface) (providers (map/T text/T text/T))] (result/T unit/T text/T)
+  (let used ((map/create text/T text/T))
+    (do
+      (map/put used (get api prefix) (get api name))
+      (try/result (array/try-for-each (get api resources) (lambda [d]
+        (match (get d origin)
+          ((None) (variant _ Ok ()))
+          ((Some {id id})
+            (let prefix (try/result (result/of-option (map/get providers id)
+              (text/format "Missing C prefix for resource owner " id)))
+              (do
+                (try/result (def/check-prefix prefix))
+                (if (text/= (map/get-or used prefix id) id) ()
+                  (raise (text/format "Duplicate C provider prefix " prefix)))
+                (map/put used prefix id)
+                (variant _ Ok ()))))))))
+      (if (= (map/size used) (+ 1 (map/size providers))) (variant _ Ok ())
+        (raise "Unused WIT resource provider")))))
+
+(fn/private emit [(api def/Interface) (direct bool/T) (providers (map/T text/T text/T))] text/T
   (let/* [
     (p (get api prefix))
     (functions (array/map (get api functions) (lambda [f]
@@ -244,9 +271,14 @@
         (if (or (get f fallible) (has-value (get f ok))) 1 0)
         ", wcb_call_" p "_" (get f symbol) "},\n"))))
     (resources (array/map (get api resources) (lambda [d]
-      (text/format "  {\"" (get d name) "\", wcb_drop_" p "_" (def/ident (get d name)) "},\n"))))]
+      (match (get d origin)
+        ((Some {id id name name})
+          (text/format "  {.name = \"" name "\", .owner = &" (map/get-or providers id "")
+            "_interface, .owner_name = \"" id "\"},\n"))
+        ((None)
+          (text/format "  {.name = \"" (get d name) "\", .drop = wcb_drop_" p "_" (def/ident (get d name)) "},\n"))))))]
     (text/format "// Generated for " (get api name) " by wit-c.\n#include \"wit-binding.h\"\n\n"
-      (text/join (array/map (get api types) (lambda [d] (definition p d))) "\n") "\n"
+      (text/join (array/map (get api types) (lambda [d] (definition p d providers))) "\n") "\n"
       (text/join (array/map (get api functions) (lambda [f] (call p f direct))) "\n") "\n"
       (registry "resource" p resources)
       (registry "function" p functions)
@@ -257,8 +289,15 @@
 
 ; Generates one typed C provider header from the JSON output of wasm-tools component wit.
 ; Selects a versioned interface such as example:store/data@1.0.0 and prefixes its native symbols.
-(fn header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
-  (result/map (def/parse document id prefix) (lambda [api] (emit api false))))
+; @param providers Maps each imported resource's declaring interface ID to its C prefix.
+(fn header [(document json/T) (id text/T) (prefix text/T)
+  (providers (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (let/* [
+    (api (try/result (def/parse document id prefix)))
+    (by-id (option/value-or providers ((map/create text/T text/T))))]
+    (do
+      (try/result (check-providers api by-id))
+      (variant _ Ok (emit api false by-id)))))
 
 (fn/private direct-scalar [(t def/Type)] bool/T
   (match t
@@ -274,7 +313,7 @@
         (and (! (get f fallible))
           (or (! (has-value (get f ok))) (direct-scalar (get f ok)))
           (array/all (get f params) (lambda [arg] (direct-scalar (get arg item))))))))
-      (variant _ Ok (emit api true))
+      (variant _ Ok (emit api true ((map/create text/T text/T))))
       (raise "Direct C bindings require only numeric, Boolean or character scalars and no type declarations"))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.

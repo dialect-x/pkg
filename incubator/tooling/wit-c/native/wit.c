@@ -108,10 +108,19 @@ static uint32_t reserve(wit_host *host) {
   return rep;
 }
 
-static slot *lookup(binding *owner, size_t index, uint32_t rep) {
-  if (!rep || rep > owner->host->size) return NULL;
-  slot *s = &owner->host->slots[rep - 1];
-  return s->value && s->type == &owner->api->resources[index] ? s : NULL;
+static uint32_t type_id(const callback *cb) {
+  return cb->owner->base + (uint32_t)cb->index;
+}
+
+static const wit_resource *resource_type(const callback *cb) {
+  return &cb->owner->api->resources[cb->index];
+}
+
+static slot *lookup(const callback *cb, uint32_t rep) {
+  wit_host *host = cb->owner->host;
+  if (!rep || rep > host->size) return NULL;
+  slot *s = &host->slots[rep - 1];
+  return s->value && s->type == resource_type(cb) ? s : NULL;
 }
 
 static void release(wit_host *host, uint32_t rep) {
@@ -124,32 +133,34 @@ static void release(wit_host *host, uint32_t rep) {
 static wasmtime_error_t *drop(void *data, wasmtime_context_t *context, uint32_t rep) {
   (void)context;
   callback *cb = data;
-  if (!lookup(cb->owner, cb->index, rep)) return wasmtime_error_new("Invalid WIT resource");
+  if (!lookup(cb, rep)) return wasmtime_error_new("Invalid WIT resource");
   release(cb->owner->host, rep);
   return NULL;
 }
 
 wit_val wit_own(wit_call *call, size_t index, void *value) {
-  binding *owner = call->owner;
-  const wit_resource *type = &owner->api->resources[index];
+  // The caller keeps its provider data even when the returned resource belongs to another interface.
+  const callback *cb = &call->owner->entries[index];
+  const wit_resource *type = resource_type(cb);
+  wit_host *host = cb->owner->host;
   if (!value) {
     wit_fail(call, "Missing WIT resource");
     return wit_unit();
   }
-  uint32_t rep = wit_valid(call) ? reserve(owner->host) : 0;
+  uint32_t rep = wit_valid(call) ? reserve(host) : 0;
   if (!rep) {
     type->drop(value);
     wit_fail(call, "Cannot reserve WIT resource");
     return wit_unit();
   }
-  owner->host->slots[rep - 1] = (slot){value, type, 0};
+  host->slots[rep - 1] = (slot){value, type, 0};
   wasmtime_component_resource_host_t *resource =
-    wasmtime_component_resource_host_new(true, rep, owner->base + (uint32_t)index);
+    wasmtime_component_resource_host_new(true, rep, type_id(cb));
   wit_val out = {.kind = WASMTIME_COMPONENT_RESOURCE};
   call->error = wasmtime_component_resource_host_to_any(call->context, resource, &out.of.resource);
   wasmtime_component_resource_host_delete(resource);
   if (!call->error) return out;
-  release(owner->host, rep);
+  release(host, rep);
   return wit_unit();
 }
 
@@ -159,11 +170,12 @@ void *wit_borrow(wit_call *call, const wit_val *arg, size_t index) {
     wasmtime_component_resource_host_t *resource;
     call->error = wasmtime_component_resource_any_to_host(call->context, arg->of.resource, &resource);
     if (call->error) return NULL;
+    const callback *cb = &call->owner->entries[index];
     bool matches = !wasmtime_component_resource_host_owned(resource) &&
-      wasmtime_component_resource_host_type(resource) == call->owner->base + index;
+      wasmtime_component_resource_host_type(resource) == type_id(cb);
     uint32_t rep = wasmtime_component_resource_host_rep(resource);
     wasmtime_component_resource_host_delete(resource);
-    slot *s = matches ? lookup(call->owner, index, rep) : NULL;
+    slot *s = matches ? lookup(cb, rep) : NULL;
     if (s) return s->value;
   }
   wit_fail(call, "Expected a borrowed WIT resource of the declared type");
@@ -190,6 +202,19 @@ static wasmtime_error_t *invoke(void *data, wasmtime_context_t *context,
   return call.error;
 }
 
+// Resolves an imported handle to the callback that owns its type and destructor.
+static const callback *import_resource(const wit_host *host, const wit_resource *resource) {
+  for (const binding *b = host->interfaces; b; b = b->next) {
+    if (b->api != resource->owner) continue;
+    if (strcmp(b->api->name, resource->owner_name)) return NULL;
+    for (size_t i = 0; i < b->api->nresources; ++i) {
+      const wit_resource *local = &b->api->resources[i];
+      if (local->drop && !strcmp(local->name, resource->name)) return &b->entries[i];
+    }
+  }
+  return NULL;
+}
+
 wasmtime_error_t *wit_host_add(wit_host *host, wasmtime_component_linker_t *linker,
                                 const wit_interface *api, void *data) {
   size_t limit = (SIZE_MAX - sizeof(binding)) / sizeof(callback);
@@ -200,6 +225,19 @@ wasmtime_error_t *wit_host_add(wit_host *host, wasmtime_component_linker_t *link
   binding *b = malloc(sizeof *b + n * sizeof(callback));
   if (!b) return wasmtime_error_new("Cannot allocate WIT interface");
   *b = (binding){host, host->interfaces, api, host->types, data};
+  for (size_t i = 0; i < api->nresources; ++i) {
+    const wit_resource *r = &api->resources[i];
+    if (r->drop) {
+      b->entries[i] = (callback){b, i};
+    } else {
+      const callback *source = r->owner_name ? import_resource(host, r) : NULL;
+      if (!source) {
+        free(b);
+        return wasmtime_error_new("Missing or mismatched WIT resource owner");
+      }
+      b->entries[i] = *source;
+    }
+  }
   host->interfaces = b;
   host->types += (uint32_t)api->nresources;
   wasmtime_component_linker_instance_t *root = wasmtime_component_linker_root(linker), *instance = NULL;
@@ -208,9 +246,9 @@ wasmtime_error_t *wit_host_add(wit_host *host, wasmtime_component_linker_t *link
   for (size_t i = 0; !error && i < api->nresources; ++i) {
     const char *name = api->resources[i].name;
     callback *cb = &b->entries[i];
-    *cb = (callback){b, i};
+    if (cb->owner != b) continue;
     wasmtime_component_resource_type_t *type =
-      wasmtime_component_resource_type_new_host(b->base + (uint32_t)i);
+      wasmtime_component_resource_type_new_host(type_id(cb));
     error = wasmtime_component_linker_instance_add_resource(
       instance, name, strlen(name), type, drop, cb, NULL);
     wasmtime_component_resource_type_delete(type);

@@ -68,6 +68,17 @@ interface buffer {
   check: func(bytes: list<u8>) -> result;
 }
 
+/// Copies a snapshot without owning its resource type.
+interface archive {
+  use buffer.{image as source};
+
+  /// Names the saved snapshot.
+  type saved = source;
+
+  /// Saves a separate copy that can outlive the input.
+  save: func(value: borrow<source>) -> saved;
+}
+
 /// Shares counters independently of the snapshot operations.
 interface metrics {
   /// Counts resource events.

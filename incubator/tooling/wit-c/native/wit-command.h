@@ -5,6 +5,7 @@
 #include <wasi.h>
 
 // Associates a generated interface with its application-owned context.
+// Place resource owners before interfaces that import their handles.
 typedef struct {
   const wit_interface *interface;
   void *data;

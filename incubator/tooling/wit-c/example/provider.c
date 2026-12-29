@@ -1,5 +1,6 @@
 #include "wit-command.h"
 #include "buffer.h"
+#include "archive.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,10 @@ static buf_image *buf_copy(wit_call *call, wit_bytes input) {
   s->size = input.size;
   if (s->size) memcpy(s->data, input.data, s->size);
   return s;
+}
+
+static arc_saved *arc_save(wit_call *call, arc_source *value) {
+  return buf_copy(call, (wit_bytes){value->data, value->size});
 }
 
 static buf_snapshot *buf_new_snapshot(wit_call *call, wit_string text) {
@@ -97,19 +102,20 @@ static buf_stats buf_snapshot_counts(wit_call *call) {
 }
 
 int main(int argc, char **argv) {
-  counts stats = {0};
-  const wit_provider provider = {&buf_interface, &stats};
+  counts stats = {0}, saved = {0};
+  const wit_provider providers[] = {
+    {&buf_interface, &stats}, {&arc_interface, &saved}, {&env_interface, NULL}
+  };
   int status;
   if (argc == 3 && !strcmp(argv[1], "--isolated")) {
-    const wit_provider providers[] = {provider, {&env_interface, NULL}};
-    status = wit_run(argv[2], NULL, providers, 2);
+    status = wit_run(argv[2], NULL, providers, 3);
   } else {
-    status = wit_command(argc, argv, &provider, 1);
+    status = wit_command(argc, argv, providers, 2);
   }
-  if (stats.created != stats.dropped) {
+  if (stats.created != stats.dropped || saved.created != saved.dropped) {
     fputs("Unreleased snapshot\n", stderr);
     return 3;
   }
-  if (stats.created) printf("Released %u\n", stats.dropped);
+  if (stats.created || saved.created) printf("Released %u buffer and %u archive snapshots\n", stats.dropped, saved.dropped);
   return status;
 }
