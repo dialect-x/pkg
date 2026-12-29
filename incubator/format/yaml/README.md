@@ -119,7 +119,7 @@ You can delimit one document with `---` and `...` on their own lines.
 
 `config/read` rejects multiple documents.
 Both readers reject directives, tags, anchors, aliases and complex keys.
-Keep plain scalars and all mapping keys on one line.
+Keep each mapping key on one line.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
 
 ## Flow collections
@@ -141,16 +141,28 @@ The brackets belong to the value of `ports`, so the closing bracket stays indent
     (_ false)))
 ```
 
-## Quoted values across lines
+## Values across lines
 
-Both kinds of quotes follow [YAML line folding](https://yaml.org/spec/1.2.2/#65-line-folding).
+Plain and quoted values follow [YAML line folding](https://yaml.org/spec/1.2.2/#65-line-folding).
 An ordinary break becomes a space.
 One or more blank lines between two lines of text give one line feed per blank line instead.
 Folding removes the spaces and tabs around the break.
-An indented `#` inside the quotes remains part of the value.
-
 Indent continuations past the enclosing block key or dash, including a line with only the closing quote.
 At the document root you may continue in the first column.
+
+A comment or an unindented document marker ends a [plain value](https://yaml.org/spec/1.2.2/#733-plain-style).
+The reader resolves numbers and booleans after joining the lines.
+
+```dx
+(import config)
+
+(test "fold a description with two paragraphs"
+  (match (config/read "description: 24\n  seats available\n\n  Booking required.\n")
+    ((Ok (Object (:array {key "description" value (String "24 seats available\nBooking required.")}))) true)
+    (_ false)))
+```
+
+An indented `#` inside quotes remains part of the value.
 An unindented document marker cannot appear inside a quoted value.
 
 In double quotes a [backslash at the end of a line](https://yaml.org/spec/1.2.2/#731-double-quoted-style) suppresses the break and keeps any spaces before it.
