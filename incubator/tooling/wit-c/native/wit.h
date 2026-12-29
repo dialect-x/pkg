@@ -26,6 +26,7 @@ typedef struct wit_interface wit_interface;
 wit_host *wit_host_new(void);
 
 // Registers one generated interface before instantiation and borrows the provider's data.
+// Register the declaring provider before any interface that imports its resources.
 wasmtime_error_t *wit_host_add(wit_host *, wasmtime_component_linker_t *,
                                const wit_interface *, void *data);
 

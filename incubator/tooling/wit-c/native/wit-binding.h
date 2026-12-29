@@ -13,10 +13,12 @@ typedef struct {
   wit_val (*invoke)(wit_call *, const wit_val *);
 } wit_function;
 
-// Pairs a resource name with its native destructor.
+// Declares a local destructor or identifies the provider that owns a shared resource.
 typedef struct {
   const char *name;
   void (*drop)(void *);
+  const wit_interface *owner;
+  const char *owner_name;
 } wit_resource;
 
 // Lists resources and functions in their generated order.

@@ -44,11 +44,17 @@
     (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65536 -1))))
     (option/is-none (host/buffer--snapshot--find copy 42 (variant _ None)))))
 
+(fn/private save [(bytes byte-array/T)] t/resource--snapshot
+  (let/* [
+    (original (host/buffer--copy bytes))
+    (saved (host/archive--save original))]
+    (do (t/drop--snapshot original) saved)))
+
 (fn/private ranges [] bool/T
   (let/* [
     (bytes (byte-array/repeat 255 65537))
     (_ (byte-array/set bytes 65535 0))
-    (copy (host/buffer--copy bytes))
+    (copy (save bytes))
     (_ (byte-array/set bytes 65535 12))
     (ok (and
       (search copy)
@@ -111,5 +117,5 @@
         (raise ())))
     ((:array _ "surrogate") (do (host/buffer--characters (array/literal _ 65 55296 66)) (raise ())))
     ((:array _ "too large") (do (host/buffer--characters (array/literal _ 1114112)) (raise ())))
-    ((:array _ "trap") (do (host/buffer--copy (byte-array/create 0)) (trap)))
+    ((:array _ "trap") (do (save (byte-array/create 0)) (trap)))
     (_ (raise ()))))

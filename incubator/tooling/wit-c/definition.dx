@@ -14,8 +14,12 @@
 ; Names a field, case or parameter with its resolved type.
 (struct Part [(name text/T) (item Type)])
 
+; Identifies the interface and name that own a shared resource.
+(struct Origin [(id text/T) (name text/T)])
+
 ; Describes a value type or resource in dependency order, including anonymous lists, tuples and options.
-(struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))])
+(struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))
+  (origin (option/T Origin))])
 
 ; Keeps the exact linker spelling beside the C callback name and signature.
 (struct Function [(name text/T) (symbol text/T) (params (array/T Part))
@@ -28,7 +32,7 @@
 (enum/private State (Pending) (Visiting) (Defined Type))
 
 ; An owner of -1 denotes the selected interface and other owners index the resolved interfaces.
-(struct/private Index [(types (array/T json/T)) (interfaces (array/T json/T))
+(struct/private Index [(types (array/T json/T)) (interfaces (array/T json/T)) (packages (array/T json/T))
   (local (map/T i32/T text/T)) (owner i32/T)
   (names (vector/T Definition)) (resources (vector/T Definition)) (states (array/T State))])
 
@@ -140,7 +144,6 @@
         (match (field obj "kind")
           ((Object (:array {key "list" value (String "u8")}))
             (variant _ Ok (variant _ Scalar "bytes" "wit_bytes")))
-          ((String "resource") :when (!= owner -1) (raise "Expected a local WIT resource"))
           (_
             (let/* [
               (scope (if (= owner (get index owner)) index (with index {owner owner})))
@@ -188,7 +191,24 @@
     (name (match local
       ((Some name) name)
       ((None) (text/format tag "_" (text/join (array/map parts type-stem) "_")))))]
-    (variant _ Ok (new Definition key name tag parts))))
+    (variant _ Ok (new Definition key name tag parts (variant _ None)))))
+
+(fn/private resource-origin [(index Index) (obj json/T)] (result/T (option/T Origin) text/T)
+  (if (= (get index owner) -1) (variant _ Ok (variant _ None))
+    (let/* [
+      (iface (try/result (at (get index interfaces) (get index owner))))
+      (name (try/result (name-field iface)))
+      (package (try/result (at (get index packages) (try/result (number (field iface "package"))))))
+      (registered (try/result (number (field (field package "interfaces") name))))
+      (_ (if (!= registered (get index owner)) (raise "Inconsistent WIT resource owner") ()))
+      (id (match (field package "name")
+        ((String s)
+          (match (text/split s "@")
+            ((:array base version) :when (and (! (text/= version "")) (valid s 0 true))
+              (text/format base "/" name "@" version))
+            (_ (raise "Expected a versioned WIT resource owner"))))
+        (_ (raise "Missing WIT package name"))))]
+      (variant _ Ok (variant _ Some (new Origin id (try/result (name-field obj))))))))
 
 ; Adds each type after its dependencies and detects cycles during traversal.
 (fn/private definition [(index Index) (key i32/T) (local (option/T text/T))] (result/T Type text/T)
@@ -201,12 +221,13 @@
         (_ (array/set (get index states) key (variant _ Visiting)))
         (d (match (field obj "kind")
           ((String "resource")
-            (new Definition key (try/result (name-field obj)) "resource" (array/literal _)))
+            (new Definition key (try/result (result/of-option local "Expected a named WIT resource"))
+              "resource" (array/literal _) (try/result (resource-origin index obj))))
           ((Object (:array {key "type" value body}))
             (let/* [
               (name (try/result (result/of-option local "Expected a named WIT alias")))
               (target (try/result (value index body true)))]
-              (new Definition key name "type" (array/literal _ (new Part "target" target)))))
+              (new Definition key name "type" (array/literal _ (new Part "target" target)) (variant _ None))))
           ((Object (:array {key tag value body})) (try/result (aggregate index key tag body local)))
           (_ (raise "Unsupported WIT type definition"))))
         (name (ident (get d name)))
@@ -256,7 +277,8 @@
       (let/* [
         (key (try/result (number id)))
         (resources (get index resources))
-        (i (try/result (result/of-option (vector/find-index resources (lambda [d] (= (get d key) key)))
+        (i (try/result (result/of-option (vector/find-index resources (lambda [d]
+          (and (= (get d key) key) (! (option/is-some (get d origin))))))
           "Expected a local WIT resource")))
         (owner (get (vector/get resources i) name))]
         (match tag
@@ -296,24 +318,21 @@
     (stem (try/result (symbol index name (field obj "kind") params ok)))]
     (variant _ Ok (new Function name stem params ok error (option/is-some arms)))))
 
-(fn/private lookup [(document json/T) (id text/T)] (result/T json/T text/T)
-  (let/* [
-    (packages (try/result (items document "packages")))
-    (interfaces (try/result (items document "interfaces")))]
-    (match (text/split id "/")
-      ((:array namespace rest)
-        (match (text/split rest "@")
-          ((:array name version)
-            (let package (text/format namespace "@" version)
-              (match (array/find packages (lambda [obj]
-                (match (field obj "name") ((String s) (text/= package s)) (_ false))))
-                ((Some p)
-                  (match (json/field (field p "interfaces") name)
-                    ((Some key) (at interfaces (try/result (number key))))
-                    (_ (raise (text/format "Unknown WIT interface " id)))))
-                (_ (raise (text/format "Unknown WIT package " package))))))
-          (_ (raise "Expected an interface version"))))
-      (_ (raise "Expected namespace:package/interface@version")))))
+(fn/private lookup [(packages (array/T json/T)) (interfaces (array/T json/T)) (id text/T)] (result/T json/T text/T)
+  (match (text/split id "/")
+    ((:array namespace rest)
+      (match (text/split rest "@")
+        ((:array name version)
+          (let package (text/format namespace "@" version)
+            (match (array/find packages (lambda [obj]
+              (match (field obj "name") ((String s) (text/= package s)) (_ false))))
+              ((Some p)
+                (match (json/field (field p "interfaces") name)
+                  ((Some key) (at interfaces (try/result (number key))))
+                  (_ (raise (text/format "Unknown WIT interface " id)))))
+              (_ (raise (text/format "Unknown WIT package " package))))))
+        (_ (raise "Expected an interface version"))))
+    (_ (raise "Expected namespace:package/interface@version"))))
 
 (fn/private reserve [(seen (set/T text/T)) (s text/T)] (result/T unit/T text/T)
   (if (set/insert seen s) (variant _ Ok ()) (raise (text/format "Duplicate C name " s))))
@@ -327,24 +346,31 @@
           (do
             (try/result (reserve seen name))
             (match (get d kind)
-              ("resource" (reserve seen (text/format "drop_" name)))
+              ("resource" :when (! (option/is-some (get d origin))) (reserve seen (text/format "drop_" name)))
               ((:or "enum" "variant" "flags") (array/try-for-each (get d parts) (lambda [p]
                 (reserve seen (text/format name "_" (ident (get p name)))))))
               (_ (variant _ Ok ()))))))))
       (array/try-for-each (get api functions) (lambda [f] (reserve seen (get f symbol)))))))
 
+; Checks the C prefix shared by an interface's native declarations.
+(fn check-prefix [(prefix text/T)] (result/T unit/T text/T)
+  (let/* [
+    (words (text/split prefix "_"))
+    (first (array/get words 0))]
+    (if (or (text/= first "wit") (text/= first "wcb") (text/contains prefix "-")
+      (! (array/all words (lambda [word] (valid word 0 false)))))
+      (raise "Expected a lowercase C prefix outside the wit and wcb namespaces") (variant _ Ok ()))))
+
 ; Selects one exact interface from wasm-tools WIT JSON and checks its supported C surface.
 (fn parse [(document json/T) (id text/T) (prefix text/T)] (result/T Interface text/T)
   (let/* [
-    (words (text/split prefix "_"))
-    (first (array/get words 0))
-    (_ (if (or (text/= first "wit") (text/= first "wcb") (text/contains prefix "-")
-      (! (array/all words (lambda [word] (valid word 0 false)))))
-      (raise "Expected a lowercase C prefix outside the wit and wcb namespaces") ()))
+    (_ (try/result (check-prefix prefix)))
     (_ (if (valid id 0 true) () (raise "Expected an ASCII interface identifier")))
-    (iface (try/result (lookup document id)))
+    (packages (try/result (items document "packages")))
+    (interfaces (try/result (items document "interfaces")))
+    (iface (try/result (lookup packages interfaces id)))
     (types (try/result (items document "types")))
-    (index (new Index types (try/result (items document "interfaces"))
+    (index (new Index types interfaces packages
       ((map/create i32/T text/T)) -1 ((vector/create Definition))
       ((vector/create Definition)) (array/repeat (variant State Pending) (array/length types))))
     (keys (try/result (array/try-map (try/result (entries iface "types"))

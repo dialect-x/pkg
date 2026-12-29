@@ -2,6 +2,7 @@
 (import std/array)
 (import std/cli)
 (import std/json)
+(import std/map)
 (import std/result)
 (import std/text)
 
@@ -9,14 +10,29 @@
   (let source (try/result (cli/read-stdin-text) :map-error cli/format-stdin-error)
     (result/map-error (json/read source) (lambda [at] (text/format "Invalid WIT JSON at " at)))))
 
+(fn/private providers [(args (array/T text/T))] (result/T (map/T text/T text/T) text/T)
+  (let/* [
+    (out ((map/create text/T text/T)))
+    (rest (array/init (- (array/length args) 2) (lambda [i] (array/get args (+ i 2)))))]
+    (do
+      (try/result (array/try-for-each rest (lambda [arg]
+        (match (text/split arg "=")
+          ((:array id prefix)
+            (if (map/contains out id) (raise (text/format "Duplicate WIT resource owner " id))
+              (do (map/put out id prefix) (variant _ Ok ()))))
+          (_ (raise "Expected OWNER=PREFIX"))))))
+      (variant _ Ok out))))
+
 (fn/private run [] (result/T text/T text/T)
   (match (cli/args)
     ((:array "--functions" id)
       (result/map (binding/functions (try/result (document)) id)
         (lambda [names] (text/join (array/map names (lambda [s] (text/format s "\n"))) ""))))
     ((:array "--direct" id prefix) (binding/direct-header (try/result (document)) id prefix))
-    ((:array id prefix) :when (! (text/starts-with id "--")) (binding/header (try/result (document)) id prefix))
-    (_ (raise "Usage: wit-c [--direct] INTERFACE PREFIX | wit-c --functions INTERFACE"))))
+    ((:as (:array id prefix :rest) args) :when (! (text/starts-with id "--"))
+      (let sources (try/result (providers args))
+        (binding/header (try/result (document)) id prefix :providers sources)))
+    (_ (raise "Usage: wit-c INTERFACE PREFIX [OWNER=PREFIX ...] | wit-c --direct INTERFACE PREFIX | wit-c --functions INTERFACE"))))
 
 ; Reads a resolved WIT document and writes a C header or an operation list.
 (fn main [] unit/T
