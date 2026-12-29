@@ -82,7 +82,8 @@ int main(int argc, char **argv) {
       ok = sqlite3_exec(db.connection, "CREATE TABLE denied(x)", NULL, NULL, NULL) == SQLITE_OK;
       sqlite3_commit_hook(db.connection, veto_commit, NULL);
     }
-    ok = ok && check(context, &instance, argv[i]) && !db.statement && !sqlite3_next_stmt(db.connection, NULL);
+    ok = ok && check(context, &instance, argv[i]) && !db.statement &&
+      !sqlite3_next_stmt(db.connection, NULL) && sqlite3_get_autocommit(db.connection);
     if (veto) sqlite3_commit_hook(db.connection, NULL, NULL);
     printf("%s %s\n", ok ? "ok" : "FAIL", argv[i]);
   }

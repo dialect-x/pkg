@@ -3,6 +3,7 @@
 (import std/equal)
 (import std/iter)
 (import std/option)
+(import std/result)
 (import std/text)
 (import std/vector)
 
@@ -100,12 +101,56 @@
         ((Err (Sqlite 1 message)) (> (text/code-unit-length message) 0)) (_ false))
       (integer "SELECT count(*) FROM counts" 1))))
 
-; Distinguishes an error decoding a returned value from rolling back a write.
+(fn/private cancel-insert [] (result/T i32/T text/T)
+  (if (command "INSERT INTO ledger VALUES (2)") (raise "cancelled") (trap)))
+
+(fn/private outer [] (result/T i32/T db/Error)
+  (do
+    (try/result (db/run "INSERT INTO ledger VALUES (1)"))
+    (match (db/transaction cancel-insert)
+      ((Err (Action "cancelled" (None))) ())
+      (_ (trap)))
+    (try/result (db/run "INSERT INTO ledger VALUES (3)"))
+    (variant _ Ok 42)))
+
+(fn/private nested [] bool/T
+  (and
+    (command "CREATE TABLE ledger (id INTEGER PRIMARY KEY)")
+    (match (db/transaction outer) ((Ok 42) true) (_ false))
+    (integer "SELECT sum(id) FROM ledger" 4)
+    (command "BEGIN")
+    (match (db/transaction (lambda [] (db/run "INSERT INTO ledger VALUES (4)"))) ((Ok _) true) (_ false))
+    (integer "SELECT sum(id) FROM ledger" 8)
+    (command "ROLLBACK")
+    (integer "SELECT sum(id) FROM ledger" 4)
+    (match (db/transaction (lambda [] (db/run "INSERT OR ROLLBACK INTO ledger VALUES (1)")))
+      ((Err (Action (Sqlite 19 _) (Some (Sqlite 1 _)))) true)
+      (_ false))
+    (integer "SELECT sum(id) FROM ledger" 4)))
+
+; A deferred constraint fails when the outermost savepoint is released.
+(fn/private deferred [] bool/T
+  (and
+    (command "PRAGMA foreign_keys = ON")
+    (command "CREATE TABLE parent (id PRIMARY KEY)")
+    (command "CREATE TABLE child (id REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)")
+    (match (db/transaction (lambda [] (db/run "INSERT INTO child VALUES (1)")))
+      ((Err (Release (Sqlite 19 _) (None))) true)
+      (_ false))
+    (integer "SELECT count(*) FROM child" 0)
+    (command "BEGIN")
+    (command "ROLLBACK")))
+
+; Checks transaction scopes and distinguishes decoding failures from a rolled back write.
 (fn returning [] bool/T
   (let sql "INSERT INTO events VALUES (1) RETURNING CAST(X'80' AS TEXT)"
     (and
+      (nested)
+      (deferred)
       (command "CREATE TABLE events (id INTEGER)")
       (match (db/run sql) ((Err (InvalidText)) true) (_ false))
+      (integer "SELECT count(*) FROM events" 1)
+      (match (db/transaction (lambda [] (db/run sql))) ((Err (Action (InvalidText) (None))) true) (_ false))
       (integer "SELECT count(*) FROM events" 1)
       (command "BEGIN")
       (match (db/run sql) ((Err (InvalidText)) true) (_ false))
@@ -139,6 +184,8 @@
             (_ false)))
         (_ false)))))
 
+(fn/private unexpected [] (result/T unit/T db/Error) (trap))
+
 ; Checks the visitor's column order, row ownership and access to the active connection.
 (fn visiting [] bool/T
   (let/* [
@@ -149,6 +196,7 @@
       (do
         (vector/push out row)
         (and (equal/same columns names)
+          (match (db/transaction unexpected) ((Err (Start (Busy))) true) (_ false))
           (match (db/run "SELECT 99") ((Err (Busy)) true) (_ false)))))
       (array/literal db/Value (variant _ Text "first"))))]
     (and
@@ -239,6 +287,7 @@
   (let/* [
     (sql "INSERT INTO taken VALUES (?)")
     (inputs (ids 1 5))
+    (replay (ids 1 5))
     (bad (ref/cast text/T (u16-array/literal 55296)))
     (sets (array/literal (array/T db/Value)
       (array/literal _ (variant _ Integer (i64/from-i32 5)))
@@ -256,7 +305,16 @@
       (integer "SELECT sum(id) FROM taken" 6)
       (command "ROLLBACK")
       (integer "SELECT count(*) FROM taken" 1)
-      (match (db/run-many sql inputs) ((Ok n) (i64/= n (i64/from-i32 1))) (_ false))
+      (match (iter/next inputs)
+        ((Some (:array (Integer n))) (i64/= n (i64/from-i32 4)))
+        (_ false))
+      (match (db/transaction (lambda [] (db/run-many sql replay)))
+        ((Err (Action {completed n cause (Sqlite 19 _)} (None))) (i64/= n (i64/from-i32 2)))
+        (_ false))
+      (integer "SELECT count(*) FROM taken" 1)
+      (match (db/transaction (lambda [] (db/run-many sql replay)))
+        ((Ok n) (i64/= n (i64/from-i32 1)))
+        (_ false))
       (match (db/run-many sql items)
         ((Err {completed n cause (ParameterCount 1 0)}) (i64/= n (i64/from-i32 1))) (_ false))
       (match (db/run-many sql items)
@@ -267,6 +325,9 @@
 (fn veto [] bool/T
   (let seen (new Counter 0)
     (and
+      (match (db/transaction (lambda [] (db/run "INSERT INTO denied VALUES (6)")))
+        ((Err (Release (Sqlite 19 _) (None))) true)
+        (_ false))
       (match (db/visit "INSERT INTO denied VALUES (7) RETURNING x" (lambda [_ _]
         (do (set seen count (+ (get seen count) 1)) false)))
         ((Err (Sqlite 19 _)) (= (get seen count) 1)) (_ false))

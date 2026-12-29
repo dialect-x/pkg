@@ -1,5 +1,5 @@
 ; @module
-; Runs one prepared statement on a connection supplied by the host.
+; Runs prepared statements and transactions on a connection supplied by the host.
 
 (import host)
 (import std/array)
@@ -129,6 +129,38 @@
     (match answer
       ((Err _) answer)
       ((Ok _) (if (= code 0) answer (raise (failure code)))))))
+
+; Identifies the failing transaction step and preserves any error during rollback.
+; Action carries the callback's original error and Release carries the error closing the savepoint.
+; The optional cleanup error records a failed rollback or subsequent release.
+(enum (TransactionError E) (Start Error) (Action E (option/T Error)) (Release Error (option/T Error)))
+
+(fn/private control [(sql text/T)] (result/T (array/T text/T) Error)
+  (visit sql (lambda [_ _] false)))
+
+; A rollback to a savepoint leaves it active.
+; Never release after a failed rollback because the changes could still be pending.
+(fn/private cancel [] (option/T Error)
+  (match (control "ROLLBACK TO dx_transaction")
+    ((Err cause) (variant _ Some cause))
+    ((Ok _)
+      (match (control "RELEASE dx_transaction")
+        ((Err cause) (variant _ Some cause))
+        ((Ok _) (variant _ None))))))
+
+; Runs the callback once after opening a savepoint and releases it on success.
+; Attempts to roll back the scope on a returned error or a failed release.
+; An enclosing transaction can still undo the changes.
+; The callback must leave transaction control to this function.
+(fn (transaction Item E) [(action (-> (result/T Item E)))] (result/T Item (TransactionError E))
+  (do
+    (try/result (control "SAVEPOINT dx_transaction") :map-error (lambda [e] (variant _ Start e)))
+    (match (apply action)
+      ((Err cause) (raise (variant _ Action cause (cancel))))
+      ((Ok value)
+        (match (control "RELEASE dx_transaction")
+          ((Err cause) (raise (variant _ Release cause (cancel))))
+          ((Ok _) (variant _ Ok value)))))))
 
 ; Prepares one statement, binds every slot by index and returns all its rows.
 ; Returns an empty table for a command without result columns.
