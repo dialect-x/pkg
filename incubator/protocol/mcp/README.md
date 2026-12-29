@@ -1,10 +1,50 @@
-# Model Context Protocol metadata, resources and tools
+# Model Context Protocol initialization, metadata, resources and tools
 
+Use `handshake` to [initialize a connection](#initialization) with a 2025-11-25 peer.
 Use `revision` to prepare requests and check responses for the [2026-07-28 MCP revision](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 Use `resource` to exchange a resource URI and [one text item](#reading-one-text-resource).
 Use `tool` to [list and call tools](#listing-and-calling-tools) and [exchange tool results](#exchanging-tool-results).
 The modules take and return dX values.
 The caller owns the transport, JSON-RPC envelopes, permissions, timeouts and retry policy.
+
+## Initialization
+
+For the [2025-11-25 lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), send `Initialize` as the parameters of `initialize`.
+Read `InitializeResult` from the successful response.
+These records cover the required fields, including the implementation name and version.
+Use a capability record for the fields you need or `handshake/Capabilities` for an object with arbitrary distinct keys.
+Each generic argument must encode an object.
+
+```dx
+(import handshake)
+(import revision)
+(import std/json)
+(import std/map)
+(import std/text)
+
+(struct/private Empty [] :derive [json/Encode])
+(struct/private Features [(tools Empty)] :derive [json/Encode])
+
+(test "the client can find the tools capability in a server reply"
+  (let/* [
+    (request (new (handshake/Initialize Empty)
+      (revision/legacy) (new Empty) (new handshake/Info "editor" "1")))
+    (reply (new (handshake/InitializeResult Features)
+      (revision/legacy) (new Features (new Empty)) (new handshake/Info "catalog" "2")))]
+    (and
+      (match ((json/decode (handshake/Initialize handshake/Capabilities)) (json/of request))
+        ((Ok {clientInfo {name "editor"} capabilities caps}) (= (map/size caps) 0))
+        (_ false))
+      (match ((json/decode (handshake/InitializeResult handshake/Capabilities)) (json/of reply))
+        ((Ok {protocolVersion version capabilities caps})
+          (and (text/= version (revision/legacy))
+            (match (map/get caps "tools") ((Some (Object _)) true) (_ false))))
+        (_ false)))))
+```
+
+Check that the server selected a supported revision before sending `notifications/initialized`.
+The caller controls that transition and decides which capabilities to use.
+For the per-request revision, use [discovery](#discovery).
 
 ## Discovery
 
