@@ -1,0 +1,77 @@
+; @module
+; Encodes ACP v1 session usage without a display policy.
+
+(import turn)
+(import std/decimal)
+(import std/json)
+(import std/jsonrpc)
+(import std/option)
+(import std/result)
+(import std/text)
+
+; Holds an unsigned token count in all 64 bits.
+; Use unsigned comparisons when the high bit can be set.
+(struct Count [(bits i64/T)])
+
+; Splitting off the last digit makes both pieces fit in the signed range.
+(fn/private encode-count [(value Count)] json/T
+  (let n (get value bits)
+    (if (i64/< n (i64/from-i32 0))
+      (let ten (i64/from-i32 10)
+        (variant json/T Number (text/format (i64/div-unsigned n ten) (i64/rem-unsigned n ten))))
+      (json/of n))))
+
+(fn/private number [(value json/T)] (result/T text/T json/DecodeError)
+  (match value
+    ((Number raw)
+      (match (json/read-number raw)
+        ((Ok token) :when (text/= token raw) (variant _ Ok token))
+        (_ (raise (variant json/DecodeError Validation "invalid JSON number")))))
+    (_ (raise (variant json/DecodeError Validation "expected a JSON number")))))
+
+(fn/private decode-count [(value json/T)] (result/T Count json/DecodeError)
+  (match (decimal/parse-u64 (try/result (number value)))
+    ((Some n) (variant _ Ok (new Count n)))
+    (_ (raise (variant json/DecodeError Validation "expected an unsigned 64-bit counter")))))
+
+(impl json/Encode Count (encode encode-count))
+(impl json/Decode Count (decode decode-count))
+
+; Preserves the JSON number token, including fractional digits and exponent.
+; A writer checks manually constructed tokens before emitting a message.
+(struct Amount [(token text/T)])
+
+(fn/private encode-amount [(amount Amount)] json/T
+  (variant _ Number (get amount token)))
+
+(fn/private decode-amount [(value json/T)] (result/T Amount json/DecodeError)
+  (variant _ Ok (new Amount (try/result (number value)))))
+
+(impl json/Encode Amount (encode encode-amount))
+(impl json/Decode Amount (decode decode-amount))
+
+; Describes cumulative session cost in the unit reported by the agent.
+(struct Cost [(amount Amount) (currency text/T)] :derive [json/Encode json/Decode])
+
+; Captures one complete context window and its optional cumulative cost.
+(struct Snapshot [(used Count) (size Count) (cost (option/T Cost) :optional)])
+
+(struct/private Update [(sessionUpdate text/T) (used Count) (size Count)
+  (cost (option/T Cost) :optional :json/optional)] :derive [json/Encode])
+
+(fn/private decode [(value json/T)] (result/T Snapshot json/DecodeError)
+  (match (json/field value "sessionUpdate")
+    ((Some (String "usage_update"))
+      (variant _ Ok (new Snapshot
+        (try/result (json/decode-field value "used" json/decode))
+        (try/result (json/decode-field value "size" json/decode))
+        (try/result (json/decode-field-or-else value "cost" (json/decode-nullable json/decode)
+          (lambda [] (variant _ None)))))))
+    (_ (raise (variant json/DecodeError Validation "expected usage_update")))))
+
+(impl json/Decode Snapshot (decode decode))
+
+; Builds a session/update notification without a request ID.
+(fn notify [(session text/T) (snapshot Snapshot)] jsonrpc/Request
+  (turn/update session (new Update "usage_update"
+    (get snapshot used) (get snapshot size) (get snapshot cost))))
