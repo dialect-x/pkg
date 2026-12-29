@@ -1,0 +1,137 @@
+(import usage)
+(import std/array)
+(import std/json)
+(import std/jsonrpc)
+(import std/text)
+
+(struct/private Frame [(sessionUpdate text/T) (used json/T) (size json/T) (cost json/T)] :derive [json/Encode])
+(struct/private Missing [(sessionUpdate text/T) (size i32/T)] :derive [json/Encode])
+(struct/private MissingSize [(sessionUpdate text/T) (used i32/T)] :derive [json/Encode])
+(struct/private RawCost [(amount json/T) (currency json/T)] :derive [json/Encode])
+(struct/private AmountOnly [(amount json/T)] :derive [json/Encode])
+(struct/private CurrencyOnly [(currency json/T)] :derive [json/Encode])
+
+(fn/private params [(req jsonrpc/Request)] json/T
+  (match (get req params)
+    ((Some (Named fields)) (variant _ Object fields))
+    (_ (variant _ Null))))
+
+(fn/private maximum [(update json/T)] bool/T
+  (and
+    (match (json/field update "used")
+      ((Some (Number n)) (text/= n "18446744073709551615")) (_ false))
+    (match (json/field update "size")
+      ((Some (Number "0")) true) (_ false))
+    (match (json/field update "cost")
+      ((None) true) (_ false))
+    (match ((json/decode usage/Snapshot) update)
+      ((Ok {used {bits u} size {bits s} cost (None)})
+        (and (i64/= u (i64/literal "-1")) (i64/= s (i64/from-i32 0))))
+      (_ false))))
+
+(fn/private notification [(value json/T)] bool/T
+  (and
+    (match (json/field value "jsonrpc") ((Some (String "2.0")) true) (_ false))
+    (match (json/field value "id") ((None) true) (_ false))
+    (match (jsonrpc/read-request value)
+      ((Ok req)
+        (and (jsonrpc/is-notification req)
+          (text/= (get req method) "session/update")
+          (match (json/field (params req) "sessionId")
+            ((Some (String "s")) true) (_ false))
+          (match (json/field (params req) "update")
+            ((Some update) (maximum update))
+            (_ false))))
+      (_ false))))
+
+(test "a complete notification preserves the unsigned maximum as a number"
+  (let req (usage/notify "s"
+    (new usage/Snapshot {
+      used (new usage/Count {bits (i64/literal "-1")})
+      size (new usage/Count {bits (i64/from-i32 0)})}))
+    (match (jsonrpc/write-request req)
+      ((Ok body) (match (json/read body)
+        ((Ok value) (notification value))
+        (_ false)))
+      (_ false))))
+
+(test "the supplied unit and cumulative cost round trip through a complete update"
+  (let req (usage/notify "s" (new usage/Snapshot
+    (new usage/Count (i64/from-i32 0))
+    (new usage/Count (i64/literal "-9223372036854775808"))
+    (variant _ Some (new usage/Cost (new usage/Amount "1.25") "credits"))))
+    (match (json/field (params req) "update")
+      ((Some value)
+        (match (json/write value)
+          ((Ok wire)
+            (match ((json/read-as usage/Snapshot) wire)
+              ((Ok {used {bits u} size {bits s} cost (Some {amount {token total} currency unit})})
+                (and (i64/= u (i64/from-i32 0)) (i64/= s (i64/literal "-9223372036854775808"))
+                  (text/= total "1.25") (text/= unit "credits")))
+              (_ false)))
+          (_ false)))
+      (_ false))))
+
+(fn/private number [(s text/T)] json/T (variant _ Number s))
+
+(fn/private accepted [(value json/T)] bool/T
+  (match ((json/decode usage/Snapshot) value)
+    ((Ok {used {bits a} size {bits b} cost (None)})
+      (and (i64/= a (i64/literal "9007199254740993")) (i64/= b (i64/literal "12"))))
+    (_ false)))
+
+(test "missing and null costs both mean absent"
+  (let req (usage/notify "s" (new usage/Snapshot {
+    used (new usage/Count (i64/literal "9007199254740993"))
+    size (new usage/Count (i64/from-i32 12))}))
+    (and
+      (match (json/field (params req) "update") ((Some data) (accepted data)) (_ false))
+      (accepted (json/of (new Frame "usage_update" (number "9007199254740993.0") (number "1.2e1") (variant _ Null)))))))
+
+(fn/private rejects [(value json/T)] bool/T
+  (match ((json/decode usage/Snapshot) value) ((Err _) true) (_ false)))
+
+(test "one malformed field invalidates the snapshot"
+  (let/* [
+    (nil (variant json/T Null))
+    (one (json/of 1))
+    (bad (array/literal _ nil (json/of true) (json/of "1") (json/of -1)
+      (number "1.01") (number "18446744073709551616") (number "1.0000000000000001")
+      (number "000") (number " 0") (number "1.") (number "+1") (number "1e-999999999")))]
+    (and
+      (rejects (json/of (new Missing "usage_update" 12)))
+      (rejects (json/of (new Frame "another_update" one one nil)))
+      (array/all bad (lambda [v]
+        (and (rejects (json/of (new Frame "usage_update" v one nil)))
+          (rejects (json/of (new Frame "usage_update" one v nil)))))))))
+
+(test "cost requires a complete number token and a unit"
+  (let/* [
+    (nil (variant json/T Null))
+    (one (json/of 1))
+    (unit (json/of "credits"))
+    (bad (array/literal _ nil (json/of "1.25") (number " 0") (number "01") (number "1x") (number "1.")))
+    (reject (lambda [(cost json/T)] bool/T (rejects (json/of (new Frame "usage_update" one one cost)))))]
+    (and
+      (rejects (json/of (new MissingSize "usage_update" 7)))
+      (apply reject one)
+      (apply reject (json/of (new AmountOnly one)))
+      (apply reject (json/of (new CurrencyOnly unit)))
+      (apply reject (json/of (new RawCost one one)))
+      (array/all bad (lambda [v] (apply reject (json/of (new RawCost v unit))))))))
+
+(test "a cost retains precision and range beyond binary64"
+  (array/all (array/literal _ "1.0000000000000001" "1e400" "-0.01230")
+    (lambda [token]
+      (let cost (new usage/Cost (new usage/Amount token) "credits")
+        (match (json/write cost)
+          ((Ok wire)
+            (match ((json/read-as usage/Cost) wire)
+              ((Ok {amount {token raw} currency "credits"}) (text/= token raw))
+              (_ false)))
+          (_ false))))))
+
+(test "a malformed amount cannot be written"
+  (match (json/write (new usage/Cost (new usage/Amount "12e") "USD"))
+    ((Err _) true)
+    (_ false)))

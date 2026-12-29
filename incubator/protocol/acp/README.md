@@ -118,6 +118,46 @@ Clients decide which names to show and how to handle user input.
       (_ false))))
 ```
 
+## Report context and cost
+
+Use `usage` for the [ACP v1 usage update](https://agentclientprotocol.com/protocol/v1/schema).
+The agent sends a complete snapshot for a session.
+The client routes by session ID and passes the inner `update` object to `usage/Snapshot`.
+Replace the previous values on each update. The token count describes the current context and the cost is cumulative.
+
+```dx
+(import usage)
+(import std/json)
+(import std/jsonrpc)
+(import std/text)
+
+(test "a session reports a token window and cumulative cost"
+  (let/* [
+    (window (new usage/Snapshot
+      (new usage/Count (i64/from-i32 42))
+      (new usage/Count (i64/from-i32 4096))
+      (variant _ Some (new usage/Cost (new usage/Amount "0.125") "credits"))))
+    (notice (usage/notify "desk" window))]
+    (match (get notice params)
+      ((Some (Named fields))
+        (match (json/field (variant _ Object fields) "update")
+          ((Some update)
+            (match ((json/decode usage/Snapshot) update)
+              ((Ok {used {bits n} cost (Some {amount {token value} currency "credits"})})
+                (and (i64/= n (i64/from-i32 42)) (text/= value "0.125")))
+              (_ false)))
+          (_ false)))
+      (_ false))))
+```
+
+`Count` keeps all 64 bits of each unsigned integer.
+Use unsigned comparisons when the high bit can be set.
+An absent or null cost decodes as `None`.
+`Amount` preserves the JSON number token so the receiver chooses the precision.
+When building an amount, supply a valid JSON number such as `"0.125"`.
+`jsonrpc/write-request` checks the token and emits a number on the wire.
+Choose display limits for counts, amounts and units in the client.
+
 ## Reply to a permission request
 
 Decode the params of [`session/request_permission`](https://agentclientprotocol.com/protocol/v1/tool-calls#requesting-permission) as `permission/Request` to identify the session, tool call and offered options.
