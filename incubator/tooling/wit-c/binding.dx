@@ -324,8 +324,10 @@
   (match (underlying names t)
     ((Scalar "string" _) (variant _ Ok (variant _ Scalar "c_string" "const char *")))
     ((Scalar "bytes" _) :when (! input) (raise "Byte list results require a typed C callback"))
+    ((:as (Resource _ _ (Input)) value) :when input (variant _ Ok value))
+    ((Resource _ _ _) (raise "Owned resources require a typed C callback"))
     ((:as (:or (Unit) (Scalar _ _)) value) (variant _ Ok value))
-    (_ (raise "Direct C bindings require scalars, strings, optional strings or byte list inputs"))))
+    (_ (raise "Direct C bindings require scalars, strings, optional strings, byte list inputs or borrowed resources"))))
 
 (fn/private bind [(p text/T) (f def/Function) (direct (map/T text/T text/T))
   (names (map/T text/T def/Type))] (result/T text/T text/T)
@@ -333,8 +335,9 @@
     ((None) (variant _ Ok (call p f (variant _ None))))
     ((Some target)
       (let/* [
-        (_ (if (or (get f fallible) (text/starts-with (get f name) "["))
-          (raise "Direct C bindings require infallible freestanding functions") ()))
+        (_ (if (or (get f fallible) (and (text/starts-with (get f name) "[")
+          (! (text/starts-with (get f name) "[method]"))))
+          (raise "Direct C bindings require infallible freestanding functions or methods") ()))
         (_ (if (and (c-name target 0) (! (text/starts-with target "wcb_")) (! (text/starts-with target "wit_")))
           () (raise (text/format "Invalid direct C symbol " target))))
         (params (try/result (array/try-map (get f params) (lambda [arg]
@@ -387,21 +390,33 @@
           (direct-names (get api types))))
         (raise "Unknown WIT function in direct C bindings")))))
 
+(fn/private borrowed [(api def/Interface) (resource def/Definition)] bool/T
+  (let name (def/ident (get resource name))
+    (array/any (get api functions) (lambda [f]
+      (array/any (get f params) (lambda [arg]
+        (match (get arg item) ((Resource t _ (Input)) (text/= t name)) (_ false))))))))
+
 ; Binds every function to its prefixed C name in a header included before the generated file.
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
+; Borrows local resources as native pointers and requires a provider destructor for each resource.
 ; Expands each byte list into a read-only pointer followed by a size_t count.
 (fn direct-header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
-    (names (direct-names (get api types)))]
-    (if (!= (array/length (get api types)) (map/size names))
-      (raise "Direct C bindings require scalar aliases, optional strings or byte lists")
+    (names (direct-names (get api types)))
+    (resources (get api resources))
+    (_ (if (array/all resources (lambda [d] (borrowed api d))) ()
+      (raise "Direct C bindings require a borrowed parameter for each resource")))
+    (providers ((map/create text/T text/T)))
+    (_ (try/result (check-providers api providers)))]
+    (if (!= (array/length (get api types)) (+ (map/size names) (array/length resources)))
+      (raise "Direct C bindings require scalar aliases, optional strings, byte lists or local resources")
       (do
         (array/for-each (get api functions) (lambda [f]
           (map/put targets (get f name) (text/format prefix "_" (get f symbol)))))
-        ; Leave the library's own typedefs in scope when no typed callbacks are needed.
-        (emit (with api {types (array/literal _)}) targets ((map/create text/T text/T)) names)))))
+        ; Only the resource declarations and their destructors are needed by direct calls.
+        (emit (with api {types resources}) targets providers names)))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)

@@ -48,7 +48,25 @@
         (_ (raise "Select string or option<string> for each borrowed const char *"))))
     (_ (raise (text/format "Unsupported C type " name)))))
 
-(fn/private parameters [(types (array/T text/T)) (at i32/T) (choices (iter/T text/T)) (out (vector/T text/T))]
+(struct/private Pointers [(prefix text/T) (resources (vector/T text/T)) (choices (iter/T text/T))])
+
+; A borrowed parameter must name the same prefixed struct as the generated provider.
+(fn/private borrowed [(t text/T) (p Pointers)] (result/T text/T text/T)
+  (let/* [
+    (first (text/code-unit-length (get p prefix)))
+    (name (text/replace (text/slice-code-units t first (- (text/code-unit-length t) 2)) "_" "-"))
+    (_ (if (wit-id/is-identifier name) () (raise (text/format "Unsupported C type " t))))
+    (required (text/format "borrow<" name ">"))
+    (resources (get p resources))]
+    (match (iter/next (get p choices))
+      ((Some choice) :when (text/= choice required)
+        (do
+          (if (option/is-some (vector/find-index resources (lambda [s] (text/= s name)))) ()
+            (vector/push resources name))
+          (variant _ Ok (text/format "borrow<%" name ">"))))
+      (_ (raise (text/format "Select " required " for a borrowed " t))))))
+
+(fn/private parameters [(types (array/T text/T)) (at i32/T) (p Pointers) (out (vector/T text/T))]
   (result/T text/T text/T)
   (if (= at (array/length types)) (variant _ Ok (text/join (array/of-vector out) ", "))
     (let/* [
@@ -56,15 +74,33 @@
       (bytes (and (text/= current "const uint8_t *") (< (+ at 1) (array/length types))
         (text/= (array/get types (+ at 1)) "size_t")))
       (t (if bytes
-        (match (iter/next choices)
+        (match (iter/next (get p choices))
           ((Some "list<u8>") "list<u8>")
           (_ (raise "Select list<u8> for a borrowed const uint8_t * and size_t")))
-        (try/result (scalar current choices))))]
+        (if (and (text/starts-with current (get p prefix)) (text/ends-with current " *"))
+          (try/result (borrowed current p))
+          (try/result (scalar current (get p choices))))))]
       (do
         (vector/push out (text/format "a" (vector/length out) ": " t))
-        (parameters types (+ at (if bytes 2 1)) choices out)))))
+        (parameters types (+ at (if bytes 2 1)) p out)))))
 
-(fn/private signature [(symbol json/T) (choices (iter/T text/T))] (result/T text/T text/T)
+; Clang preserves the structure tag in the type identifier even when the declaration uses a typedef.
+; A pointer to a numeric typedef can have the same spelling as an opaque handle.
+(fn/private input-type [(arg json/T) (prefix text/T)] (result/T text/T text/T)
+  (let/* [
+    (parts (try/result (fragments arg "declarationFragments")))
+    (raw (try/result (spelling parts)))
+    (n (text/code-unit-length raw))
+    (t (if (text/starts-with raw "struct ") (text/slice-code-units raw 7 n) raw))]
+    (if (and (text/starts-with t prefix) (text/ends-with t " *"))
+      (let tag (text/format "c:@S@" (text/slice-code-units t 0 (- (text/code-unit-length t) 2)))
+        (if (array/any parts (lambda [part]
+          (match (field part "preciseIdentifier") ((String id) (text/= id tag)) (_ false))))
+          (variant _ Ok t)
+          (raise (text/format "Unsupported C type " raw))))
+      (variant _ Ok raw))))
+
+(fn/private signature [(symbol json/T) (p Pointers)] (result/T text/T text/T)
   (let/* [
     (parts (try/result (fragments symbol "declarationFragments")))
     (decl (try/result (spelling parts)))
@@ -73,17 +109,16 @@
     (_ (if (text/contains decl "[") (raise "Array parameters need a C wrapper") ()))
     (sig (field symbol "functionSignature"))
     (ret (try/result (spelling (try/result (fragments sig "returns")))))
-    (result (if (text/= ret "void") "" (text/format " -> " (try/result (scalar ret choices)))))
+    (result (if (text/= ret "void") "" (text/format " -> " (try/result (scalar ret (get p choices))))))
     (args (match (json/field sig "parameters")
       ((Some (Array items)) items)
       ((None) (array/literal json/T))
       (_ (raise "Invalid C parameter list"))))
     (_ (if (= (array/length args) (array/count-if parts parameter)) ()
       (raise "C parameter count disagrees with the declaration")))
-    (types (try/result (array/try-map args (lambda [arg]
-      (spelling (try/result (fragments arg "declarationFragments")))))))
-    (inputs (try/result (parameters types 0 choices (vector/create))))]
-    (if (option/is-some (iter/next choices)) (raise "Unused pointer type")
+    (types (try/result (array/try-map args (lambda [arg] (input-type arg (get p prefix))))))
+    (inputs (try/result (parameters types 0 p (vector/create))))]
+    (if (option/is-some (iter/next (get p choices))) (raise "Unused pointer type")
       (variant _ Ok (text/format "func(" inputs ")" result)))))
 
 (fn/private functions [(graph json/T)] (result/T (map/T text/T (option/T json/T)) text/T)
@@ -104,6 +139,8 @@
 (fn/private declarations [(graph json/T) (prefix text/T) (names (array/T text/T))] (result/T text/T text/T)
   (let/* [
     (table (try/result (functions graph)))
+    (stem (text/format prefix "_"))
+    (resources ((vector/create text/T)))
     (lines (try/result (array/try-map names (lambda [selection]
       (let/* [
         (parts (text/split selection "="))
@@ -113,20 +150,25 @@
           ((:array _) (array/literal text/T))
           ((:array _ values) (text/split values ","))
           (_ (raise (text/format "Expected FUNCTION or FUNCTION=TYPES, got " selection)))))
-        (symbol (text/format prefix "_" (def/ident name)))
+        (symbol (text/format stem (def/ident name)))
         (entry (match (map/get table symbol)
           ((Some (Some value)) value)
           ((Some (None)) (raise (text/format "Duplicate C function " symbol)))
           (_ (raise (text/format "Missing C function " symbol)))))
         (_ (map/put table symbol (variant _ None)))
-        (body (try/result (signature entry (iter/of-array choices))
+        (body (try/result (signature entry (new Pointers stem resources (iter/of-array choices)))
           :map-error (lambda [reason] (text/format symbol ": " reason))))]
         (variant _ Ok (text/format "  %" name ": " body ";\n")))))))]
-    (variant _ Ok (text/join lines ""))))
+    (let handles (try/result (array/try-map (array/of-vector resources) (lambda [name]
+      (if (array/any names (lambda [s] (or (text/= name s) (text/starts-with s (text/format name "=")))))
+        (raise (text/format "WIT resource and function share the name " name))
+        (variant _ Ok (text/format "  resource %" name ";\n"))))))
+      (variant _ Ok (text/format (text/join handles "") (text/join lines ""))))))
 
 ; Generates a WIT interface from selected functions in a Clang C symbol graph.
 ; Each name selects the prefixed C symbol with hyphens translated to underscores.
-; A suffix such as `=option<string>,string` declares borrowed pointer types in return-then-argument order.
+; A suffix such as `=option<string>,borrow<stmt>` declares borrowed pointer types in return-then-argument order.
+; Each `borrow<name>` argument declares one resource for the matching `prefix_name *` parameter.
 (fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))] (result/T text/T text/T)
   (let/* [
     (_ (try/result (def/check-prefix prefix)))

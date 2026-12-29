@@ -42,7 +42,7 @@ root=$PWD/incubator/tooling/wit-c
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 wasm-tools component wit "$root/example/buffer.wit" --json > "$work/buffer.json"
-dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf < "$work/buffer.json" > "$work/buffer.h"
+dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf size=measure < "$work/buffer.json" > "$work/buffer.h"
 dx run "$root/main.dx" demo:buffer/archive@1.0.0 arc demo:buffer/buffer@1.0.0=buf \
   < "$work/buffer.json" > "$work/archive.h"
 wasm-tools component wit "$root/example/cli.wit" --json |
@@ -57,6 +57,7 @@ Regenerate all headers and rebuild providers with the same runtime revision when
 The internal resource descriptor now records the declaring interface for imports.
 
 Include each generated header in one C file and implement its static declarations there.
+The [buffer provider](example/provider.c) defines `measure` before including the header so `size` can pass the borrowed snapshot straight to it.
 For example, the WIT method `snapshot.find` takes an optional range and returns an optional offset.
 
 ```c
@@ -142,12 +143,13 @@ For each pointer, give one WIT type after `=` in C declaration order, starting w
 | `const char *` | `string` | Borrows non-null, NUL-terminated UTF-8. |
 | `const char *` | `option<string>` | Allows a null pointer for absence. |
 | `const uint8_t *` followed by `size_t` | `list<u8>` | Borrows a read-only byte range for the call. |
+| `prefix_name *` | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
 
 For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
 Check the library's documentation for ownership, encoding and buffer length requirements.
 A string result must remain readable until the binding copies it.
 The C library must not retain any input pointer.
-Use [typed callbacks](#construct-a-resource) for stateful handles, owned memory or error translation.
+Use [typed callbacks](#construct-a-resource) to create handles, transfer ownership or translate errors.
 The importer rejects array parameters, variadic functions, callbacks and unrecognized types.
 For instance, [`sqlite3_open`](https://www.sqlite.org/c3ref/open.html) writes a database handle through `sqlite3 **`.
 The [SQLite provider](../../vendor/sqlite) represents that handle as a WIT resource and decides how to close it.
@@ -156,6 +158,32 @@ If any selected declaration fails, the command reports the problem on standard e
 Run `bash "$root/tools/test-clang.sh" "$header"` with SQLite's [compile option diagnostics](https://www.sqlite.org/c3ref/compileoption_get.html) enabled to build a [dX client](tools/clang-call.dx.in) and run it against the installed library.
 Set `CLANG` to choose the API extractor and `CC` to choose the host compiler.
 From dX, pass the parsed symbol graph, interface identifier, prefix and selection array to `clang/interface`.
+
+### Borrow a native handle
+
+For a parameter such as `sqlite3_stmt *`, select `borrow<stmt>` with the prefix `sqlite3`.
+The generator emits one WIT resource for the struct and reuses it across functions.
+The [Clang example](tools/test-clang.sh) selects seven functions that inspect a [prepared statement](https://www.sqlite.org/c3ref/stmt.html).
+
+```sh
+dx run "$root/main.dx" --from-clang demo:sqlite/api@1.0.0 sqlite3 \
+  'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
+  'bind-parameter-index=borrow<stmt>,string' < api.json > api.wit
+```
+
+Clang must identify the parameter as a pointer to the matching struct tag.
+Both `struct sqlite3_stmt *` and the equivalent `sqlite3_stmt *` typedef work.
+A pointer to a numeric typedef such as `api_count *` cannot serve as a resource.
+The native call may use the pointer until it returns.
+Never select a borrow for a function that frees a handle, takes ownership or saves the pointer.
+C prototypes alone cannot express that distinction.
+
+The [provider](tools/clang-call.c) implements `database.prepare-first` as a typed callback because SQLite returns a new statement through a double pointer.
+The `database` interface imports `stmt` from `api` and the guest receives an owned handle on success.
+Empty input returns `none` and a failure preserves SQLite's result code.
+Only the provider's `sqlite3_drop_stmt` releases that handle with [sqlite3_finalize](https://www.sqlite.org/c3ref/finalize.html).
+The [client](tools/clang-call.dx.in) keeps two statements open, drops one and reads metadata from the other.
+The host checks both finalizations and closes the database.
 
 ## Call existing C functions directly
 
@@ -207,12 +235,15 @@ The guest receives `none` at that point.
 Use `compileoption-used` to check one name directly.
 
 Direct mode accepts Boolean, integer, floating-point, character, string and optional string parameters and at most one such return value.
-It also accepts byte lists as inputs.
+Inputs can also be byte lists or borrowed resources.
 Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
 In whole-interface `--direct` mode every type must have a direct representation.
-The generator leaves C type declarations to the library header.
+Each resource must be local to the interface and borrowed by at least one operation.
+Define its destructor after the generated header.
+The generator emits the resource's struct declaration and leaves scalar aliases to the library header.
 
-For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function that should call C directly.
+For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function or method that should call C directly.
+For example, `'[method]stmt.readonly=sqlite3_stmt_readonly'` borrows the receiver as the first C argument.
 The remaining operations use the usual typed callbacks.
 The [host builder](../../../tools/build-host.sh) uses this command for SQLite.
 
@@ -227,7 +258,7 @@ From dX, pass the same name pairs to `binding/header` as a map using `:direct`.
 Use each WIT function name exactly once and spell the C name as an ASCII identifier starting with a letter.
 The prefixes `wit_` and `wcb_` belong to the runtime and generator.
 The named function must have a visible declaration.
-Resource methods, byte list results, other lists, aggregates and `result` values still need typed callbacks.
+Constructors, static functions, owned handles, byte list results, other lists, aggregates and `result` values still need typed callbacks.
 
 Each direct `list<u8>` argument becomes a `const uint8_t *` and a `size_t` byte count in the same position.
 For example, `matches: func(data: list<u8>, offset: u32, part: list<u8>) -> bool` can call this [C function](tools/string-call.c) with `matches=matches`.

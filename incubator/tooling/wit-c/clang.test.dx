@@ -13,8 +13,14 @@
 (fn/private function [(name text/T) (output text/T) (params (array/T text/T))] text/T
   (let/* [
     (items (array/map params (lambda [t]
-      (text/format "{'declarationFragments':[{'kind':'typeIdentifier','spelling':'" t " '},"
-        "{'kind':'internalParam','spelling':'p'}]}"))))
+      (let tag (match t
+        ("api_row_id *" "c:@S@api_row_id")
+        ("api_type *" "c:@S@api_type")
+        ((:or "api_row *" "struct api_row *") "c:@S@api_row")
+        ("api_value *" "c:math.h@T@api_value")
+        (_ ""))
+        (text/format "{'declarationFragments':[{'kind':'typeIdentifier','spelling':'" t " ',"
+          "'preciseIdentifier':'" tag "'},{'kind':'internalParam','spelling':'p'}]}")))))
     (names (array/map params (lambda [_] ",{'kind':'internalParam','spelling':'p'}")))]
     (text/format "{'kind':{'identifier':'c.func'},'names':{'title':'api_" name "'},"
       "'declarationFragments':[{'kind':'identifier','spelling':'api_" name "'}" (text/join names "") "],"
@@ -47,6 +53,33 @@
       ((Ok s) (text/contains s
         "%lookup: func(a0: string, a1: s32, a2: list<u8>, a3: u32) -> option<string>;"))
       (_ false))))
+
+(test "Clang names a borrowed struct once and preserves the order of resource and pointer arguments"
+  (let symbols (text/format
+    (function "read" "const char *" (array/literal text/T "api_row_id *" "const char *" "api_type *")) ","
+    (function "copy" "void" (array/literal text/T "api_type *" "api_row_id *" "api_row_id *")))
+    (match (generate symbols (array/literal text/T
+      "read=option<string>,borrow<row-id>,string,borrow<type>" "copy=borrow<type>,borrow<row-id>,borrow<row-id>"))
+      ((Ok s) (text/= s (text/format "package %demo:%math@1.0.0;\n\ninterface %world {\n"
+        "  resource %row-id;\n  resource %type;\n"
+        "  %read: func(a0: borrow<%row-id>, a1: string, a2: borrow<%type>) -> option<string>;\n"
+        "  %copy: func(a0: borrow<%type>, a1: borrow<%row-id>, a2: borrow<%row-id>);\n}\n")))
+      (_ false))))
+
+(test "Clang requires an explicit borrow of the matching type and rejects owned or indirect pointers"
+  (let f (function "count" "int" (array/literal text/T "api_row *"))
+    (and
+      (rejected f "count" "Select borrow<row>")
+      (rejected f "count=borrow<other>" "Select borrow<row>")
+      (rejected f "count=own<row>" "Select borrow<row>")
+      (rejected (function "count" "int" (array/literal text/T "api_value *"))
+        "count=borrow<value>" "Unsupported C type")
+      (rejected (function "row" "int" (array/literal text/T "struct api_row *"))
+        "row=borrow<row>" "share the name")
+      (rejected (function "make" "api_row *" (array/literal text/T)) "make=borrow<row>" "Unsupported C type")
+      (array/all (array/literal text/T "api_row * *" "api_row **" "other_row *" "const api_row *" "api_2 *")
+        (lambda [t] (rejected (function "count" "int" (array/literal text/T t))
+          "count=borrow<row>" "Unsupported C type"))))))
 
 (test "Clang rejects unreviewed pointers, unrelated length types and surplus choices"
   (let/* [
