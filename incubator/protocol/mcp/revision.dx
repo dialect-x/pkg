@@ -38,8 +38,6 @@
 
 (fn/private key-info [] text/T "io.modelcontextprotocol/clientInfo")
 
-
-
 (fn/private reserved [(value json/T)] bool/T
   (array/any (array/literal _ "resultType" "ttlMs" "cacheScope")
     (lambda [name] (option/is-some (json/field value name)))))
