@@ -97,6 +97,7 @@ package demo:strings@1.0.0;
 interface path {
   name: func(value: string) -> string;
   length: func(value: string) -> u32;
+  piece: func(mode: u8) -> result<string, list<u8>>;
 }
 world app {
   import path;
@@ -118,6 +119,9 @@ check_error() {
 check_error nul 'Embedded NUL in C string'
 check_error missing 'Expected a non-null C string'
 check_error malformed 'Expected UTF-8 from C string'
+check_error invalid-text 'Expected UTF-8 in WIT string'
+check_error null-text 'Invalid WIT string'
+check_error null-bytes 'Invalid WIT list'
 
 cat >wrong.c <<'C'
 const char *out(char *);

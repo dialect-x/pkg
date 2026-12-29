@@ -462,16 +462,31 @@ wit_string wit_read_string(wit_call *call, const wit_val *v) {
   return wit_text("");
 }
 
-wit_val wit_write_string(wit_string s) {
+static wit_val checked_string(wit_call *call, wit_string s, const char *invalid_utf8) {
+  if (!wit_valid(call) || s.size > UINT32_MAX || (s.size && !s.data))
+    return wit_invalid(call, "Invalid WIT string");
+  if (!wit_valid_text(s)) return wit_invalid(call, invalid_utf8);
   wit_val out = {.kind = WASMTIME_COMPONENT_STRING};
   wasm_name_new(&out.of.string, s.size, s.data ? s.data : "");
   return out;
 }
 
+wit_val wit_write_string(wit_call *call, wit_string s) {
+  return checked_string(call, s, "Expected UTF-8 in WIT string");
+}
+
 bool wit_valid_text(wit_string text) {
   if (!text.data) return !text.size;
   const unsigned char *s = (const unsigned char *)text.data;
-  for (size_t i = 0; i < text.size;) {
+  // Skip whole ASCII words without assuming alignment or reading beyond the slice.
+  size_t i = 0;
+  while (text.size - i >= sizeof(uint64_t)) {
+    uint64_t word;
+    memcpy(&word, s + i, sizeof word);
+    if (word & UINT64_C(0x8080808080808080)) break;
+    i += sizeof word;
+  }
+  for (; i < text.size;) {
     unsigned first = s[i++];
     if (first < 0x80) continue;
     if (first < 0xc2 || first > 0xf4) return false;
@@ -504,9 +519,7 @@ const char *wit_read_c_string(wit_call *call, const wit_val *v) {
 
 wit_val wit_write_c_string(wit_call *call, const char *s) {
   if (!s) return wit_invalid(call, "Expected a non-null C string");
-  wit_string text = wit_text(s);
-  if (!wit_valid_text(text)) return wit_invalid(call, "Expected UTF-8 from C string");
-  return wit_write_string(text);
+  return checked_string(call, wit_text(s), "Expected UTF-8 from C string");
 }
 
 wit_bytes wit_read_bytes(wit_call *call, const wit_val *v) {
@@ -520,9 +533,8 @@ wit_bytes wit_read_bytes(wit_call *call, const wit_val *v) {
   return (wit_bytes){data, n};
 }
 
-wit_val wit_write_bytes(wit_bytes bytes) {
-  wit_val out = {.kind = WASMTIME_COMPONENT_LIST};
-  wasmtime_component_vallist_new_uninit(&out.of.list, bytes.size);
-  for (size_t i = 0; i < bytes.size; ++i) out.of.list.data[i] = wit_write_u8(bytes.data[i]);
+wit_val wit_write_bytes(wit_call *call, wit_bytes bytes) {
+  wit_val out = wit_list(call, bytes.data, bytes.size);
+  for (size_t i = 0; i < out.of.list.size; ++i) out.of.list.data[i] = wit_write_u8(bytes.data[i]);
   return out;
 }
