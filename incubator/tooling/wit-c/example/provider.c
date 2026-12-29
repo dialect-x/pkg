@@ -1,6 +1,4 @@
 #include "wit-command.h"
-#include "buffer.h"
-#include "archive.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,14 +18,17 @@ struct buf_snapshot {
   uint8_t data[];
 };
 
+// Measures a borrowed snapshot without a callback context.
+static uint64_t measure(struct buf_snapshot *value) {
+  return value->size;
+}
+
+#include "buffer.h"
+#include "archive.h"
+
 static buf_feature buf_available(wit_call *call, buf_feature requested) {
   (void)call;
   return requested & (buf_feature_byte_ranges | buf_feature_labels);
-}
-
-static uint64_t buf_size(wit_call *call, buf_image *value) {
-  (void)call;
-  return value->size;
 }
 
 static buf_image *buf_copy(wit_call *call, wit_bytes input) {

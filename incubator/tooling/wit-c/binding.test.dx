@@ -163,6 +163,44 @@
           (text/contains h "static void api_drop_file(api_file *value);")))
       (_ false))))
 
+(test "direct methods borrow their receiver and each input from the right resource slot"
+  (let input (document (text/format
+    "{'name':'file','kind':'resource'},{'kind':{'handle':{'borrow':0}}},"
+    "{'name':'chunk','kind':'resource'},{'kind':{'handle':{'borrow':2}}}")
+    "'file':0,'chunk':2"
+    (text/format "'[method]file.copy':{'kind':{'method':0},'params':[{'name':'self','type':1},"
+      "{'name':'from','type':3},{'name':'other','type':1}],'result':'s32'}"))
+    (and
+      (match (binding/direct-header input "demo:sample/api@1.0.0" "api")
+        ((Ok h)
+          (and
+            (text/contains h "typedef struct api_file api_file;")
+            (text/contains h "static void api_drop_chunk(api_chunk *value);")
+            (text/contains h "_Generic(&api_file_copy, int32_t (*)(api_file *, api_chunk *, api_file *)")
+            (text/contains h "api_file *a0 = wit_borrow(c, &args[0], 0);")
+            (text/contains h "api_chunk *a1 = wit_borrow(c, &args[1], 1);")
+            (text/contains h "api_file *a2 = wit_borrow(c, &args[2], 0);")
+            (text/contains h "(api_file_copy)(a0, a1, a2)")))
+        (_ false))
+      (match (mapped input "[method]file.copy" "copy_chunk")
+        ((Ok h) (text/contains h "_Generic(&copy_chunk, int32_t (*)(api_file *, api_chunk *, api_file *)"))
+        (_ false)))))
+
+(test "a typed callback can own the resource borrowed by a direct function"
+  (let input (document (text/format
+    "{'name':'file','kind':'resource'},{'kind':{'handle':{'borrow':0}}},{'kind':{'handle':{'own':0}}}")
+    "'file':0" (text/format
+      "'open':{'kind':'freestanding','params':[],'result':2},"
+      "'size':{'kind':'freestanding','params':[{'name':'file','type':1}],'result':'u32'}"))
+    (and
+      (match (mapped input "size" "file_size")
+        ((Ok h) (and
+          (text/contains h "static api_file *api_open(wit_call *c);")
+          (text/contains h "_Generic(&file_size, uint32_t (*)(api_file *)")))
+        (_ false))
+      (result/is-err (mapped input "open" "file_open"))
+      (result/is-err (binding/direct-header input "demo:sample/api@1.0.0" "api")))))
+
 (test "direct C selections reject unknown functions, invalid names and unsupported contracts"
   (let source (document "" "" (read-call "'u32'"))
     (and

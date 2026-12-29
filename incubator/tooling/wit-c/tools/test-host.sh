@@ -26,7 +26,7 @@ bash "$root/../../../tools/check-interface.sh" test.wasm buffer demo:buffer/arch
 wasm-tools component wit cli --json |
   dx run "$root/main.dx" wasi:cli/environment@0.2.6 env > environment.h
 wasm-tools component wit buffer --json > interface.json
-dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf < interface.json > buffer.h
+dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf size=measure < interface.json > buffer.h
 dx run "$root/main.dx" demo:buffer/archive@1.0.0 arc demo:buffer/buffer@1.0.0=buf < interface.json > archive.h
 reject_binding() {
   local name=$1 message=$2
@@ -46,7 +46,8 @@ reject_binding duplicate 'Duplicate WIT resource owner' demo:buffer/archive@1.0.
 
 reject_binding repeated 'Duplicate WIT function' demo:buffer/buffer@1.0.0 buf size=first size=second
 reject_binding mistyped 'Unknown WIT function' demo:buffer/buffer@1.0.0 buf typo=unknown
-reject_binding resource 'Direct C bindings require' demo:buffer/buffer@1.0.0 buf size=measure
+reject_binding owned 'Owned resources require' demo:buffer/buffer@1.0.0 buf copy=duplicate
+reject_binding static 'Direct C bindings require' demo:buffer/buffer@1.0.0 buf '[static]snapshot.counts=totals'
 
 flags=(-O2)
 if [[ $# == 1 && $1 == --sanitize ]]; then
