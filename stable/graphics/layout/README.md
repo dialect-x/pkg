@@ -43,6 +43,35 @@ A nonpositive extent makes the box empty.
 `intersect a b` starts at the greater origin on each axis and gives disjoint or touching intervals zero length.
 Both operations work at the signed coordinate limits even when a far edge falls beyond the largest coordinate.
 
+## Test a point through Wasm
+
+Use [Layout directly](#a-row-of-three-boxes) for the complete dX API.
+The [component contract](wit/lib.wit) offers a single operation to Wasm hosts.
+The [implementation](wasm.dx) constructs a `Box` and delegates to the same `layout/contains` used by dX callers.
+Its six signed arguments are left, top, width, height, x and y.
+
+With dX v0.23.0, wasm-tools and Wasmtime 48, run these commands in this directory.
+
+```sh
+dx deps --wit --target provider --check-adapters wasm
+dx build --target provider -o layout.wasm
+wasmtime run -W gc=y,function-references=y,tail-call=y --invoke 'contains(-3,7,9,4,5,10)' layout.wasm
+```
+
+The call returns `true`.
+The right edge at x = 6 and the bottom edge at y = 11 are outside.
+A component client can import `dx:layout/geometry@0.1.0` from the package's `wit/` directory.
+In a dX client, add `(depend ui)` inside the target's `world` when `ui` names this dependency.
+
+Run `bash tools/test-component.sh` to check the boundary cases.
+Add `--rust` to build an [independent implementation](tools/geometry.rs) and compare both component interfaces and results.
+This requires a Rust compiler supporting the 2024 edition with the `wasm32-unknown-unknown` target installed.
+
+The [contract generator](https://github.com/dialect-x/dx/blob/f4ac80324fec39c0053b47202e54d961f489b04c8462205962bd76210e800db1/docs/guide/library.md) requires a newer dX checkout.
+Run `dx deps --wit --target provider --check-contract` there with this library as the working directory.
+After editing the public signature in `wasm.dx`, use `--print-contract` to preview the change and `--write-contract` to publish the updated file locally.
+Regenerate the [bindings](adapter.dx) with `dx deps --wit --target provider --write-adapters wasm` and repeat the component tests.
+
 ## Tracks
 
 `arrange tracks extent gap` returns one `Slot` per track.

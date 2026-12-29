@@ -1,3 +1,5 @@
 ; Integer rectangles, constrained tracks and weighted stacks.
 (library "layout"
-  (expose layout))
+  (expose layout)
+  (target provider (component "adapter.dx")
+    (world "dx:layout/provider@0.1.0")))

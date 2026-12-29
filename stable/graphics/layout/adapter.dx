@@ -1,0 +1,12 @@
+; @module
+; Adapts exports for `dx:layout/provider@0.1.0`.
+
+; Limits the component to its canonical ABI exports.
+(module/exports explicit)
+(import wasm :as wit-implementation)
+
+; Adapts the WIT export `dx:layout/geometry@0.1.0#contains`.
+(fn/private geometry--contains [(argument-0 i32/T) (argument-1 i32/T) (argument-2 i32/T) (argument-3 i32/T) (argument-4 i32/T) (argument-5 i32/T)] bool/T
+  (as bool/T (wit-implementation/geometry--contains argument-0 argument-1 argument-2 argument-3 argument-4 argument-5)))
+; Exports `dx:layout/geometry@0.1.0#contains` through the canonical ABI.
+(export "dx:layout/geometry@0.1.0#contains" geometry--contains)

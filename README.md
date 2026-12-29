@@ -7,7 +7,7 @@ The containing directory is the path you give `dx fetch`.
 ## Find a package
 
 Use the current dX release to test the [stable packages](stable) together.
-This collection was checked with [dX v0.22.0](https://github.com/dialect-x/dx/releases/tag/v0.22.0).
+This collection was checked with [dX v0.23.0](https://github.com/dialect-x/dx/releases/tag/v0.23.0).
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -17,7 +17,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Collections | | [Weighted LRU](incubator/collections/weighted-lru) caches recent values with limits on count and total weight. |
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
 | Format | [SVG](stable/format/svg) writes static images from frame rectangles. | [YAML](incubator/format/yaml) reads one document or a stream and writes individual configurations using ordered JSON values. |
-| Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
+| Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns and offers [Wasm hit testing](stable/graphics/layout/README.md#test-a-point-through-wasm). | |
 | I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | [Line reader](incubator/io/line-reader) encodes bounded UTF-8 lines and reads them across chunks. [Memory mapping](incubator/io/mapped-file) exposes shared, private and anonymous mappings through WIT. |
 | Protocol | | [ACP](incubator/protocol/acp) handles session setup, lists, configuration, plans, command menus, title changes, usage updates, prompt turns and permission replies. [MCP](incubator/protocol/mcp) handles initialization, request metadata, discovery, tool calls, results and text resources. |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
