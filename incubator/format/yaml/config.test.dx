@@ -74,6 +74,83 @@
 (test "double quotes decode surrogate pairs while single quotes keep escapes literal"
   (reads "[\"\\uD83D\\uDE42\", '\\n', '', \"\"]" "[\"🙂\",\"\\\\n\",\"\",\"\"]"))
 
+(fn/private string-is [(s text/T) (expected text/T)] bool/T
+  (match (config/read (text/format "\"" s "\""))
+    ((Ok (String value)) (text/= value expected))
+    (_ false)))
+
+(test "YAML short escapes include controls, spaces and line separators"
+  (and
+    (string-is "\\0\\a\\b\\t\\n\\v\\f\\r\\e" "\u0000\u0007\b\t\n\u000b\f\r\u001b")
+    (string-is "\\ \\\"\\/\\\\" " \"/\\")
+    (string-is "\\N\\_\\L\\P" "\u0085\u00a0\u2028\u2029")
+    (string-is "one\ttwo\\\tthree" "one\ttwo\tthree")))
+
+(test "fixed-width escapes consume exactly two, four or eight hex digits"
+  (and
+    (string-is "\\x004\\xAfe\\xFF" "\u00004\u00afe\u00ff")
+    (string-is "\\u00610\\U000000424" "a0B4")
+    (string-is "\\U0001f34B\\uD83C\\uDF4b" "🍋🍋")
+    (string-is "\\x5cx41\\u005cu0062\\U0000005CN" "\\x41\\u0062\\N")
+    (string-is "\\U00010000\\U0010FFFF" (ref/cast text/T (units/literal 55296 56320 56319 57343)))
+    (string-is "\\uD800\\uDC00\\uDBFF\\uDFFF" (ref/cast text/T (units/literal 55296 56320 56319 57343)))
+    (string-is "\\U0000D7FF\\U0000e000" "\ud7ff\ue000")))
+
+(test "decoded syntax stays inside double quotes in keys and flow collections"
+  (and
+    (reads "\"\\x61\": [\"\\x5d\\x23\", \"\\x3a\\ \", \"\\x22\", \"\\x30\", \"\\x74rue\"] # rest"
+      "{\"a\":[\"]#\",\": \",\"\\\"\",\"0\",\"true\"]}")
+    (reads "\"\\U0001F34B\": {\"\\x23\":\"x\\x2cy\"}" "{\"🍋\":{\"#\":\"x,y\"}}")
+    (reads "['\\x41', \\x41, \"\\x41\"]" "[\"\\\\x41\",\"\\\\x41\",\"A\"]")))
+
+(test "escaped keys collide with literal spellings at the second source column"
+  (and
+    (match (config/read "one: 1\n\"\\x6fne\": 2")
+      ((Err {line 2 column 1 kind (DuplicateKey "one")}) true)
+      (_ false))
+    (match (config/read "{\"\\U0001F34B\": 1, 🍋: 2}")
+      ((Err {line 1 column 19 kind (DuplicateKey "🍋")}) true)
+      (_ false))))
+
+(fn/private bad-escape [(s text/T) (column i32/T)] bool/T
+  (match (config/read (text/format "k: 1\r\np: \"" s "\""))
+    ((Err {line 2 column c kind (Syntax)}) (= c column))
+    (_ false)))
+
+(test "malformed escapes identify the first invalid input column"
+  (and
+    (bad-escape "\\q" 6)
+    (bad-escape "\\uD800\\uD800" 5)
+    (bad-escape "\\uD800\\U0000DC00" 5)
+    (bad-escape "\\x" 7)
+    (bad-escape "\\x0G" 8)
+    (bad-escape "\\u00f" 10)
+    (bad-escape "\\U0000000" 14)
+    (bad-escape "\\x00🍋\\U0001z" 17)
+    (bad-escape "\\uD800\\x61" 5)
+    (bad-escape "\\uD800\\uXYZ" 5)
+    (bad-escape "\\udfff" 5)
+    (bad-escape "\\U0000D800" 5)
+    (bad-escape "\\U0000DFFF" 5)
+    (bad-escape "\\U00110000" 5)
+    (bad-escape "\\U80000000" 5)
+    (bad-escape "\\UFFFFFFFF" 5)))
+
+(test "unterminated double quotes report the end of the line"
+  (and
+    (match (config/read "x: \"🍋\\") ((Err {line 1 column 8 kind (Syntax)}) true) (_ false))
+    (match (config/read "x: \"abc") ((Err {line 1 column 8 kind (Syntax)}) true) (_ false))
+    (match (config/read "x: \"\\x4") ((Err {line 1 column 8 kind (Syntax)}) true) (_ false))
+    (match (config/read "x: \"\\x41") ((Err {line 1 column 9 kind (Syntax)}) true) (_ false))))
+
+(test "long escaped values and neighboring strings stay separate"
+  (let/* [
+    (input (text/repeat "\\x61\\U0001F34B\\n" 4096))
+    (expected (text/repeat "a🍋\n" 4096))]
+    (and
+      (string-is (text/format "start" input "end") (text/format "start" expected "end"))
+      (reads "[\"a\",\"\\a\",\"\",\"\\x23\", \"b\"]" "[\"a\",\"\\u0007\",\"\",\"#\",\"b\"]"))))
+
 (test "a repeated block key reports its second spelling after decoding"
   (match (config/read "options:\n  one: 1\n  \"\\u006fne\": 2\n")
     ((Err {line 3 column 3 kind (DuplicateKey "one")}) true)
