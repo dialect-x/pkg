@@ -72,6 +72,19 @@ For a WIT `result`, return true for success or false for failure and fill the co
 An empty arm omits its pointer.
 The compiler checks the C implementation against the header.
 
+For a WIT `enum`, use `WIT_ENUM_VALUES(type, prefix)` to initialize a table when the library uses a shared prefix.
+The [SQLite provider](../../vendor/sqlite/native/provider.c) maps statement counters this way.
+
+```c
+static const int counters[] = WIT_ENUM_VALUES(sql_counter, SQLITE_STMTSTATUS_);
+```
+
+Look up the native value with `counters[metric]` for a decoded `sql_counter`.
+The generator joins the prefix to the uppercase case name with underscores in place of hyphens.
+For example, `vm-step` selects `SQLITE_STMTSTATUS_VM_STEP` and `memused` selects [the value 99](https://www.sqlite.org/c3ref/c_stmtstatus_counter.html).
+The C compiler checks every constant when the table is used.
+Keep an explicit table for irregular spellings such as [`will-need` and `MADV_WILLNEED`](../../io/mapped-file/native/provider.c).
+
 For a WIT `flags` type, combine the generated constants with bitwise operators.
 For example, this callback selects supported features from the caller’s request.
 

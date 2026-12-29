@@ -92,6 +92,7 @@
       (check "Finished" (bool/= false (must (db/database--statement--busy s))))
       (check "Count runs" (= 1 (must (db/database--statement--status s (variant _ case-run) true))))
       (check "Cleared counter" (= 0 (must (db/database--statement--status s (variant _ case-run) false))))
+      (check "Statement uses memory" (> (must (db/database--statement--status s (variant _ case-memused) false)) 0))
       (fails (db/database--statement--column s 0) 25)
       (must (db/database--statement--reset s))
       (must (db/database--statement--clear-bindings s))

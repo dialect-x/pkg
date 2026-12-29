@@ -184,20 +184,7 @@ static bool sql_connection_limit(wit_call *c, sql_connection *conn, sql_category
                                  int32_t *out, sql_error *error) {
   (void)c;
   if (!connected(conn, error)) return false;
-  static const int categories[] = {
-    [sql_category_length] = SQLITE_LIMIT_LENGTH,
-    [sql_category_sql_length] = SQLITE_LIMIT_SQL_LENGTH,
-    [sql_category_column] = SQLITE_LIMIT_COLUMN,
-    [sql_category_expr_depth] = SQLITE_LIMIT_EXPR_DEPTH,
-    [sql_category_compound_select] = SQLITE_LIMIT_COMPOUND_SELECT,
-    [sql_category_vdbe_op] = SQLITE_LIMIT_VDBE_OP,
-    [sql_category_function_arg] = SQLITE_LIMIT_FUNCTION_ARG,
-    [sql_category_attached] = SQLITE_LIMIT_ATTACHED,
-    [sql_category_like_pattern_length] = SQLITE_LIMIT_LIKE_PATTERN_LENGTH,
-    [sql_category_variable_number] = SQLITE_LIMIT_VARIABLE_NUMBER,
-    [sql_category_trigger_depth] = SQLITE_LIMIT_TRIGGER_DEPTH,
-    [sql_category_worker_threads] = SQLITE_LIMIT_WORKER_THREADS,
-  };
+  static const int categories[] = WIT_ENUM_VALUES(sql_category, SQLITE_LIMIT_);
   *out = sqlite3_limit(conn->db, categories[kind], value);
   return true;
 }
@@ -207,12 +194,7 @@ static bool sql_connection_wal_checkpoint(wit_call *c, sql_connection *conn, wit
   if (!connected(conn, error)) return false;
   const char *name = terminated(c, schema, error);
   if (!name) return false;
-  static const int modes[] = {
-    [sql_checkpoint_mode_passive] = SQLITE_CHECKPOINT_PASSIVE,
-    [sql_checkpoint_mode_full] = SQLITE_CHECKPOINT_FULL,
-    [sql_checkpoint_mode_restart] = SQLITE_CHECKPOINT_RESTART,
-    [sql_checkpoint_mode_truncate] = SQLITE_CHECKPOINT_TRUNCATE,
-  };
+  static const int modes[] = WIT_ENUM_VALUES(sql_checkpoint_mode, SQLITE_CHECKPOINT_);
   int log = -1, done = -1;
   int rc = sqlite3_wal_checkpoint_v2(conn->db, name, modes[mode], &log, &done);
   *out = (sql_checkpoint){log, done};
@@ -463,17 +445,7 @@ static bool sql_statement_status(wit_call *c, sql_statement *s, sql_counter metr
                                  int32_t *out, sql_error *error) {
   (void)c;
   if (!active(s, error)) return false;
-  static const int counters[] = {
-    [sql_counter_fullscan_step] = SQLITE_STMTSTATUS_FULLSCAN_STEP,
-    [sql_counter_sort] = SQLITE_STMTSTATUS_SORT,
-    [sql_counter_autoindex] = SQLITE_STMTSTATUS_AUTOINDEX,
-    [sql_counter_vm_step] = SQLITE_STMTSTATUS_VM_STEP,
-    [sql_counter_reprepare] = SQLITE_STMTSTATUS_REPREPARE,
-    [sql_counter_run] = SQLITE_STMTSTATUS_RUN,
-    [sql_counter_filter_miss] = SQLITE_STMTSTATUS_FILTER_MISS,
-    [sql_counter_filter_hit] = SQLITE_STMTSTATUS_FILTER_HIT,
-    [sql_counter_memused] = SQLITE_STMTSTATUS_MEMUSED,
-  };
+  static const int counters[] = WIT_ENUM_VALUES(sql_counter, SQLITE_STMTSTATUS_);
   *out = sqlite3_stmt_status(s->stmt, counters[metric], reset);
   return true;
 }

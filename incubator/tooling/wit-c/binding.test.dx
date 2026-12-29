@@ -448,6 +448,19 @@
           (result/is-err (binding/header source "demo:sample/absent@1.0.0" "demo"))))
       (_ false))))
 
+(test "enum tables index C constants by case and upper-case each native suffix"
+  (let input (document
+    "{'name':'step-kind','kind':{'enum':{'cases':[{'name':'read-only'},{'name':'step2'},{'name':'null'}]}}}"
+    "'step-kind':0" (read-call "0"))
+    (match (header input)
+      ((Ok h)
+        (and
+          (text/contains h "#define wcb_values_demo_step_kind(prefix)")
+          (text/contains h "[demo_step_kind_read_only] = prefix##READ_ONLY")
+          (text/contains h "[demo_step_kind_step2] = prefix##STEP2")
+          (text/contains h "[demo_step_kind_null] = prefix##NULL")))
+      (_ false))))
+
 (fn flags [(n i32/T)] json/T
   (let items (array/init n (lambda [i] (text/format "{'name':'bit" i "'}")))
     (document
