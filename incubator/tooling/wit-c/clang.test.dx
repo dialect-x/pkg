@@ -1,6 +1,7 @@
 (import clang)
 (import std/array)
 (import std/json)
+(import std/map)
 (import std/result)
 (import std/text)
 
@@ -14,6 +15,7 @@
   (let/* [
     (items (array/map params (lambda [t]
       (let tag (match t
+        ((:or "NativeDB *" "struct NativeDB *" "ReadOnly *" "Handle *") "c:@S@NativeDB")
         ("api_row_id *" "c:@S@api_row_id")
         ("api_type *" "c:@S@api_type")
         ((:or "api_row *" "struct api_row *") "c:@S@api_row")
@@ -80,6 +82,56 @@
       (array/all (array/literal text/T "api_row * *" "api_row **" "other_row *" "const api_row *" "api_2 *")
         (lambda [t] (rejected (function "count" "int" (array/literal text/T t))
           "count=borrow<row>" "Unsupported C type"))))))
+
+(fn/private tagged [(symbols text/T) (name text/T) (key text/T) (tag text/T)] (result/T text/T text/T)
+  (let structs ((map/create text/T text/T))
+    (do
+      (map/put structs key tag)
+      (clang/interface (graph symbols) "demo:math/world@1.0.0" "api" (array/literal text/T name) :structs structs))))
+
+(test "Clang uses the reviewed struct tag for both C spellings and leaves other handles unchanged"
+  (let symbols (function "query" "int" (array/literal text/T "NativeDB *" "api_row *" "struct NativeDB *"))
+    (match (tagged symbols "query=borrow<connection>,borrow<row>,borrow<connection>" "api_connection" "NativeDB")
+      ((Ok s) (text/= s (text/format "package %demo:%math@1.0.0;\n\ninterface %world {\n"
+        "  resource %connection;\n  resource %row;\n"
+        "  %query: func(a0: borrow<%connection>, a1: borrow<%row>, a2: borrow<%connection>) -> s32;\n}\n")))
+      (_ false))))
+
+(test "a struct mapping requires the exact declared tag, one pointer and the selected resource"
+  (let/* [
+    (borrow "count=borrow<row>")
+    (row (function "count" "int" (array/literal text/T "api_row *")))
+    (db (function "count" "int" (array/literal text/T "NativeDB *")))]
+    (and
+      (result/is-err (tagged row borrow "api_row" "NativeDB"))
+      (result/is-err (tagged row borrow "api_unused" "NativeDB"))
+      (result/is-err (tagged db borrow "api_other" "NativeDB"))
+      (result/is-err (tagged db "count" "api_row" "NativeDB"))
+      (array/all (array/literal text/T "ReadOnly *" "NativeDB * *" "NativeDB **" "const NativeDB *" "api_value *")
+        (lambda [t]
+          (result/is-err (tagged (function "count" "int" (array/literal text/T t)) borrow "api_row" "NativeDB"))))
+      (result/is-err (tagged (function "count" "int" (array/literal text/T "ReadOnly *")) borrow "api_row" "ReadOnly")))))
+
+(fn/private alias-case [(body text/T)] text/T
+  (text/format "{'kind':{'identifier':'c.typealias'},'names':{'title':'Handle'},"
+    "'declarationFragments':[{'kind':'typeIdentifier','spelling':'" body "',"
+    "'preciseIdentifier':'c:@S@NativeDB'}]}"))
+
+(test "Clang follows only a single unqualified typedef for a mapped struct"
+  (let/* [
+    (decl (function "count" "int" (array/literal text/T "Handle *")))
+    (plain (alias-case "typedef struct NativeDB Handle;"))
+    (borrow "count=borrow<store>")]
+    (and
+      (match (tagged (text/format decl "," plain) borrow "api_store" "NativeDB")
+        ((Ok s) (text/contains s "%count: func(a0: borrow<%store>) -> s32;"))
+        (_ false))
+      (result/is-err (tagged decl borrow "api_store" "NativeDB"))
+      (result/is-err (tagged (text/format decl "," plain "," plain) borrow "api_store" "NativeDB"))
+      (array/all (array/literal text/T "typedef const struct NativeDB Handle;" "typedef struct NativeDB *Handle;"
+        "typedef struct NativeDB Other;" "typedef struct Other Handle;" "typedef NativeDB Handle;")
+        (lambda [body]
+          (result/is-err (tagged (text/format decl "," (alias-case body)) borrow "api_store" "NativeDB")))))))
 
 (test "Clang rejects unreviewed pointers, unrelated length types and surplus choices"
   (let/* [

@@ -186,6 +186,35 @@
         ((Ok h) (text/contains h "_Generic(&copy_chunk, int32_t (*)(api_file *, api_chunk *, api_file *)"))
         (_ false)))))
 
+(fn/private tagged-direct [(name text/T) (tag text/T)] (result/T text/T text/T)
+  (let/* [
+    (input (document (text/format
+      "{'name':'store','kind':'resource'},{'kind':{'handle':{'borrow':0}}},"
+      "{'name':'row','kind':'resource'},{'kind':{'handle':{'borrow':2}}}")
+      "'store':0,'row':2" (text/format "'read':{'kind':'freestanding','params':["
+        "{'name':'db','type':1},{'name':'item','type':3}],'result':'s32'}")))
+    (tags ((map/create text/T text/T)))
+    (_ (map/put tags name tag))]
+    (binding/direct-header input "demo:sample/api@1.0.0" "api" :structs tags)))
+
+(test "a native struct tag changes only the underlying C type"
+  (match (tagged-direct "api_store" "StoreDB")
+    ((Ok h)
+      (and
+        (text/contains h "typedef struct StoreDB api_store;")
+        (text/contains h "typedef struct api_row api_row;")
+        (text/contains h "static void api_drop_store(api_store *value);")
+        (text/contains h "_Generic(&api_read, int32_t (*)(api_store *, api_row *)")
+        (text/contains h "api_store *a0 = wit_borrow(c, &args[0], 0);")))
+    (_ false)))
+
+(test "struct tags cannot introduce invalid identifiers, overlap another resource or go unused"
+  (and
+    (array/all (array/literal _ "" "1abc" "struct Name" "a *" "file-id" "x;" "wit_bad" "wcb_bad" "api_row")
+      (lambda [tag] (result/is-err (tagged-direct "api_store" tag))))
+    (result/is-err (tagged-direct "api_unknown" "StoreDB"))
+    (result/is-err (tagged-direct "store" "StoreDB"))))
+
 (test "a typed callback can own the resource borrowed by a direct function"
   (let input (document (text/format
     "{'name':'file','kind':'resource'},{'kind':{'handle':{'borrow':0}}},{'kind':{'handle':{'own':0}}}")
@@ -599,6 +628,21 @@
           (text/contains h "wit_own(c, 0, v.f_value)")
           (text/contains h "typedef demo_store_entry demo_saved;")
           (! (text/contains h "wcb_read_demo_store_entry"))))
+      (_ false))))
+
+(test "a renamed resource import uses the declaring provider's tag mapping"
+  (let/* [
+    (tags ((map/create text/T text/T)))
+    (providers ((map/create text/T text/T)))
+    (_ (map/put providers "demo:fs/store@2.1.0" "fs"))
+    (_ (map/put tags "fs_file" "NativeFile"))]
+    (match (binding/header (shared-resource) "demo:sample/api@1.0.0" "demo" :providers providers :structs tags)
+      ((Ok h)
+        (and
+          (text/contains h "typedef struct NativeFile demo_store_file;")
+          (text/contains h "typedef demo_store_file demo_store_node;")
+          (text/contains h "typedef demo_store_node demo_entry;")
+          (text/contains h ".owner = &fs_interface")))
       (_ false))))
 
 (test "imported aliases name the declaring provider and reuse its resource"
