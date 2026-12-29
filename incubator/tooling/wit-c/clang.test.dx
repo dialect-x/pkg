@@ -48,6 +48,33 @@
         "  %type: func();\n}\n")))
       (_ false))))
 
+(test "Clang resolves an unprefixed C symbol without changing the WIT name or other selections"
+  (let/* [
+    (pages (text/replace (function "page" "int" (array/literal text/T)) "api_page" "getpagesize"))
+    (input (graph (text/format pages "," (function "clear" "void" (array/literal text/T)))))
+    (names (array/literal text/T "page-size" "clear"))
+    (symbols ((map/create text/T text/T)))
+    (_ (map/put symbols "page-size" "getpagesize"))]
+    (match (clang/interface input "demo:math/api@1.0.0" "api" names :symbols symbols)
+      ((Ok s) (and (map/contains symbols "page-size")
+        (text/= s "package %demo:%math@1.0.0;\n\ninterface %api {\n  %page-size: func() -> s32;\n  %clear: func();\n}\n")))
+      (_ false))))
+
+(test "Clang rejects unused symbol mappings and duplicate native selections"
+  (let/* [
+    (input (graph (function "clear" "void" (array/literal text/T))))
+    (symbols ((map/create text/T text/T)))
+    (_ (map/put symbols "reset" "api_clear"))
+    (run (lambda [(names (array/T text/T))]
+      (clang/interface input "demo:math/api@1.0.0" "api" names :symbols symbols)))]
+    (and
+      (match (run (array/literal _ "clear"))
+        ((Err "Unused C symbol mapping") true)
+        (_ false))
+      (match (run (array/literal _ "reset" "clear"))
+        ((Err "Duplicate C function api_clear") true)
+        (_ false)))))
+
 (test "Clang imports only explicitly mapped integer typedefs without exposing C names"
   (let/* [
     (read (function "read" "Offset" (array/literal text/T "Size")))

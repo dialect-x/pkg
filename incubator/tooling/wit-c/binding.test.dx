@@ -42,6 +42,37 @@
           (! (text/contains h "static bool exports_demo_sample_api_put"))))
       (_ false))))
 
+(test "direct headers keep linker and callback names independent of a C symbol override"
+  (let/* [
+    (input (document "" "" (text/format "'clear':{'kind':'freestanding','params':[]}," (read-call "'s32'"))))
+    (symbols ((map/create text/T text/T)))
+    (_ (map/put symbols "read-all" "getpagesize"))]
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "api" :symbols symbols)
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&getpagesize, int32_t (*)(void): 1,")
+          (text/contains h "(*const wcb_target_api_read_all)(void) = &getpagesize;")
+          (text/contains h "\"read-all\", 0, 1, wcb_call_api_read_all")
+          (text/contains h "(api_clear)();")
+          (map/contains symbols "read-all")))
+      (_ false))))
+
+(test "direct headers reject invalid and unused symbol mappings"
+  (let/* [
+    (input (document "" "" (read-call "'s32'")))
+    (symbols ((map/create text/T text/T)))
+    (run (lambda []
+      (binding/direct-header input "demo:sample/api@1.0.0" "api" :symbols symbols)))]
+    (and
+      (do (map/put symbols "read-all" "wit_read")
+        (match (run)
+          ((Err s) (text/contains s "Invalid direct C symbol wit_read"))
+          (_ false)))
+      (do (map/put symbols "read-all" "getpagesize") (map/put symbols "missing" "other")
+        (match (run)
+          ((Err "Unused C symbol mapping") true)
+          (_ false))))))
+
 (test "integer typedefs affect direct prototypes and keep typed callbacks and converters unchanged"
   (let/* [
     (input (document "{'name':'count','kind':{'type':'s64'}}" "'count':0" (text/format

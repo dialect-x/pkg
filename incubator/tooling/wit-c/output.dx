@@ -1,29 +1,17 @@
+(import mapping)
 (import std/array)
-(import std/map)
-(import std/option)
 (import std/result)
-(import std/set)
 (import std/vector)
 
-; Tracks which output mappings the selected C functions consume.
-(export/struct T [(slots (map/T text/T (array/T i32/T))) (used (set/T text/T))])
-
-; Indexes the requested zero-based C parameter positions by native symbol.
-(export/fn create [(options (option/T (map/T text/T (array/T i32/T))))] T
-  (new T (option/value-or options ((map/create text/T (array/T i32/T)))) ((set/create text/T))))
+; Tracks selected native symbols and their zero-based output positions.
+(export/type T (mapping/T (array/T i32/T)))
 
 ; Selects the output parameters of one direct call.
 (export/fn positions [(table T) (symbol text/T)] (result/T (array/T i32/T) text/T)
-  (match (map/get (get table slots) symbol)
+  (match (mapping/lookup table symbol)
     ((None) (variant _ Ok (array/literal i32/T)))
     ((Some (:array)) (raise "Expected at least one C output position"))
-    ((Some slots)
-      (do (set/insert (get table used) symbol) (variant _ Ok slots)))))
-
-; Requires every output mapping to name a selected C function.
-(export/fn check [(table T)] (result/T unit/T text/T)
-  (if (= (map/size (get table slots)) (set/size (get table used))) (variant _ Ok ())
-    (raise "Unused C output mapping")))
+    ((Some slots) (variant _ Ok slots))))
 
 ; Keeps each native argument list fragment together with its prototype.
 ; A borrowed byte span occupies two consecutive C parameters.

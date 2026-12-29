@@ -27,9 +27,10 @@ generate_sqlite() {
   dx run "$root/main.dx" --struct sqlite3_connection=sqlite3 "$@"
 }
 extract "$include/sqlite3.h" > sqlite.json
-integers=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64)
-outputs=(--out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4)
-generate_sqlite "${integers[@]}" "${outputs[@]}" --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
+native=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64
+  --out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4
+  --symbol version=sqlite3_libversion --symbol wal-checkpoint=sqlite3_wal_checkpoint_v2)
+generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string \
   'stmt-readonly=borrow<stmt>' 'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
@@ -39,7 +40,7 @@ generate_sqlite "${integers[@]}" "${outputs[@]}" --from-clang "$id" sqlite3 libv
   'last-insert-rowid=borrow<connection>' 'set-last-insert-rowid=borrow<connection>' \
   'errcode=borrow<connection>' 'errmsg=string,borrow<connection>' \
   'db-readonly=borrow<connection>,string' 'get-autocommit=borrow<connection>' \
-  status64 'db-status=borrow<connection>' 'wal-checkpoint-v2=borrow<connection>,string' < sqlite.json > sqlite/api.wit
+  status64 'db-status=borrow<connection>' 'wal-checkpoint=borrow<connection>,string' < sqlite.json > sqlite/api.wit
 cat > sqlite/database.wit <<'WIT'
 package demo:sqlite@1.0.0;
 interface database {
@@ -49,7 +50,7 @@ interface database {
 }
 WIT
 wasm-tools component wit sqlite --json > api.json
-generate_sqlite "${integers[@]}" "${outputs[@]}" --direct "$id" sqlite3 < api.json > api.h
+generate_sqlite "${native[@]}" --direct "$id" sqlite3 < api.json > api.h
 generate_sqlite "$factory" db "$id=sqlite3" < api.json > database.h
 cat > lib.dx <<'DX'
 ; Builds the generated SQLite client.
@@ -87,7 +88,7 @@ int sample_change(sample_value *out);
 void sample_split(int *left, double scale, sample_value *right);
 struct Node;
 typedef struct Node Handle;
-int sample_size(struct Node *node);
+int nodeSize(struct Node *node);
 struct Info;
 int sample_count(Handle *node, struct Info *info);
 typedef const struct Node ReadOnly;
@@ -104,6 +105,15 @@ reject() {
   test ! -s "$stem.wit"
   grep -Eq "$reason" "$stem.err"
 }
+reject symbol-syntax 'Expected --symbol' --symbol version --direct "$id" sqlite3 < api.json
+reject duplicate-symbol 'Duplicate C symbol mapping version' --symbol version=a --symbol version=b \
+  --direct "$id" sqlite3 < api.json
+reject invalid-symbol 'Invalid direct C symbol bad-name' --symbol add=bad-name \
+  --from-clang demo:sample/api@1.0.0 sample add < sample.json
+reject missing-symbol 'Missing C function unknown' --symbol add=unknown \
+  --from-clang demo:sample/api@1.0.0 sample add < sample.json
+reject mixed-symbol 'Use --symbol with' --symbol version=getVersion "$id" sqlite3 < api.json
+reject list-symbol 'Use --symbol with' --symbol version=getVersion --functions "$id" < api.json
 reject missing-out 'Expected --out' --out sample_change --direct "$id" sqlite3 < api.json
 reject duplicate-out 'Duplicate C output mapping' --out sample_change=0 --out sample_change=1 \
   --direct "$id" sqlite3 < api.json
@@ -127,7 +137,7 @@ reject open 'sqlite3_open: Unsupported C type sqlite3 \* *\*$' --struct sqlite3_
   --from-clang "$id" sqlite3 threadsafe open=string < sqlite.json
 reject missing-tag 'Unsupported C type sqlite3' --from-clang "$id" sqlite3 'errcode=borrow<connection>' < sqlite.json
 reject duplicate-tag 'Duplicate C struct mapping' --struct api_db=DB --struct api_db=Other --direct "$id" sqlite3 < api.json
-reject repeated-tag 'Duplicate C struct tag' --struct sample_node=Node --struct sample_other=Node \
+reject repeated-tag 'Duplicate C struct tag' --symbol size=nodeSize --struct sample_node=Node --struct sample_other=Node \
   --from-clang demo:sample/api@1.0.0 sample 'size=borrow<node>' < sample.json
 reject unused-tag 'Unused C struct mapping' --struct sample_missing=Node \
   --from-clang demo:sample/api@1.0.0 sample add < sample.json
@@ -137,7 +147,7 @@ reject numeric-tag 'Unsupported C type' --struct sample_node=sample_value \
   --from-clang demo:sample/api@1.0.0 sample 'change=borrow<node>' < sample.json
 reject bad-tag 'Invalid C struct tag' --struct 'sqlite3_connection=sqlite3 *' --direct "$id" sqlite3 < api.json
 # A second declaration can have the same pointer width and a different struct tag.
-tags=(--struct sample_node=Node --struct sample_info=Info)
+tags=(--struct sample_node=Node --struct sample_info=Info --symbol size=nodeSize)
 dx run "$root/main.dx" "${tags[@]}" --from-clang demo:sample/api@1.0.0 sample \
   'size=borrow<node>' 'count=borrow<node>,borrow<info>' < sample.json > node.wit
 wasm-tools component wit node.wit --json |
@@ -194,7 +204,7 @@ cat > wrong.c <<'C'
 struct sample_other;
 struct Node;
 struct Info;
-int sample_size(struct sample_other *node);
+int nodeSize(struct sample_other *node);
 int sample_count(struct Node *node, struct Info *info);
 #include "node.h"
 C
@@ -202,5 +212,5 @@ if check_header wrong.c 2> wrong.err; then
   echo 'Unexpectedly accepted a different resource type' >&2
   exit 1
 fi
-grep -Fq 'Wrong signature for sample_size' wrong.err
+grep -Fq 'Wrong signature for nodeSize' wrong.err
 echo 'Clang to WIT and native SQLite checks passed'

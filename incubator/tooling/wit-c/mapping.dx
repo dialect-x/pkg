@@ -1,0 +1,24 @@
+(import std/map)
+(import std/option)
+(import std/result)
+(import std/set)
+(import std/text)
+
+; Records which explicit mappings a single interface consumes.
+(export/struct (T A) [(entries (map/T text/T A)) (used (set/T text/T))])
+
+; Starts a fresh usage check without changing the caller's entries.
+(export/fn (create A) [(options (option/T (map/T text/T A)))] (T A)
+  (new (T A) (option/value-or options ((map/create text/T A))) ((set/create text/T))))
+
+; Resolves a selected name and counts repeated uses once.
+(export/fn (lookup A) [(table (T A)) (name text/T)] (option/T A)
+  (let value (map/get (get table entries) name)
+    (match value
+      ((Some _) (do (set/insert (get table used) name) value))
+      (_ value))))
+
+; Rejects misspelled or unselected entries after visiting the interface.
+(export/fn (check A) [(table (T A)) (kind text/T)] (result/T unit/T text/T)
+  (if (= (map/size (get table entries)) (set/size (get table used))) (variant _ Ok ())
+    (raise (text/format "Unused C " kind " mapping"))))

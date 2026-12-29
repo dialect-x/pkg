@@ -1,5 +1,6 @@
 (import definition :as def)
 (import integer)
+(import mapping)
 (import output)
 (import std/array)
 (import std/iter)
@@ -204,7 +205,8 @@
       (variant _ Ok table))))
 
 (fn declarations [(graph json/T) (prefix text/T) (names (array/T text/T))
-  (structs (map/T text/T text/T)) (integers integer/T) (outputs output/T)] (result/T text/T text/T)
+  (structs (map/T text/T text/T)) (integers integer/T) (outputs output/T)
+  (symbols (mapping/T text/T))] (result/T text/T text/T)
   (let/* [
     (aliases ((map/create text/T (option/T json/T))))
     (table (try/result (functions graph aliases)))
@@ -224,7 +226,8 @@
           ((:array _) (array/literal text/T))
           ((:array _ values) (text/split values ","))
           (_ (raise (text/format "Expected FUNCTION or FUNCTION=TYPES, got " selection)))))
-        (symbol (text/format stem (def/ident name)))
+        (symbol (option/value-or (mapping/lookup symbols name) (text/format stem (def/ident name))))
+        (_ (if (def/c-symbol symbol) () (raise (text/format "Invalid direct C symbol " symbol))))
         (entry (match (map/get table symbol)
           ((Some (Some value)) value)
           ((Some (None)) (raise (text/format "Duplicate C function " symbol)))
@@ -236,7 +239,8 @@
           :map-error (lambda [reason] (text/format symbol ": " reason))))]
         (variant _ Ok (text/format "  %" name ": " body ";\n")))))))
     (_ (try/result (integer/check integers)))
-    (_ (try/result (output/check outputs)))
+    (_ (try/result (mapping/check outputs "output")))
+    (_ (try/result (mapping/check symbols "symbol")))
     (used (array/of-vector resources))
     (_ (try/result (def/check-structs structs (array/map used (lambda [s] (text/format stem (def/ident s)))))))
     (handles (try/result (array/try-map used (lambda [name]
@@ -246,13 +250,15 @@
     (variant _ Ok (text/format (text/join handles "") (text/join lines "")))))
 
 ; Generates a WIT interface from selected functions in a Clang C symbol graph.
-; Each name selects the prefixed C symbol with hyphens translated to underscores.
+; By default each name selects the prefixed C symbol with hyphens translated to underscores.
 ; A suffix such as `=option<string>,borrow<stmt>` declares borrowed pointer types in return-then-argument order.
 ; Each `borrow<name>` argument declares one resource for the corresponding native struct pointer.
+; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
 ; @param structs Maps prefixed resource names to C struct tags, including tags used through a plain typedef.
 ; @param integers Maps WIT integer types to C typedefs checked by the generated header.
 ; @param outputs Maps C symbols to increasing zero-based positions of single-scalar output pointers.
 (export/fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
+  (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
   (integers (option/T (map/T text/T text/T)) :optional)
   (outputs (option/T (map/T text/T (array/T i32/T))) :optional)] (result/T text/T text/T)
@@ -263,7 +269,7 @@
       ((Some value) (get value path))
       (_ (raise "Expected namespace:package/interface@version"))))
     (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T)))
-      (try/result (integer/create integers)) (output/create outputs))))]
+      (try/result (integer/create integers)) (mapping/create outputs) (mapping/create symbols))))]
     (match (text/split-once path "/")
       ((Some [pkg name])
         (let version (text/slice id (text/code-unit-length path) (text/code-unit-length id))
