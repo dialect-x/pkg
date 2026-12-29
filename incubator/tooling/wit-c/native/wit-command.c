@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wasi.h>
 
 static int report(wasmtime_error_t *error) {
   int status = 1;
@@ -97,6 +96,11 @@ int wit_command(int argc, char **argv, const wit_provider *providers, size_t cou
   wasi_config_inherit_stdin(wasi);
   wasi_config_inherit_stdout(wasi);
   wasi_config_inherit_stderr(wasi);
+  return wit_run(argv[1], wasi, providers, count);
+}
+
+int wit_run(const char *path, wasi_config_t *wasi, const wit_provider *providers, size_t count) {
+  bool with_wasi = wasi != NULL;
   wasm_config_t *config = wasm_config_new();
   wasmtime_config_wasm_gc_set(config, true);
   wasmtime_config_wasm_function_references_set(config, true);
@@ -108,10 +112,10 @@ int wit_command(int argc, char **argv, const wit_provider *providers, size_t cou
   wasmtime_component_linker_t *linker = wasmtime_component_linker_new(engine);
   wasmtime_component_t *component = NULL;
   wit_host *host = wit_host_new();
-  wasmtime_error_t *error = wasmtime_context_set_wasi(context, wasi);
+  wasmtime_error_t *error = with_wasi ? wasmtime_context_set_wasi(context, wasi) : NULL;
   if (!error && !host) error = wasmtime_error_new("Cannot allocate WIT host");
-  if (!error) error = load(engine, argv[1], &component);
-  if (!error) error = wasmtime_component_linker_add_wasip2(linker);
+  if (!error) error = load(engine, path, &component);
+  if (!error && with_wasi) error = wasmtime_component_linker_add_wasip2(linker);
   for (size_t i = 0; !error && i < count; ++i)
     error = wit_host_add(host, linker, providers[i].interface, providers[i].data);
   int status = error ? report(error) : run(engine, context, linker, component);

@@ -25,6 +25,8 @@ wasm-tools component wit test.wasm > final.wit
 grep -Fq 'import demo:buffer/buffer@1.0.0;' final.wit
 grep -Fq 'export wasi:cli/run@0.2.6;' final.wit
 
+wasm-tools component wit cli --json |
+  dx run "$root/main.dx" wasi:cli/environment@0.2.6 env > environment.h
 wasm-tools component wit buffer --json > interface.json
 dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf < interface.json > buffer.h
 if dx run "$root/main.dx" demo:buffer/buffer@2.0.0 buf < interface.json > wrong.h 2> wrong.err; then
@@ -43,9 +45,11 @@ elif [[ $# != 0 ]]; then
 fi
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic "${flags[@]}" \
   -isystem "$sdk/include" -I. -I"$root/native" \
-  "$root/example/provider.c" "$root/native/wit.c" "$root/native/wit-command.c" \
+  "$root/example/provider.c" "$root/example/environment.c" \
+  "$root/native/wit.c" "$root/native/wit-command.c" \
   -L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime -o example
 
+./example --isolated test.wasm
 ./example test.wasm 'round trip' > success
 grep -Fx 'Released 26' success
 if ./example test.wasm unexpected; then exit 1; else test "$?" = 1; fi

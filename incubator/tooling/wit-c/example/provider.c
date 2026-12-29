@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Comes from the generated header included by environment.c.
+extern const wit_interface env_interface;
+
 typedef struct { uint32_t created, dropped; } counts;
 
 struct buf_snapshot {
@@ -67,7 +70,13 @@ static buf_stats buf_counts(wit_call *call) {
 int main(int argc, char **argv) {
   counts stats = {0};
   const wit_provider provider = {&buf_interface, &stats};
-  int status = wit_command(argc, argv, &provider, 1);
+  int status;
+  if (argc == 3 && !strcmp(argv[1], "--isolated")) {
+    const wit_provider providers[] = {provider, {&env_interface, NULL}};
+    status = wit_run(argv[2], NULL, providers, 2);
+  } else {
+    status = wit_command(argc, argv, &provider, 1);
+  }
   if (stats.created != stats.dropped) {
     fputs("Unreleased snapshot\n", stderr);
     return 3;

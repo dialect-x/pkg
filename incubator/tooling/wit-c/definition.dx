@@ -1,10 +1,12 @@
 (import std/array)
 (import std/ascii)
 (import std/json)
+(import std/map)
 (import std/option)
 (import std/result)
 (import std/set)
 (import std/text)
+(import std/vector)
 
 ; Describes a supported argument or return value.
 (enum Type (Unit) (Scalar text/T text/T) (Named text/T) (Resource text/T i32/T) (Optional text/T))
@@ -12,7 +14,7 @@
 ; Names a field, case or parameter with its resolved type.
 (struct Part [(name text/T) (item Type)])
 
-; Describes a named value type or resource declared in the interface.
+; Describes a value type or resource in dependency order, including anonymous lists and tuples.
 (struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))])
 
 ; Keeps the exact linker spelling beside the C callback name and signature.
@@ -23,8 +25,10 @@
 (struct Interface [(name text/T) (prefix text/T) (types (array/T Definition))
   (resources (array/T Definition)) (functions (array/T Function))])
 
-(struct/private Index [(types (array/T json/T)) (names (array/T Definition))
-  (resources (array/T Definition))])
+(enum/private State (Pending) (Visiting) (Defined Definition))
+
+(struct/private Index [(types (array/T json/T)) (local (map/T i32/T text/T))
+  (names (vector/T Definition)) (resources (vector/T Definition)) (states (array/T State))])
 
 (fn/private field [(obj json/T) (key text/T)] json/T
   (option/value-or (json/field obj key) (variant _ Null)))
@@ -85,14 +89,7 @@
         (_ ""))
         (if (text/= c "") (raise (text/format "Unsupported WIT type " name))
           (variant _ Ok (variant _ Scalar name c)))))
-    (_ (match (field token "list")
-      ((String "u8") (variant _ Ok (variant _ Scalar "bytes" "wit_bytes")))
-      (_ (raise "Expected a scalar, string or list<u8>"))))))
-
-(fn/private simple [(types (array/T json/T)) (v json/T)] (result/T Type text/T)
-  (match v
-    ((Number _) (scalar (field (try/result (at types (try/result (number v)))) "kind")))
-    (_ (scalar v))))
+    (_ (raise "Expected a scalar"))))
 
 (fn/private unique [(names (array/T text/T))] (result/T unit/T text/T)
   (let seen ((set/create text/T))
@@ -100,66 +97,114 @@
       (if (set/insert seen s) (variant _ Ok ())
         (raise (text/format "Duplicate C name " s)))))))
 
-(fn/private definition [(types (array/T json/T)) (member json/Member)] (result/T Definition text/T)
+(fn/private declare [(index Index) (member json/Member)] (result/T i32/T text/T)
   (let/* [
     (name (try/result (name-of (get member key))))
     (key (try/result (number (get member value))))
-    (obj (try/result (at types key)))
-    (kind (field obj "kind"))]
+    (obj (try/result (at (get index types) key)))]
     (do
       (if (text/= name (try/result (name-field obj))) () (raise "Inconsistent WIT type name"))
-      (match kind
-        ((String "resource") (variant _ Ok (new Definition key name "resource" (array/literal _))))
-        ((Object (:array {key tag value body}))
-          (let/* [
-            (group (match tag
-              ("record" "fields")
-              ("variant" "cases")
-              ("enum" "cases")
-              (_ (raise (text/format "Unsupported WIT definition " name)))))
-            (raw (try/result (items body group)))
-            (parts (try/result (array/try-map raw (lambda [part]
-              (let/* [
-                (label (try/result (name-field part)))
-                (value (field part "type"))
-                (t (match value
-                  ((Null) (if (text/= tag "record") (raise "Missing record field type") (variant Type Unit)))
-                  (_ (try/result (simple types value)))))]
-                (variant _ Ok (new Part label t)))))))]
-            (do
-              (if (= (array/length parts) 0) (raise (text/format "Empty definition " name)) ())
-              (try/result (unique (array/map parts (lambda [p] (get p name)))))
-              (variant _ Ok (new Definition key name tag parts)))))
-        (_ (raise (text/format "Unsupported WIT type " name)))))))
+      (map/put (get index local) key name)
+      (variant _ Ok key))))
+
+(fn/private value [(index Index) (v json/T)] (result/T Type text/T)
+  (match v
+    ((Number _)
+      (let/* [
+        (key (try/result (number v)))
+        (obj (try/result (at (get index types) key)))]
+        (match (field obj "kind")
+          ((Object (:array {key "list" value (String "u8")}))
+            (variant _ Ok (variant _ Scalar "bytes" "wit_bytes")))
+          ((String "resource") (raise "Expected a WIT handle"))
+          (_
+            (let d (try/result (definition index key))
+              (variant _ Ok (variant _ Named (ident (get d name)))))))))
+    (_ (scalar v))))
+
+(fn/private member-parts [(index Index) (tag text/T) (body json/T)] (result/T (array/T Part) text/T)
+  (let/* [
+    (raw (try/result (items body (if (text/= tag "record") "fields" "cases"))))
+    (parts (try/result (array/try-map raw (lambda [part]
+      (let/* [
+        (label (try/result (name-field part)))
+        (raw-type (field part "type"))
+        (t (match raw-type
+          ((Null) (if (text/= tag "record") (raise "Missing record field type") (variant Type Unit)))
+          (_ (try/result (value index raw-type)))))]
+        (variant _ Ok (new Part label t)))))))]
+    (do
+      (try/result (unique (array/map parts (lambda [p] (get p name)))))
+      (variant _ Ok parts))))
+
+(fn/private type-stem [(p Part)] text/T
+  (match (get p item)
+    ((Scalar name _) name)
+    ((Named name) name)
+    (_ (trap))))
+
+(fn/private aggregate [(index Index) (key i32/T) (tag text/T) (body json/T)] (result/T Definition text/T)
+  (let/* [
+    (local (map/get (get index local) key))
+    (parts (match tag
+      ("list" (array/literal _ (new Part "item" (try/result (value index body)))))
+      ("tuple"
+        (try/result (array/try-map-indexed (try/result (items body "types"))
+          (lambda [i v] (variant _ Ok (new Part (text/format i) (try/result (value index v))))))))
+      ((:or "record" "variant" "enum")
+        (if (option/is-some local) (try/result (member-parts index tag body))
+          (raise "Expected a local WIT type")))
+      (_ (raise (text/format "Unsupported WIT definition " tag)))))
+    (_ (if (= (array/length parts) 0) (raise (text/format "Empty definition " tag)) ()))
+    (name (match local
+      ((Some name) name)
+      ((None) (text/format tag "_" (text/join (array/map parts type-stem) "_")))))]
+    (variant _ Ok (new Definition key name tag parts))))
+
+; Adds each type after its dependencies and detects cycles during traversal.
+(fn/private definition [(index Index) (key i32/T)] (result/T Definition text/T)
+  (match (array/get (get index states) key)
+    ((Defined d) (variant _ Ok d))
+    ((Visiting) (raise "Recursive WIT type"))
+    ((Pending)
+      (let/* [
+        (obj (try/result (at (get index types) key)))
+        (_ (match (field obj "name")
+          ((Null) ())
+          (_ (if (! (map/contains (get index local) key)) (raise "Expected a local WIT type") ()))))
+        (_ (array/set (get index states) key (variant _ Visiting)))
+        (d (match (field obj "kind")
+          ((String "resource")
+            (new Definition key (try/result (name-field obj)) "resource" (array/literal _)))
+          ((Object (:array {key tag value body})) (try/result (aggregate index key tag body)))
+          (_ (raise "Unsupported WIT type definition"))))]
+        (do
+          (array/set (get index states) key (variant _ Defined d))
+          (vector/push (get index names) d)
+          (if (text/= (get d kind) "resource") (vector/push (get index resources) d) ())
+          (variant _ Ok d))))))
 
 (fn/private resolve [(index Index) (v json/T) (input bool/T)] (result/T Type text/T)
   (match v
     ((Null) (if input (raise "Missing argument type") (variant _ Ok (variant _ Unit))))
     ((Number _)
-      (let/* [
-        (key (try/result (number v)))
-        (kind (field (try/result (at (get index types) key)) "kind"))]
-        (match (array/find (get index names) (lambda [d] (= (get d key) key)))
-          ((Some def)
-            (if (text/= (get def kind) "resource") (raise "Expected a WIT handle")
-              (variant _ Ok (variant _ Named (ident (get def name))))))
-          ((None)
-            (match kind
-              ((Object (:array {key "handle" value handle}))
-                (let/* [
-                  (mode (if input "borrow" "own"))
-                  (target (try/result (number (field handle mode))
-                    :map-error (lambda [_] (text/format "Expected " mode " resource"))))
-                  (resources (get index resources))]
-                  (match (array/find-index resources (lambda [d] (= (get d key) target)))
-                    ((Some i) (variant _ Ok (variant _ Resource (ident (get (array/get resources i) name)) i)))
-                    ((None) (raise "Expected a local WIT resource")))))
-              ((Object (:array {key "option" value item}))
-                (if input (raise "Optional inputs are unsupported")
-                  (match (try/result (simple (get index types) item))
-                    ((Scalar name _) (variant _ Ok (variant _ Optional name)))
-                    (_ (raise "Expected optional scalar")))))
-              (_ (scalar kind)))))))
+      (let obj (try/result (at (get index types) (try/result (number v))))
+        (match (field obj "kind")
+          ((Object (:array {key "handle" value handle}))
+            (let/* [
+              (mode (if input "borrow" "own"))
+              (target (try/result (number (field handle mode))
+                :map-error (lambda [_] (text/format "Expected " mode " resource"))))
+              (resources (get index resources))]
+              (match (vector/find-index resources (lambda [d] (= (get d key) target)))
+                ((Some i) (variant _ Ok (variant _ Resource (ident (get (vector/get resources i) name)) i)))
+                ((None) (raise "Expected a local WIT resource")))))
+          ((Object (:array {key "option" value item}))
+            (if input (raise "Optional inputs are unsupported")
+              (match (try/result (value index item))
+                ((Scalar name _) (variant _ Ok (variant _ Optional name)))
+                (_ (raise "Expected an optional scalar, string or list<u8>")))))
+          (_ (value index v)))))
     (_ (scalar v))))
 
 (fn/private symbol [(index Index) (name text/T) (kind json/T) (params (array/T Part))]
@@ -171,7 +216,7 @@
         (match (array/maybe-get params 0)
           ((Some {name "self" item (Resource base i)})
             (let/* [
-              (resource (array/get (get index resources) i))
+              (resource (vector/get (get index resources) i))
               (prefix (text/format "[method]" (get resource name) "."))]
               (if (and (= key (get resource key)) (text/starts-with name prefix))
                 (let method (try/result (name-of (text/slice-code-units name
@@ -236,9 +281,9 @@
             (try/result (reserve seen name))
             (match (get d kind)
               ("resource" (reserve seen (text/format "drop_" name)))
-              ("record" (variant _ Ok ()))
-              (_ (array/try-for-each (get d parts) (lambda [p]
-                (reserve seen (text/format name "_" (ident (get p name)))))))))))))
+              ((:or "enum" "variant") (array/try-for-each (get d parts) (lambda [p]
+                (reserve seen (text/format name "_" (ident (get p name)))))))
+              (_ (variant _ Ok ()))))))))
       (array/try-for-each (get api functions) (lambda [f] (reserve seen (get f symbol)))))))
 
 ; Selects one exact interface from wasm-tools WIT JSON and checks its supported C surface.
@@ -250,13 +295,16 @@
     (_ (if (valid id 0 true) () (raise "Expected an ASCII interface identifier")))
     (iface (try/result (lookup document id)))
     (types (try/result (items document "types")))
-    (names (try/result (array/try-map (try/result (entries iface "types"))
-      (lambda [m] (definition types m)))))
-    (resources (array/filter names (lambda [d] (text/= (get d kind) "resource"))))
-    (index (new Index types names resources))
+    (index (new Index types ((map/create i32/T text/T)) ((vector/create Definition))
+      ((vector/create Definition)) (array/repeat (variant State Pending) (array/length types))))
+    (keys (try/result (array/try-map (try/result (entries iface "types"))
+      (lambda [m] (declare index m)))))
+    (_ (try/result (array/try-for-each keys (lambda [key]
+      (do (try/result (definition index key)) (variant _ Ok ()))))))
     (functions (try/result (array/try-map (try/result (entries iface "functions"))
       (lambda [m] (result/map-error (function index m) (lambda [s] (text/format (get m key) " - " s)))))))
-    (api (new Interface id short names resources functions))]
+    (api (new Interface id short (array/of-vector (get index names))
+      (array/of-vector (get index resources)) functions))]
     (do
       (try/result (check-symbols api))
       (variant _ Ok api))))

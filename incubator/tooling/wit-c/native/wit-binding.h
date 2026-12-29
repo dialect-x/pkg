@@ -37,6 +37,9 @@ void *wit_borrow(wit_call *, const wit_val *, size_t);
 // Transfers a native resource to the component instance.
 wit_val wit_own(wit_call *, size_t, void *);
 
+// Records a trap and returns a disposable value for a failed nested conversion.
+wit_val wit_invalid(wit_call *, const char *);
+
 // Marks a case without a payload or a function without a return value.
 wit_val wit_unit(void);
 
@@ -48,6 +51,18 @@ wit_val wit_variant(const char *, wit_val);
 
 // Constructs a WIT enum case.
 wit_val wit_enum(const char *);
+
+// Checks the number of items in a WIT tuple.
+bool wit_arity(wit_call *, const wit_val *, size_t);
+
+// Moves values in positional order into a WIT tuple.
+wit_val wit_tuple(wit_val *, size_t);
+
+// Reserves temporary storage for the native elements of a WIT list.
+void *wit_list_storage(wit_call *, const wit_val *, size_t);
+
+// Allocates a WIT list whose elements the generated writer must initialize.
+wit_val wit_list(wit_call *, const void *, size_t);
 
 // Moves values in declaration order into a WIT record.
 wit_val wit_record(const char *const *, wit_val *, size_t);
