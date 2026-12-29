@@ -9,12 +9,12 @@
 (import std/vector)
 
 ; Describes a supported argument or return value.
-(enum Type (Unit) (Scalar text/T text/T) (Named text/T) (Resource text/T i32/T) (Optional text/T))
+(enum Type (Unit) (Scalar text/T text/T) (Named text/T) (Resource text/T i32/T))
 
 ; Names a field, case or parameter with its resolved type.
 (struct Part [(name text/T) (item Type)])
 
-; Describes a value type or resource in dependency order, including anonymous lists and tuples.
+; Describes a value type or resource in dependency order, including anonymous lists, tuples and options.
 (struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))])
 
 ; Keeps the exact linker spelling beside the C callback name and signature.
@@ -149,14 +149,15 @@
 
 (fn/private member-parts [(index Index) (tag text/T) (body json/T)] (result/T (array/T Part) text/T)
   (let/* [
-    (raw (try/result (items body (if (text/= tag "record") "fields" "cases"))))
+    (raw (try/result (items body (match tag ("record" "fields") ("flags" "flags") (_ "cases")))))
+    (_ (if (and (text/= tag "flags") (> (array/length raw) 32)) (raise "At most 32 WIT flags") ()))
     (parts (try/result (array/try-map raw (lambda [part]
       (let/* [
         (label (try/result (name-field part)))
         (raw-type (field part "type"))
         (t (match raw-type
           ((Null) (if (text/= tag "record") (raise "Missing record field type") (variant Type Unit)))
-          (_ (try/result (value index raw-type)))))]
+          (_ (if (text/= tag "flags") (raise "Unexpected WIT flag payload") (try/result (value index raw-type))))))]
         (variant _ Ok (new Part label t)))))))]
     (do
       (try/result (unique (array/map parts (lambda [p] (get p name)))))
@@ -172,11 +173,11 @@
   (result/T Definition text/T)
   (let/* [
     (parts (match tag
-      ("list" (array/literal _ (new Part "item" (try/result (value index body)))))
+      ((:or "list" "option") (array/literal _ (new Part "item" (try/result (value index body)))))
       ("tuple"
         (try/result (array/try-map-indexed (try/result (items body "types"))
           (lambda [i v] (variant _ Ok (new Part (text/format i) (try/result (value index v))))))))
-      ((:or "record" "variant" "enum")
+      ((:or "record" "variant" "enum" "flags")
         (if (option/is-some local) (try/result (member-parts index tag body))
           (raise "Expected a local WIT type")))
       (_ (raise (text/format "Unsupported WIT definition " tag)))))
@@ -226,11 +227,6 @@
               (match (vector/find-index resources (lambda [d] (= (get d key) target)))
                 ((Some i) (variant _ Ok (variant _ Resource (ident (get (vector/get resources i) name)) i)))
                 ((None) (raise "Expected a local WIT resource")))))
-          ((Object (:array {key "option" value item}))
-            (if input (raise "Optional inputs are unsupported")
-              (match (try/result (value index item))
-                ((Scalar name _) (variant _ Ok (variant _ Optional name)))
-                (_ (raise "Expected an optional scalar, string or list<u8>")))))
           (_ (value index v)))))
     (_ (scalar v))))
 
@@ -308,7 +304,7 @@
             (try/result (reserve seen name))
             (match (get d kind)
               ("resource" (reserve seen (text/format "drop_" name)))
-              ((:or "enum" "variant") (array/try-for-each (get d parts) (lambda [p]
+              ((:or "enum" "variant" "flags") (array/try-for-each (get d parts) (lambda [p]
                 (reserve seen (text/format name "_" (ident (get p name)))))))
               (_ (variant _ Ok ()))))))))
       (array/try-for-each (get api functions) (lambda [f] (reserve seen (get f symbol)))))))

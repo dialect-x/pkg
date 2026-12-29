@@ -7,6 +7,13 @@
 (import std/pair)
 (import std/result)
 
+(fn/private features [] bool/T
+  (and
+    (= (t/bits--feature (host/buffer--available (t/empty--feature))) 0)
+    (= (t/bits--feature (host/buffer--available (t/singleton--feature (variant _ flag-compression)))) 0)
+    (= (t/bits--feature (host/buffer--available (t/of-bits--feature 7))) 5)
+    (= (t/bits--feature (host/buffer--available (t/of-bits--feature 4))) 4)))
+
 (fn/private snapshots [] bool/T
   (let/* [
     (items (array/init 24 (lambda [i] (host/buffer--copy (byte-array/literal i)))))
@@ -18,6 +25,18 @@
       (array/for-each items t/drop--snapshot)
       (and ok (match (host/buffer--counts) ({created 24 dropped 24} true) (_ false))))))
 
+(fn/private search [(copy t/resource--snapshot)] bool/T
+  (and
+    (match (host/buffer--snapshot--find copy 255 (variant _ None))
+      ((Some 0) true) (_ false))
+    (match (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65535 2)))
+      ((Some 65536) true) (_ false))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65535 1))))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 0 0))))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span -1 1))))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65536 -1))))
+    (option/is-none (host/buffer--snapshot--find copy 42 (variant _ None)))))
+
 (fn/private ranges [] bool/T
   (let/* [
     (bytes (byte-array/repeat 255 65537))
@@ -25,6 +44,7 @@
     (copy (host/buffer--copy bytes))
     (_ (byte-array/set bytes 65535 12))
     (ok (and
+      (search copy)
       (match (host/buffer--snapshot--at copy 65535) ((Some 0) true) (_ false))
       (match (host/buffer--snapshot--read copy (new t/record--span 65536 2))
         ((Err (case-end)) true) (_ false))
@@ -41,6 +61,10 @@
       ((case-text "hi\u0000🍋") true) (_ false))
     (match (host/buffer--echo (variant _ case-bytes (byte-array/create 0)))
       ((case-bytes b) (= (byte-array/length b) 0)) (_ false))
+    (match (host/buffer--echo (variant _ case-notes
+      (array/literal _ (variant _ None) (variant _ Some "") (variant _ Some "a\u0000🍋"))))
+      ((case-notes (:array (None) (Some "") (Some "a\u0000🍋"))) true)
+      (_ false))
     (result/is-ok (host/buffer--check (byte-array/literal 0)))
     (result/is-err (host/buffer--check (byte-array/create 0)))
     (match (host/buffer--echo (variant _ case-empty)) ((case-empty) true) (_ false))))
@@ -66,7 +90,7 @@
   (match (host/environment--get-arguments)
     ((:array "demo" "" "two words") (if (profile) (variant _ Ok ()) (raise ())))
     ((:array _ "round trip")
-      (if (and (snapshots) (ranges) (values))
+      (if (and (features) (snapshots) (ranges) (values))
         (do (host/buffer--copy (byte-array/create 0)) (variant _ Ok ()))
         (raise ())))
     ((:array _ "trap") (do (host/buffer--copy (byte-array/create 0)) (trap)))

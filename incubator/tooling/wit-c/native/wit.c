@@ -256,6 +256,16 @@ wit_val wit_result(bool ok, wit_val value) {
   return out;
 }
 
+const wit_val *wit_option_value(wit_call *call, const wit_val *v) {
+  if (v && v->kind == WASMTIME_COMPONENT_OPTION) return v->of.option;
+  wit_fail(call, "Expected a WIT option");
+  return NULL;
+}
+
+wit_val wit_option(wit_val value) {
+  return (wit_val){.kind = WASMTIME_COMPONENT_OPTION, .of.option = payload(value)};
+}
+
 wit_val wit_variant(const char *name, wit_val value) {
   wit_val out = {.kind = WASMTIME_COMPONENT_VARIANT};
   out.of.variant.discriminant = name_of(name);
@@ -318,6 +328,37 @@ size_t wit_case(wit_call *call, const wit_val *v, bool variant,
   }
   wit_fail(call, "Unexpected WIT case");
   return n;
+}
+
+uint32_t wit_read_flags(wit_call *call, const wit_val *v, const char *const *names, size_t n) {
+  if (!v || v->kind != WASMTIME_COMPONENT_FLAGS || n > 32 || v->of.flags.size > n) {
+    wit_fail(call, "Expected WIT flags");
+    return 0;
+  }
+  uint32_t bits = 0;
+  for (size_t i = 0; i < v->of.flags.size; ++i) {
+    size_t j = 0;
+    while (j < n && !matches(&v->of.flags.data[i], names[j])) ++j;
+    if (j == n || (bits & (UINT32_C(1) << j))) {
+      wit_fail(call, "Unknown or repeated WIT flag");
+      return 0;
+    }
+    bits |= UINT32_C(1) << j;
+  }
+  return bits;
+}
+
+wit_val wit_write_flags(wit_call *call, uint32_t bits, const char *const *names, size_t n) {
+  if (n > 32 || (n < 32 && (bits >> n))) return wit_invalid(call, "Undeclared WIT flag bits");
+  size_t count = 0;
+  for (uint32_t rest = bits; rest; rest &= rest - 1) ++count;
+  wit_val out = {.kind = WASMTIME_COMPONENT_FLAGS};
+  wasmtime_component_valflags_new_uninit(&out.of.flags, count);
+  size_t next = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (bits & (UINT32_C(1) << i)) out.of.flags.data[next++] = name_of(names[i]);
+  }
+  return out;
 }
 
 const wit_val *wit_payload(wit_call *call, const wit_val *v, bool present) {
@@ -390,24 +431,3 @@ wit_val wit_write_bytes(wit_bytes bytes) {
   for (size_t i = 0; i < bytes.size; ++i) out.of.list.data[i] = wit_write_u8(bytes.data[i]);
   return out;
 }
-
-#define OPTION(name) \
-  wit_val wit_write_option_##name(wit_option_##name x) { \
-    wit_val out = {.kind = WASMTIME_COMPONENT_OPTION}; \
-    out.of.option = x.present ? payload(wit_write_##name(x.value)) : NULL; \
-    return out; \
-  }
-
-OPTION(bool)
-OPTION(s8)
-OPTION(u8)
-OPTION(s16)
-OPTION(u16)
-OPTION(s32)
-OPTION(u32)
-OPTION(s64)
-OPTION(u64)
-OPTION(f32)
-OPTION(f64)
-OPTION(string)
-OPTION(bytes)

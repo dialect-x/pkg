@@ -35,8 +35,12 @@ dx fmt --check app.dx
 dx build --target app -o check.wasm
 bash "$tools/check-interface.sh" check.wasm sqlite/wit/sqlite.wit dx:sqlite/database@0.1.0
 ../host check.wasm verify 'check 🍋.db'
-if ../host check.wasm trap 'check 🍋.db' > ignored 2> trapped; then exit 1; else test "$?" = 1; fi
-grep -Fxq 'Open transaction' trapped
-grep -Fq 'unreachable' trapped
-../host check.wasm recover 'check 🍋.db'
+check_trap() {
+  if ../host check.wasm "$1" 'check 🍋.db' >| ignored 2>| trapped; then exit 1; else test "$?" = 1; fi
+  grep -Fxq "$2" trapped
+  grep -Fq 'unreachable' trapped
+  ../host check.wasm recover 'check 🍋.db'
+}
+check_trap trap 'Open transaction'
+check_trap trap-backup 'Open backup'
 echo 'SQLite WIT checks passed'

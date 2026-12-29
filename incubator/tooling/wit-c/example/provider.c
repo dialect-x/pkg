@@ -16,6 +16,11 @@ struct buf_snapshot {
   uint8_t data[];
 };
 
+static buf_feature buf_available(wit_call *call, buf_feature requested) {
+  (void)call;
+  return requested & (buf_feature_byte_ranges | buf_feature_labels);
+}
+
 static buf_snapshot *buf_copy(wit_call *call, wit_bytes input) {
   buf_snapshot *s = input.size > SIZE_MAX - sizeof *s ? NULL : malloc(sizeof *s + input.size);
   if (!s) return NULL;
@@ -35,6 +40,16 @@ static wit_option_u8 buf_snapshot_at(wit_call *call, buf_snapshot *s, uint32_t i
   (void)call;
   if (i >= s->size) return (wit_option_u8){0};
   return (wit_option_u8){true, s->data[i]};
+}
+
+static buf_option_u32 buf_snapshot_find(wit_call *call, buf_snapshot *s, uint8_t value,
+                                        buf_option_span within) {
+  (void)call;
+  size_t start = within.present ? within.value.f_start : 0;
+  size_t size = within.present ? within.value.f_size : s->size;
+  if (start > s->size || size > s->size - start || !size) return (buf_option_u32){0};
+  const uint8_t *hit = memchr(s->data + start, value, size);
+  return (buf_option_u32){hit != NULL, hit ? (uint32_t)(hit - s->data) : 0};
 }
 
 static bool buf_snapshot_read(wit_call *call, buf_snapshot *s, buf_span part,

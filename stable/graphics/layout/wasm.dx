@@ -1,0 +1,11 @@
+(import layout)
+
+; Checks whether the point lies within a half-open rectangle.
+(fn geometry--contains [
+  (left i32/T)
+  (top i32/T)
+  (width i32/T)
+  (height i32/T)
+  (x i32/T)
+  (y i32/T)] bool/T
+  (layout/contains (new layout/Box left top width height) x y))

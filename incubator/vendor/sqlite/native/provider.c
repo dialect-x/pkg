@@ -9,10 +9,11 @@
 #error "This provider requires SQLite 3.37 or later"
 #endif
 
-// A statement or blob keeps its connection alive even when the guest drops the owner first.
+// Each open native handle retains its connections even if the guest drops the owners first.
 struct sql_connection {
   sqlite3 *db;
   size_t refs;
+  bool reserved;
 };
 
 struct sql_statement {
@@ -144,7 +145,17 @@ static void sql_drop_connection(sql_connection *conn) {
   free(conn);
 }
 
+// Explicit close reports the result while the owner is still alive.
+// A resource destructor releases the same reference without an error output.
+static bool release_owner(wit_call *c, sql_connection **owner, int rc, sql_error *error) {
+  bool ok = !error || status(c, (*owner)->db, rc, error);
+  sql_drop_connection(*owner);
+  *owner = NULL;
+  return ok;
+}
+
 static bool connected(sql_connection *conn, sql_error *error) {
+  if (conn->reserved) return failure(error, SQLITE_BUSY, "Connection reserved for backup");
   return conn->db || failure(error, SQLITE_MISUSE, "Closed database");
 }
 
@@ -291,6 +302,79 @@ static bool sql_connection_wal_checkpoint(wit_call *c, sql_connection *conn, wit
   return status(c, conn->db, rc, error);
 }
 
+struct sql_backup {
+  sqlite3_backup *copy;
+  sql_connection *destination;
+  sql_connection *source;
+};
+
+static bool sql_connection_backup_init(wit_call *c, sql_connection *destination, wit_string destination_schema,
+                                       sql_connection *source, wit_string source_schema,
+                                       sql_backup **out, sql_error *error) {
+  if (!connected(destination, error) || !connected(source, error)) return false;
+  // No existing statement, blob or other backup may use the destination until finish.
+  if (destination->refs != 1) return failure(error, SQLITE_BUSY, "Backup destination has active handles");
+  const char *to = terminated(c, destination_schema, error);
+  if (!to) return false;
+  const char *from = terminated(c, source_schema, error);
+  if (!from) return false;
+  sql_backup *b = malloc(sizeof *b);
+  if (!b) return failure(error, SQLITE_NOMEM, "Cannot allocate backup");
+  sqlite3_backup *copy = sqlite3_backup_init(destination->db, to, source->db, from);
+  if (!copy) {
+    free(b);
+    return status(c, destination->db, sqlite3_errcode(destination->db), error);
+  }
+  destination->reserved = true;
+  ++destination->refs;
+  ++source->refs;
+  *b = (sql_backup){copy, destination, source};
+  *out = b;
+  return true;
+}
+
+static bool copying(sql_backup *b, sql_error *error) {
+  return b->copy || failure(error, SQLITE_MISUSE, "Finished backup");
+}
+
+static bool sql_backup_step(wit_call *c, sql_backup *b, int32_t pages, sql_backup_state *out, sql_error *error) {
+  if (!copying(b, error)) return false;
+  int rc = sqlite3_backup_step(b->copy, pages);
+  // Even the destination's error accessors must wait until sqlite3_backup_finish.
+  if (rc != SQLITE_OK && rc != SQLITE_DONE) return status(c, NULL, rc, error);
+  *out = rc == SQLITE_DONE ? sql_backup_state_done : sql_backup_state_more;
+  return true;
+}
+
+static bool sql_backup_remaining(wit_call *c, sql_backup *b, int32_t *out, sql_error *error) {
+  (void)c;
+  if (!copying(b, error)) return false;
+  *out = sqlite3_backup_remaining(b->copy);
+  return true;
+}
+
+static bool sql_backup_page_count(wit_call *c, sql_backup *b, int32_t *out, sql_error *error) {
+  (void)c;
+  if (!copying(b, error)) return false;
+  *out = sqlite3_backup_pagecount(b->copy);
+  return true;
+}
+
+static bool sql_backup_finish(wit_call *c, sql_backup *b, sql_error *error) {
+  if (!copying(b, error)) return false;
+  int rc = sqlite3_backup_finish(b->copy);
+  b->copy = NULL;
+  b->destination->reserved = false;
+  sql_drop_connection(b->source);
+  b->source = NULL;
+  return release_owner(c, &b->destination, rc, error);
+}
+
+static void sql_drop_backup(sql_backup *b) {
+  if (b->copy) sql_backup_finish(NULL, b, NULL);
+  free(b);
+}
+
 static bool sql_connection_prepare(wit_call *c, sql_connection *conn, wit_string sql,
                                    sql_statement **out, sql_error *error) {
   if (!connected(conn, error)) return false;
@@ -317,8 +401,7 @@ static bool sql_connection_prepare(wit_call *c, sql_connection *conn, wit_string
 }
 
 static void sql_drop_statement(sql_statement *s) {
-  if (s->stmt) sqlite3_finalize(s->stmt);
-  sql_drop_connection(s->owner);
+  if (s->stmt) sql_statement_finalize(NULL, s, NULL);
   free(s);
 }
 
@@ -330,7 +413,7 @@ static bool sql_statement_finalize(wit_call *c, sql_statement *s, sql_error *err
   if (!active(s, error)) return false;
   int rc = sqlite3_finalize(s->stmt);
   s->stmt = NULL;
-  return status(c, s->owner->db, rc, error);
+  return release_owner(c, &s->owner, rc, error);
 }
 
 static bool sql_statement_reset(wit_call *c, sql_statement *s, sql_error *error) {
@@ -592,8 +675,7 @@ static bool sql_connection_blob_open(wit_call *c, sql_connection *conn, wit_stri
 }
 
 static void sql_drop_blob_handle(sql_blob_handle *handle) {
-  if (handle->blob) sqlite3_blob_close(handle->blob);
-  sql_drop_connection(handle->owner);
+  if (handle->blob) sql_blob_handle_close(NULL, handle, NULL);
   free(handle);
 }
 
@@ -605,7 +687,7 @@ static bool sql_blob_handle_close(wit_call *c, sql_blob_handle *handle, sql_erro
   if (!opened(handle, error)) return false;
   int rc = sqlite3_blob_close(handle->blob);
   handle->blob = NULL;
-  return status(c, handle->owner->db, rc, error);
+  return release_owner(c, &handle->owner, rc, error);
 }
 
 static bool sql_blob_handle_reopen(wit_call *c, sql_blob_handle *handle, int64_t rowid, sql_error *error) {
