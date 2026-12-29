@@ -564,19 +564,27 @@
               ((vector/create json/Member)) ((set/create text/T)) token)
             (do (try/result (finish p)) (variant _ Ok (scalar token)))))))))
 
+(fn skip-marker [(p Reader)] unit/T
+  (set p at (spaces (get p s) 3)))
+
 (fn finish-marker [(p Reader)] (result/T unit/T Error)
   (do
-    (set p at 3)
-    (skip p)
+    (skip-marker p)
     (if (line-end p) (variant _ Ok ())
       (raise (error p (get p at) (variant _ Syntax))))))
 
+; Only a scalar or flow collection can start on the marker line.
+(fn document-value [(p Reader)] (result/T json/T Error)
+  (do
+    (if (marker p "---")
+      (do
+        (skip-marker p)
+        (if (end p) (try/result (next p)) (return (line-value p 0 0)))) ())
+    (if (boundary p) (variant _ Ok (variant _ Null)) (block-value p 0 0))))
+
 ; Leave a start marker for the next document and stop at an explicit end marker.
 (fn document [(p Reader)] (result/T json/T Error)
-  (let/* [
-    (_ (if (marker p "---")
-      (do (try/result (finish-marker p)) (try/result (next p))) ()))
-    (value (try/result (if (boundary p) (variant _ Ok (variant json/T Null)) (block-value p 0 0))))]
+  (let value (try/result (document-value p))
     (do
       (if (marker p "...") (try/result (finish-marker p)) ())
       (if (or (end p) (marker p "---")) (variant _ Ok value)

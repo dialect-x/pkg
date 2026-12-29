@@ -78,16 +78,35 @@
       (match (iter/next docs) ((Some (Err {line 3 column 5 kind (Syntax)})) true) (_ false))
       (done docs))))
 
-(test "extra text on a marker fails the document that owns the marker"
-  (let/* [
-    (open (config/documents "1\n--- next\n2"))
-    (close (config/documents "1\n... next\n2"))]
+(test "a value can start beside the marker and continue on the next line"
+  (let docs (config/documents "1\n--- next\n2\n---\t[true,\r\n{n: 4}]\n--- 'a: b'\n... # end")
     (and
-      (item open "1")
-      (iter/all (iter/of-array (array/literal _ open close)) (lambda [docs]
-        (and
-          (match (iter/next docs) ((Some (Err {line 2 column 5 kind (Syntax)})) true) (_ false))
-          (done docs)))))))
+      (item docs "1")
+      (item docs "\"next 2\"")
+      (item docs "[true,{\"n\":4}]")
+      (item docs "\"a: b\"")
+      (done docs))))
+
+(test "a block scalar beside the marker uses the root margin and stops at the next document"
+  (let docs (config/documents "--- |1- # text\n first\n  ---\n--- >\n one\n two\n...\n--- |+")
+    (and
+      (item docs "\"first\\n ---\"")
+      (item docs "\"one two\\n\"")
+      (item docs "\"\"")
+      (done docs))))
+
+(test "bad content after a start marker belongs to the new document and keeps its column"
+  (let docs (config/documents "1\n--- key: 2\n--- 3")
+    (and
+      (item docs "1")
+      (match (iter/next docs) ((Some (Err {line 2 column 8 kind (Syntax)})) true) (_ false))
+      (done docs))))
+
+(test "extra content after an end marker fails the preceding document"
+  (let docs (config/documents "1\n... next\n2")
+    (and
+      (match (iter/next docs) ((Some (Err {line 2 column 5 kind (Syntax)})) true) (_ false))
+      (done docs))))
 
 (test "two cursors advance independently and an invalid suffix stays unread on early stop"
   (let/* [
@@ -133,10 +152,10 @@
 (test "the depth budget applies separately to every document"
   (let/* [
     (full (text/format (text/repeat "[" 64) "0" (text/repeat "]" 64)))
-    (source (text/format full "\n---\n" full "\n...\n[" full "]\n---\n1"))
+    (source (text/format full "\n--- " full "\n...\n--- [" full "]\n---\n1"))
     (docs (config/documents source))]
     (and
       (item docs full)
       (item docs full)
-      (match (iter/next docs) ((Some (Err {line 5 column 65 kind (DepthLimit)})) true) (_ false))
+      (match (iter/next docs) ((Some (Err {line 4 column 69 kind (DepthLimit)})) true) (_ false))
       (done docs))))

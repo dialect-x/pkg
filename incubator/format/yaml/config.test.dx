@@ -11,6 +11,16 @@
         (_ false)))
     (_ false)))
 
+(test "a separated start marker can share a line with a scalar or flow collection"
+  (and
+    (reads "---\tfalse # value" "false")
+    (reads "--- \"a\n...x\nb\"" "\"a ...x b\"")
+    (reads "--- {k: [1, 2]}\n..." "{\"k\":[1,2]}")
+    (reads "---#text" "\"---#text\"")
+    (reads "--- ...\n---x" "\"... ---x\"")
+    (match (config/read "--- - entry") ((Err {line 1 column 5 kind (Syntax)}) true) (_ false))
+    (match (config/read "--- 1\n--- 2") ((Err {line 2 column 1 kind (Unsupported)}) true) (_ false))))
+
 (test "plain URL with port and fragment before a separated comment"
   (reads
     "url: https://example.com:8080/path#frag # comment\n"
