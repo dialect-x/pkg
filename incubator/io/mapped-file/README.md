@@ -59,12 +59,39 @@ All ranges include their start and exclude their end.
 | `view/find-byte v byte` | Returns the first relative offset or `None` for an absent or invalid byte. |
 | `view/read v offset count` | Copies exactly that many bytes into a new array or returns `None` for an invalid range. |
 | `view/read-into v offset out at count` | Copies into an existing array or returns `false` without writing if either range is invalid. |
+| `view/find v bytes` | Returns the first relative offset of the byte sequence or `None` if absent. |
 
-The mapped search runs directly on the host bytes.
+A single-byte search runs directly on the host bytes.
 Reads copy through one 64 KiB transfer page into a WasmGC array.
 Use `read-into` with a reusable buffer to bound guest memory.
 For another source with a known size, supply the two callbacks described by [`view/of-source`](view.dx).
 Use this constructor only when every valid range can be searched and copied in full.
+
+### Find a sequence across pages
+
+Use `view/find` for delimiters containing several bytes, including those that straddle a 64 KiB transfer boundary.
+An empty pattern matches at zero even in an empty view.
+Offsets count bytes from the start of the view.
+
+```dx
+(import view)
+(import std/option)
+
+(fn/private header [(v view/T)] (option/T view/T)
+  (let end (try/option (view/find v (byte-array/literal 13 10 13 10)))
+    (view/slice v (i64/from-i32 0) end)))
+
+(test "the first blank line ends the borrowed header"
+  (let v (view/of-bytes (byte-array/literal 65 13 10 66 13 10 13 10 67))
+    (match (header v)
+      ((Some head) (i64/= (view/length head) (i64/from-i32 4)))
+      (_ false))))
+```
+
+The search asks the source for a possible final byte before copying data.
+It checks isolated short candidates in a reusable buffer.
+For long patterns or frequent candidates it uses a prefix table and carries partial matches between blocks.
+The extra space depends on the pattern length and a block of at most 64 KiB.
 
 ## Embed a mapped file
 

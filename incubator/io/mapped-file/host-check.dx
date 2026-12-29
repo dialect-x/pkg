@@ -26,6 +26,10 @@
     (v (file/mapped))
     (out (byte-array/repeat 7 131075))]
     (and
+      (match (view/find v (byte-array/literal 0 42 43 0))
+        ((Some at) (i64/= at (i64/from-i32 65535)))
+        (_ false))
+      (match (view/find v (byte-array/literal 0 42 43 255)) ((None) true) (_ false))
       (view/read-into v (i64/from-i32 1) out 1 131073)
       (= (byte-array/get out 0) 7)
       (= (byte-array/get out 1) 1)
@@ -77,6 +81,10 @@
               (_ false))
             (match (view/slice tail (i64/from-i32 2) (i64/from-i32 5))
               ((Some inner)
-                (match (view/find-byte inner 64) ((Some at) (i64/= at (i64/from-i32 2))) (_ false)))
+                (and
+                  (match (view/find inner (byte-array/literal 255 64))
+                    ((Some at) (i64/= at (i64/from-i32 1)))
+                    (_ false))
+                  (match (view/find-byte inner 64) ((Some at) (i64/= at (i64/from-i32 2))) (_ false))))
               (_ false))))
         (_ false)))))
