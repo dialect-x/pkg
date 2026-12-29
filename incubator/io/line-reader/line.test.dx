@@ -193,3 +193,75 @@
       (result/is-ok (push r (array/literal _ 10)))
       (result/is-ok (lines/finish r))
       (= (vector/length out) 1) (= (text/code-unit-length (vector/get out 0)) 131072))))
+
+(test "empty line encodes one LF and a negative limit rejects every line"
+  (and
+    (match (lines/encode "" 0)
+      ((Ok bytes)
+        (and (= (byte-array/length bytes) 1)
+          (= (byte-array/get bytes 0) 10)))
+      (_ false))
+    (match (lines/encode "" -1) ((Err (TooLong)) true) (_ false))))
+
+(test "raw line breaks are rejected, but literal backslash-n is allowed"
+  (and
+    (match (lines/encode "a\nb" 10) ((Err (LineBreak)) true) (_ false))
+    (match (lines/encode "a\rb" 10) ((Err (LineBreak)) true) (_ false))
+    (match (lines/encode "\\n" 2)
+      ((Ok bytes)
+        (and (= (byte-array/length bytes) 3)
+          (= (byte-array/get bytes 0) 92)
+          (= (byte-array/get bytes 1) 110)
+          (= (byte-array/get bytes 2) 10)))
+      (_ false))))
+
+(test "exact bytes round trip through the reader"
+  (let/* [
+    (log ((vector/create text/T)))
+    (r (reader 3 log))]
+    (match (lines/encode "雪" 3)
+      ((Ok bytes)
+        (and
+          (= (byte-array/length bytes) 4)
+          (= (byte-array/get bytes 0) 233)
+          (= (byte-array/get bytes 1) 155)
+          (= (byte-array/get bytes 2) 170)
+          (= (byte-array/get bytes 3) 10)
+          (result/is-ok (lines/feed r bytes))
+          (= (lines/last-size r) 3)
+          (result/is-ok (lines/finish r))
+          (match (array/of-vector log) ((:array "雪") true) (_ false))))
+      (_ false))))
+
+(test "multibyte payload overflow is rejected"
+  (and
+    (match (lines/encode "é" 1) ((Err (TooLong)) true) (_ false))
+    (match (lines/encode "雪" 2) ((Err (TooLong)) true) (_ false))))
+
+(test "an invalid scalar preserves its UTF-16 position"
+  (match (lines/encode (text/slice-code-units "é🙂" 0 2) 12)
+    ((Err (InvalidUtf8 1)) true)
+    (_ false)))
+
+(test "the largest limit leaves room for a terminator on short lines"
+  (match (lines/encode "🙂" 2147483647)
+    ((Ok bytes) (and (= (byte-array/length bytes) 5) (= (byte-array/get bytes 4) 10)))
+    (_ false)))
+
+(test "a supplementary scalar fits exactly and fails one byte below"
+  (and
+    (match (lines/encode "🙂" 4)
+      ((Ok bytes) (and (= (byte-array/length bytes) 5) (= (byte-array/get bytes 4) 10)))
+      (_ false))
+    (match (lines/encode "🙂" 3) ((Err (TooLong)) true) (_ false))))
+
+(test "input length, delimiter and encoding errors have a stable order"
+  (and
+    (match (lines/encode "\n" 0) ((Err (TooLong)) true) (_ false))
+    (match (lines/encode "雪\r" 2) ((Err (LineBreak)) true) (_ false))
+    (match (lines/encode (text/slice-code-units "\n🙂" 0 2) 2)
+      ((Err (LineBreak)) true) (_ false))
+    (match (lines/encode (text/slice-code-units "雪🙂" 0 2) 2)
+      ((Err (InvalidUtf8 1)) true) (_ false))
+    (match (lines/encode (text/slice-code-units "🙂" 1 2) 1)
+      ((Err (InvalidUtf8 0)) true) (_ false))))

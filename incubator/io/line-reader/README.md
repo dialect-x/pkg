@@ -33,6 +33,33 @@ The caller explicitly accepts the final `x` without an LF.
       (match (array/of-vector out) ((:array "é" "x") true) (_ false)))))
 ```
 
+## Encode one record
+
+`encode` takes the payload and its byte limit. It returns UTF-8 bytes
+with one LF appended. The limit excludes that LF. Use this for protocols
+that split on LF or CRLF and require a single physical line. For JSON,
+serialize the value before calling `encode` so line breaks inside a string
+are already escaped.
+
+```dx
+(import line)
+(import std/byte-array)
+(import std/result)
+
+(test "a three-byte payload and a terminator"
+  (match (line/encode "雪" 3)
+    ((Ok bytes)
+      (and (= (byte-array/length bytes) 4)
+        (= (byte-array/get bytes 3) 10)))
+    (_ false)))
+```
+
+- `TooLong` includes a negative limit or a frame too large for a byte array.
+  The encoder checks the UTF-16 length as a lower bound before scanning
+  for delimiters. It checks encoding errors before the exact byte limit.
+- `LineBreak` rejects a raw CR or LF. The reader still passes incoming CR through.
+- `InvalidUtf8` carries the UTF-16 offset of an unpaired surrogate.
+
 ## Boundaries and failure
 
 - `create` counts bytes excluding LF.
@@ -61,7 +88,7 @@ For bounded I/O callbacks that supply or receive raw byte chunks, see [Stream](.
 
 ## Try it
 
-Run the tests and example from the collection root with dX v0.17.0.
+Run the tests and examples from the collection root with dX v0.17.0.
 
 ```sh
 dx test incubator/io/line-reader
