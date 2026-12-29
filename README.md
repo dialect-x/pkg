@@ -6,7 +6,7 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-Use [dX v0.26.0](https://github.com/dialect-x/dx/releases/tag/v0.26.0) to test the [stable packages](stable) together.
+Use [dX v0.27.0](https://github.com/dialect-x/dx/releases/tag/v0.27.0) to test the [stable packages](stable) together.
 The collection uses [explicit source exports](https://github.com/dialect-x/dx/blob/v0.26.0/releases/v0.26.0.md#upgrading-from-v0250).
 For dX v0.25.0, pin the [last collection with public declarations by default](https://github.com/dialect-x/pkg/tree/f3b429774dcd3c7032facb1450fe12006b34e17983b884de8c4d519e48452fc6).
 The [incubator](incubator) holds newer APIs.
@@ -200,13 +200,20 @@ Run the following commands in the same shell.
 dx fetch --plan --compare "$review/accepted.dx"
 dx fetch --print-lock > "$review/proposed.lock"
 dx deps --compare-lock dx.lock --candidate "$review/proposed.lock" --files
+dx help --library . --dependency draw --candidate "$review/proposed.lock" --search rgba
+dx deps --wit --dependency ui --candidate "$review/proposed.lock" --target provider
+dx check --candidate "$review/proposed.lock" panels.test.dx
+dx test --candidate "$review/proposed.lock" panels.test.dx
 cmp dx.lock "$review/accepted.lock"
 ```
 
 Only `--print-lock` needs Git.
 The direct plan shows the new Frame commit.
 The lock comparison shows the same digest and no file changes because that revision updated guides outside Frame.
-Layout stays pinned and `cmp` prints nothing.
+Layout stays pinned.
+With [dX v0.27.0](https://github.com/dialect-x/dx/blob/v0.27.0/docs/guide/library.md#review-a-proposed-update), you can inspect Frame's dX declarations and Layout's Wasm world before accepting the proposal.
+The caller still type-checks and the pixel test passes.
+`cmp` prints nothing because the accepted lock has stayed in place.
 
 After review, accept the proposal and rerun the pixel test offline.
 
