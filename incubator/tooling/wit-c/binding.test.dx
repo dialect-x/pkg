@@ -133,6 +133,101 @@
           (text/contains h "wit_read_bytes(c, &v->of.list.data[i])")))
       (_ false))))
 
+(test "value aliases keep their C names through arguments, results and nested lists"
+  (let source (document
+    (text/format
+      "{'name':'count','kind':{'type':1}},"
+      "{'name':'size','kind':{'type':'u64'}},"
+      "{'kind':{'list':0}},"
+      "{'name':'body','kind':{'list':'u8'}},"
+      "{'name':'packet','kind':{'type':3}}")
+    "'count':0,'size':1,'body':3,'packet':4"
+    (text/format "'echo':{'kind':'freestanding','params':[{'name':'values','type':2}],'result':0},"
+      (read-call "4")))
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "typedef uint64_t demo_size;")
+          (text/contains h "typedef demo_size demo_count;")
+          (text/contains h "const demo_count *data;")
+          (text/contains h "demo_count demo_echo(wit_call *c, demo_list_count arg_values)")
+          (text/contains h "typedef wit_bytes demo_packet;")
+          (text/contains h "demo_packet demo_read_all(wit_call *c)")))
+      (_ false))))
+
+(fn/private imported [(owner text/T) (types text/T) (output text/T :default "3")] json/T
+  (let raw (text/format
+    "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0,'clock':1}}],"
+    "'interfaces':[{'name':'api','types':{'at':2,'until':3},'functions':{" (read-call output) "}},"
+    "{'name':'clock','types':{" types "},'functions':{}}],"
+    "'types':[{'name':'seconds','owner':{'interface':1},'kind':{'type':'u64'}},"
+    "{'name':'date','owner':" owner ",'kind':{'record':{'fields':[{'name':'time','type':0}]}}},"
+    "{'name':'at','kind':{'type':1}},{'name':'until','kind':{'type':1}}]}")
+    (match (json/read (text/replace raw "'" "\"")) ((Ok value) value) (_ (trap)))))
+
+(test "renamed imports share a single owner-qualified record and its dependencies"
+  (match (header (imported "{'interface':1}" "'seconds':0,'date':1"))
+    ((Ok h)
+      (and
+        (= (array/length (text/split h "} demo_clock_date;")) 2)
+        (text/contains h "typedef uint64_t demo_clock_seconds;")
+        (text/contains h "demo_clock_seconds f_time;")
+        (text/contains h "typedef demo_clock_date demo_at;")
+        (text/contains h "typedef demo_clock_date demo_until;")
+        (text/contains h "demo_until demo_read_all(wit_call *c)")))
+    (_ false)))
+
+(test "imported values must belong to their declared interface"
+  (and
+    (rejected (imported "null" "'seconds':0,'date':1") "Expected a local WIT type")
+    (rejected (imported "{'interface':8}" "'seconds':0,'date':1") "Unknown WIT index 8")
+    (rejected (imported "{'interface':1}" "'seconds':0,'date':0") "Inconsistent WIT type owner")
+    (rejected (imported "{'interface':1}" "'date':1") "Inconsistent WIT type owner")))
+
+(test "a raw foreign reference needs a use declaration"
+  (rejected (imported "{'interface':1}" "'seconds':0,'date':1" "1") "Expected a local WIT type"))
+
+(fn/private shared-clock [(field text/T)] json/T
+  (let source (text/format
+    "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0,'clock':1,'units':2}}],"
+    "'interfaces':[{'name':'api','types':{'when':2},'functions':{" (read-call "2") "}},"
+    "{'name':'clock','types':{'date':1,'tick':3},'functions':{}},"
+    "{'name':'units','types':{'seconds':0},'functions':{}}],"
+    "'types':[{'name':'seconds','owner':{'interface':2},'kind':{'type':'u64'}},"
+    "{'name':'date','owner':{'interface':1},'kind':{'record':{'fields':[{'name':'time','type':" field "}]}}},"
+    "{'name':'when','kind':{'type':1}},{'name':'tick','owner':{'interface':1},'kind':{'type':0}}]}")
+    (match (json/read (text/replace source "'" "\"")) ((Ok input) input) (_ (trap)))))
+
+(test "only another use can cross from an imported record to a third interface"
+  (and
+    (rejected (shared-clock "0") "Expected a local WIT type")
+    (match (header (shared-clock "3"))
+      ((Ok h)
+        (and
+          (text/contains h "typedef demo_units_seconds demo_clock_tick;")
+          (text/contains h "demo_clock_tick f_time;")))
+      (_ false))))
+
+(test "a byte slice alias still checks the owner of a named target"
+  (rejected
+    (document "{'name':'chunk','kind':{'type':1}},{'name':'payload','kind':{'list':'u8'}}" "'chunk':0" "")
+    "Expected a local WIT type"))
+
+(test "anonymous aliases cannot introduce C type names"
+  (rejected (document "{'kind':{'type':'s16'}}" "" (read-call "0")) "Expected a named WIT alias"))
+
+(test "aliases reject missing targets, cycles, resources and name collisions"
+  (and
+    (rejected (document "{'name':'x','kind':{'type':9}}" "'x':0" "") "Unknown WIT index 9")
+    (rejected
+      (document "{'name':'x','kind':{'type':1}},{'name':'y','kind':{'type':0}}" "'x':0,'y':1" "")
+      "Recursive WIT type")
+    (rejected
+      (document "{'name':'x','kind':{'type':1}},{'name':'r','kind':'resource'}" "'x':0,'r':1" "")
+      "Expected a WIT handle")
+    (rejected (document "{'name':'read-all','kind':{'type':'u64'}}" "'read-all':0" (read-call "0"))
+      "Duplicate C name read_all")))
+
 (test "a shared list of tuples has one declaration for both parameters and results"
   (let source (document
     "{'kind':{'tuple':{'types':['string','u32','s64']}}},{'kind':{'list':0}}"

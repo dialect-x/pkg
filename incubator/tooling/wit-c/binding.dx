@@ -113,6 +113,13 @@
       "  switch (v.tag) {\n" (text/join writes "") "  }\n"
       "  return wit_invalid(c, \"Invalid " name "\");\n}\n")))
 
+(fn/private alias [(p text/T) (name text/T) (target def/Type)] text/T
+  (text/format "typedef " (native p target) " " name ";\n"
+    "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
+    "  return " (read p target "v") ";\n}\n"
+    "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
+    "  (void)c;\n  return " (write p target "v") ";\n}\n"))
+
 (fn/private definition [(p text/T) (d def/Definition)] text/T
   (let/* [
     (name (def/ident (get d name)))
@@ -123,6 +130,7 @@
         (text/format "typedef struct " t " " t ";\n"
           "static void " p "_drop_" name "(" t " *value);\n"
           "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))
+      ("type" (alias p t (get (array/get parts 0) item)))
       ("record" (product p t parts false))
       ("tuple" (product p t parts true))
       ("list"

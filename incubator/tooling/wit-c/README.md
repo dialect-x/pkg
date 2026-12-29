@@ -120,6 +120,30 @@ Register all providers with the same host so their resource types stay distinct.
   Use `wit_fail` for a trap when the declared result cannot describe the failure.
   Teardown releases any resources the guest did not drop.
 
+## Share value types
+
+Use `type` for a local name or `use` to import a value type from another interface.
+Both generate a C `typedef` and reuse the target's conversions.
+Supply the complete resolved WIT document so the generator can follow the imported type to its definition.
+
+The [buffer interface](example/buffer.wit) uses `use metrics.{totals as stats}` to rename the imported record.
+With the prefix `buf`, the generated declarations include the following types.
+
+```c
+typedef uint32_t buf_metrics_count;
+typedef struct { buf_metrics_count f_created; buf_metrics_count f_dropped; } buf_metrics_totals;
+typedef buf_metrics_totals buf_stats;
+```
+
+Imported types and their enum or variant constants include the declaring interface name.
+A second alias for the same record uses the same struct.
+The generator checks each imported name against the owner's type table and rejects ambiguous C names.
+It generates only the types needed from other interfaces.
+Generate each interface's functions separately if the guest calls them.
+
+The [experimental WASI clocks timezone interface](https://github.com/WebAssembly/wasi-clocks/blob/v0.2.6/wit/timezone.wit) uses `datetime` from `wall-clock`.
+Pass `--features clocks-timezone` to `wasm-tools component wit` when resolving this WIT package.
+
 ## Supported interfaces
 
 The generator accepts synchronous functions and resource methods in one versioned interface.
@@ -146,7 +170,7 @@ Anonymous types take their name from their elements, as in `env_list_string`.
 The generator emits each type after its dependencies and rejects conflicting names.
 A named `list<u8>` is a typedef of `wit_bytes`.
 
-Imported type aliases, asynchronous calls, optional inputs and resources inside aggregates need a different binding or an extension to the generator.
+Resource aliases, asynchronous calls, optional inputs and resources inside aggregates need a different binding or an extension to the generator.
 Use matching WIT sources on both sides.
 Changes to a native library's C signatures, memory ownership or error conventions still require a review of the provider.
 
