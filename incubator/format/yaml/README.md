@@ -35,16 +35,20 @@ Error positions count from the start of the input.
 (import std/option)
 
 (test "read two documents before a duplicate key in the third"
-  (let docs (config/documents "true\n---\n42\n...\nx: 1\nx: 2")
+  (let docs (config/documents "--- true\n--- 42\n...\nx: 1\nx: 2")
     (and
       (match (iter/next docs) ((Some (Ok (Bool true))) true) (_ false))
       (match (iter/next docs) ((Some (Ok (Number "42"))) true) (_ false))
-      (match (iter/next docs) ((Some (Err {line 6 column 1 kind (DuplicateKey "x")})) true) (_ false))
+      (match (iter/next docs) ((Some (Err {line 5 column 1 kind (DuplicateKey "x")})) true) (_ false))
       (option/is-none (iter/next docs)))))
 ```
 
 Start a document with `---` or end the previous one with `...`.
-Put each marker at the start of its own line, optionally followed by whitespace and a comment.
+Put each marker at the start of a line.
+After `---` and a space or tab, you can start a scalar or a [flow collection](#flow-collections) on the same line.
+For instance, `--- |` introduces a literal block whose text starts on the next line.
+Start a block mapping or sequence on a new line.
+Only whitespace and a separated comment can follow `...`.
 An indented marker in a block scalar is part of its text.
 An empty stream or one containing only comments and end markers has no documents.
 A start marker without content introduces a null document.
@@ -92,7 +96,7 @@ Writing the parsed value normalizes spacing and discards comments and the origin
 
 This package reads a configuration subset of [YAML 1.2](https://yaml.org/spec/1.2.2/).
 It accepts CR, LF and CRLF line endings and an optional initial byte order mark.
-You can delimit one document with `---` and `...` on their own lines.
+You can use the same [document markers](#read-several-documents) for a single value.
 
 - Use spaces for indentation and keep siblings aligned.
   A sequence value can start at the same indentation as its key.
