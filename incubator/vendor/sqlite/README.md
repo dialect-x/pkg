@@ -1,14 +1,14 @@
 # SQLite prepared statements
 
-Use `database/run` to execute one statement on a connection your application opens.
-The dX code binds values by slot and returns the column names and rows.
+Use `database/run` to get a table or [`database/visit`](#visit-rows-as-they-arrive) to handle one row at a time.
+Both bind values by slot and execute one statement on a connection your application opens.
 The [native adapter](native/dx-sqlite.h) links SQLite to a Wasmtime guest.
 Use it with trusted programs and SQL.
 The guest has the SQL capabilities of the supplied connection, including any file access SQLite permits.
 
 ## Try the package
 
-With dX v0.19.0, a C11 compiler, the SQLite development files and the Wasmtime C API, run these commands from the collection root.
+With dX v0.20.0, a C11 compiler, the SQLite development files and the Wasmtime C API, run these commands from the collection root.
 The [integration checks](host-check.dx) use SQLite 3.35 or later for [RETURNING](https://www.sqlite.org/lang_returning.html).
 They run against an in-memory database.
 
@@ -41,7 +41,7 @@ The [test runner](tools/check-host.c) shows how to call the exported `check` fun
 
 ## Bind and read values
 
-Pass an array of `database/Value` as the second argument or omit it for statements without parameters.
+Pass an array of `database/Value` as the last argument or omit it for statements without parameters.
 A value is an `Integer` with a signed 64-bit payload, a `Real` with a binary64 payload, a `Text`, a `Blob` or a `Null`.
 Use a blob for arbitrary bytes.
 The binding supplies explicit byte counts and preserves empty text and empty blobs separately from SQL NULL.
@@ -53,7 +53,7 @@ The binding supplies explicit byte counts and preserves empty text and empty blo
   The adapter rejects a NUL in SQL and any non-whitespace left after the statement, including a comment following a semicolon.
 - A successful command returns a table with zero columns and rows when it produces no results.
   A query returning no rows still reports its column names.
-  All rows are materialized, so use SQL limits to bound large results.
+  `database/run` keeps every row, so use SQL limits to bound large tables.
 - `database/field` looks up the first exact column name in a zero-based row.
   Read `columns` and `rows` directly to retain duplicate names.
 
@@ -68,6 +68,48 @@ The binding supplies explicit byte counts and preserves empty text and empty blo
       (match (db/field table 0 "city") ((Some (Null)) true) (_ false))
       (match (db/field table 0 "country") ((None) true) (_ false)))))
 ```
+
+## Visit rows as they arrive
+
+Use `database/visit` when you can process rows one at a time.
+Pass the SQL, a callback and optionally the parameter array.
+Return `true` from the callback to continue or `false` to stop before the next [step](https://www.sqlite.org/c3ref/step.html).
+On success you get the column names, even for an empty result.
+A command without result columns returns an empty array.
+
+This alternative `check.dx` keeps the first non-null label and stops before the last row.
+
+```lisp
+(import store/database :as db)
+(import std/option)
+
+(struct/private Choice [(mut label (option/T text/T))])
+
+; Stops when a text label is available.
+(fn check [] bool/T
+  (let/* [
+    (choice (new Choice (variant _ None)))
+    (sql "SELECT NULL AS label UNION ALL SELECT ? UNION ALL SELECT 'later'")
+    (answer (db/visit sql (lambda [_ row]
+      (match row
+        ((:array (Text s)) (do (set choice label (variant _ Some s)) false))
+        (_ true)))
+      (array/literal db/Value (variant _ Text "first"))))]
+    (match answer
+      ((Ok (:array "label")) (match (get choice label) ((Some "first") true) (_ false)))
+      (_ false))))
+```
+
+The callback receives the same column names on every call and a fresh row whose values it may keep.
+Treat the names as read-only.
+A nested statement on this connection returns `Busy`.
+Rows already delivered stay visible if a later row fails.
+
+The wrapper keeps no list of visited rows.
+SQLite itself may buffer results, including [all output from RETURNING](https://www.sqlite.org/lang_returning.html#processing_order).
+Stopping early can still commit the entire write.
+Check the result even after stopping because [finalizing the statement](https://www.sqlite.org/c3ref/finalize.html) can fail.
+An earlier error takes precedence.
 
 ## Handle errors
 
@@ -90,6 +132,6 @@ Keep that connection and the adapter state alive until all calls finish.
 1. Initialize `dx_sqlite db = {.connection = connection};` with an open `sqlite3 *`.
 2. Call `dx_sqlite_link(linker, &db)` before instantiating the module and handle any returned Wasmtime error.
 3. Run the guest serially.
-   Each call to `database/run` finalizes its statement before returning.
+   Both `database/run` and `database/visit` finalize their statements before returning.
 4. After a trap, call `dx_sqlite_finish(&db)` before reusing the connection.
    The host remains responsible for closing the connection.

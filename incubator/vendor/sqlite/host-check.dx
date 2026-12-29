@@ -3,6 +3,7 @@
 (import std/equal)
 (import std/option)
 (import std/text)
+(import std/vector)
 
 (fn/private command [(sql text/T)] bool/T
   (match (db/run sql)
@@ -136,3 +137,58 @@
                 (and (text/= s value) (equal/same b right) (= (byte-array/get left 0) 213))))
             (_ false)))
         (_ false)))))
+
+; Checks the visitor's column order, row ownership and access to the active connection.
+(fn visiting [] bool/T
+  (let/* [
+    (out ((vector/create (array/T db/Value))))
+    (names (array/literal _ "x" "x"))
+    (sql "SELECT ? AS x, X'01' AS x UNION ALL SELECT 'next', X'02'")
+    (answer (db/visit sql (lambda [columns row]
+      (do
+        (vector/push out row)
+        (and (equal/same columns names)
+          (match (db/run "SELECT 99") ((Err (Busy)) true) (_ false)))))
+      (array/literal db/Value (variant _ Text "first"))))]
+    (and
+      (match answer ((Ok columns) (equal/same columns names)) (_ false))
+      (match (array/of-vector out)
+        ((:array (:array (Text "first") (Blob a)) (:array (Text "next") (Blob b)))
+          (and (equal/same a (byte-array/literal 1)) (equal/same b (byte-array/literal 2))))
+        (_ false))
+      (match (db/visit "SELECT 1 AS absent WHERE 0" (lambda [_ _] (trap)))
+        ((Ok (:array "absent")) true) (_ false))
+      (integer "SELECT 42" 42))))
+
+(struct/private Counter [(mut count i32/T)])
+
+; Proves that stopping skips a later SQL error and that a later decode error leaves earlier calls visible.
+(fn stopping [] bool/T
+  (let/* [
+    (seen (new Counter 0))
+    (sql "SELECT 1 AS n UNION ALL SELECT abs(-9223372036854775808)")
+    (bad "SELECT 1 AS n UNION ALL SELECT CAST(X'80' AS TEXT)")]
+    (and
+      (match (db/visit sql (lambda [_ _]
+        (do (set seen count (+ (get seen count) 1)) false)))
+        ((Ok (:array "n")) (= (get seen count) 1)) (_ false))
+      (match (db/run sql) ((Err (Sqlite 1 _)) true) (_ false))
+      (match (db/visit bad (lambda [_ _]
+        (do (set seen count (+ (get seen count) 1)) true)))
+        ((Err (InvalidText)) (= (get seen count) 2)) (_ false))
+      (command "CREATE TABLE saved (id INTEGER)")
+      (match (db/visit "INSERT INTO saved VALUES (1), (2) RETURNING id" (lambda [_ _]
+        (do (set seen count (+ (get seen count) 1)) false)))
+        ((Ok (:array "id")) (= (get seen count) 3)) (_ false))
+      (integer "SELECT count(*) FROM saved" 2))))
+
+; Checks a host veto on finalization and preserves an earlier decoding error.
+(fn veto [] bool/T
+  (let seen (new Counter 0)
+    (and
+      (match (db/visit "INSERT INTO denied VALUES (7) RETURNING x" (lambda [_ _]
+        (do (set seen count (+ (get seen count) 1)) false)))
+        ((Err (Sqlite 19 _)) (= (get seen count) 1)) (_ false))
+      (match (db/visit "INSERT INTO denied VALUES (8) RETURNING CAST(X'80' AS TEXT)" (lambda [_ _] (trap)))
+        ((Err (InvalidText)) true) (_ false))
+      (integer "SELECT count(*) FROM denied" 0))))

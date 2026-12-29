@@ -49,6 +49,12 @@ static bool check(wasmtime_context_t *context, wasmtime_instance_t *instance, co
   return ok;
 }
 
+// Rejects the implicit commit after SQLite has delivered the first RETURNING row.
+static int veto_commit(void *arg) {
+  (void)arg;
+  return 1;
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
   wasm_config_t *config = wasm_config_new();
@@ -71,7 +77,13 @@ int main(int argc, char **argv) {
   }
   printf("SQLite %s\n", sqlite3_libversion());
   for (int i = 2; ok && i < argc; ++i) {
-    ok = check(context, &instance, argv[i]) && !db.statement && !sqlite3_next_stmt(db.connection, NULL);
+    bool veto = strcmp(argv[i], "veto") == 0;
+    if (veto) {
+      ok = sqlite3_exec(db.connection, "CREATE TABLE denied(x)", NULL, NULL, NULL) == SQLITE_OK;
+      sqlite3_commit_hook(db.connection, veto_commit, NULL);
+    }
+    ok = ok && check(context, &instance, argv[i]) && !db.statement && !sqlite3_next_stmt(db.connection, NULL);
+    if (veto) sqlite3_commit_hook(db.connection, NULL, NULL);
     printf("%s %s\n", ok ? "ok" : "FAIL", argv[i]);
   }
   wasmtime_store_delete(store);
