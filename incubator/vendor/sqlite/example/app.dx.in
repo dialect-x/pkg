@@ -1,0 +1,68 @@
+(import incoming :as db)
+(import wit-type :as t)
+(import stream/chunk)
+(import std/array)
+(import std/result)
+(import std/text)
+(import std/utf8)
+
+(fn/private bind [(s t/resource--statement) (args (array/T text/T))] (result/T unit/T t/record--error)
+  (do
+    (try/result (db/database--statement--bind-named s ":key" (variant _ case-text (array/get args 2))))
+    (if (= (array/length args) 4)
+      (db/database--statement--bind-named s ":value" (variant _ case-text (array/get args 3)))
+      (variant _ Ok ()))))
+
+(fn/private execute [(s t/resource--statement) (args (array/T text/T))] (result/T text/T t/record--error)
+  (do
+    (try/result (bind s args))
+    (match (try/result (db/database--statement--step s))
+      ((case-done) (variant _ Ok "Key not found"))
+      ((case-row)
+        (let item (try/result (db/database--statement--column s 0))
+          (match (try/result (db/database--statement--step s))
+            ((case-done) (match item ((case-text value) (variant _ Ok value)) (_ (trap))))
+            (_ (trap))))))))
+
+(fn/private query [(conn t/resource--connection) (args (array/T text/T))] (result/T text/T t/record--error)
+  (let/* [
+    (sql (if (= (array/length args) 4)
+      (do
+        (try/result (db/database--connection--exec conn "CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)"))
+        "INSERT INTO kv VALUES(:key,:value) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING v")
+      "SELECT v FROM kv WHERE k=:key"))
+    (s (try/result (db/database--connection--prepare conn sql)))
+    (answer (execute s args))]
+    (do (t/drop--statement s) answer)))
+
+(fn/private diagnostic [(e t/record--error)] text/T
+  (text/format "SQLite " (get e extended) " " (get e message)))
+
+(fn/private run [(args (array/T text/T))] (result/T text/T text/T)
+  (let/* [
+    (mode (match (array/length args)
+      (3 (variant t/enum--mode case-read-only))
+      (4 (variant t/enum--mode case-create))
+      (_ (raise "Usage: kv FILE KEY [VALUE]"))))
+    (conn (try/result (db/database--open (array/get args 1) mode) :map-error diagnostic))
+    (answer (query conn args))]
+    (do
+      (t/drop--connection conn)
+      (result/map-error answer diagnostic))))
+
+(fn/private write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
+  (let answer (match (utf8/encode (text/format message "\n"))
+    ((Ok bytes)
+      (match (chunk/write-all bytes 4096 (lambda [part]
+        (db/streams--output-stream--blocking-write-and-flush out part)))
+        ((Ok _) (variant (result/T unit/T unit/T) Ok ()))
+        ((Err (case-last-operation-failed e)) (do (t/drop--error e) (variant _ Err ())))
+        (_ (variant _ Err ()))))
+    (_ (variant _ Err ())))
+    (do (t/drop--output-stream out) answer)))
+
+; Reads one key or upserts a value and prints the stored text.
+(fn run--run [] (result/T unit/T unit/T)
+  (match (run (db/environment--get-arguments))
+    ((Ok value) (write (db/stdout--get-stdout) value))
+    ((Err message) (do (write (db/stderr--get-stderr) message) (raise ())))))

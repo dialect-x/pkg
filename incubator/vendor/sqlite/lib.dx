@@ -1,2 +1,2 @@
-; Wraps prepared statements on an application-owned SQLite connection.
+; Provides the SQLite WIT contract and a database module for existing host connections.
 (library "sqlite" (expose database))

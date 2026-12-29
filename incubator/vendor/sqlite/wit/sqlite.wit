@@ -1,0 +1,167 @@
+package dx:sqlite@0.1.0;
+
+/// Exposes the synchronous SQLite interface to a component.
+interface database {
+  /// Preserves the primary code, extended code and message at the failing call.
+  record error {
+    code: s32,
+    extended: s32,
+    message: string,
+  }
+
+  /// Selects read-only, read-write or read-write with creation.
+  enum mode { read-only, read-write, create }
+
+  /// Carries a value without converting between SQLite storage classes.
+  variant value {
+    integer(s64),
+    real(f64),
+    text(string),
+    blob(list<u8>),
+    null,
+  }
+
+  /// Identifies the storage class of the current column before conversion.
+  enum storage { integer, real, text, blob, null }
+
+  /// Distinguishes an available row from successful completion.
+  enum state { row, done }
+
+  /// Names the per-statement counters available through sqlite3_stmt_status.
+  enum counter {
+    fullscan-step, sort, autoindex, vm-step, reprepare, run, filter-miss, filter-hit, memused,
+  }
+
+  /// Describes the transaction state of one database schema.
+  enum transaction { none, read, write, unknown }
+
+  /// Names the categories accepted by sqlite3_limit.
+  enum category {
+    length, sql-length, column, expr-depth, compound-select, vdbe-op, function-arg,
+    attached, like-pattern-length, variable-number, trigger-depth, worker-threads,
+  }
+
+  /// Selects how the checkpoint waits for readers and writers.
+  enum checkpoint-mode { passive, full, restart, truncate }
+
+  /// Reports the number of WAL frames and completed frames or negative values for a non-WAL database.
+  record checkpoint {
+    log: s32,
+    checkpointed: s32,
+  }
+
+  /// Owns a prepared statement and retains its connection.
+  resource statement {
+    /// Returns the highest parameter slot, including any gaps.
+    parameter-count: func() -> result<u32, error>;
+    /// Returns the spelling of a one-based parameter or none for an anonymous slot or gap.
+    parameter-name: func(slot: u32) -> result<option<string>, error>;
+    /// Looks up a parameter including its prefix and returns none for an unknown name.
+    parameter-index: func(name: string) -> result<option<u32>, error>;
+    /// Binds a value to a one-based parameter.
+    bind: func(slot: u32, item: value) -> result<_, error>;
+    /// Binds a value by its exact parameter name.
+    bind-named: func(name: string, item: value) -> result<_, error>;
+    /// Binds a fixed-size zero-filled blob without allocating the payload in the guest.
+    bind-zeroblob: func(slot: u32, size: u64) -> result<_, error>;
+    /// Advances to the next row or completion.
+    step: func() -> result<state, error>;
+    /// Returns the number of columns in the result even before the first step.
+    column-count: func() -> result<u32, error>;
+    /// Returns the number of columns in the current row or zero outside a row.
+    data-count: func() -> result<u32, error>;
+    /// Returns the name of a zero-based result column.
+    column-name: func(index: u32) -> result<string, error>;
+    /// Returns the declared type of a table column or none for an expression or untyped column.
+    column-decltype: func(index: u32) -> result<option<string>, error>;
+    /// Returns the storage class of a zero-based column in the current row.
+    column-type: func(index: u32) -> result<storage, error>;
+    /// Reads a zero-based column from the current row and copies any text or bytes.
+    column: func(index: u32) -> result<value, error>;
+    /// Reports whether the statement makes no direct database writes.
+    read-only: func() -> result<bool, error>;
+    /// Reports whether a step has started execution without completion or reset.
+    busy: func() -> result<bool, error>;
+    /// Returns the original statement text.
+    sql: func() -> result<string, error>;
+    /// Returns SQL with bound values substituted for diagnostics.
+    expanded-sql: func() -> result<string, error>;
+    /// Reads a counter and optionally resets it after reading.
+    status: func(metric: counter, reset: bool) -> result<s32, error>;
+    /// Rewinds while retaining bindings and reports any preceding evaluation failure.
+    reset: func() -> result<_, error>;
+    /// Sets every parameter to NULL.
+    clear-bindings: func() -> result<_, error>;
+    /// Releases the native statement even when reporting a preceding error.
+    finalize: func() -> result<_, error>;
+  }
+
+  /// Owns an incremental BLOB handle on one row and retains its connection.
+  resource blob-handle {
+    /// Returns the number of bytes in the open value.
+    bytes: func() -> result<u32, error>;
+    /// Reads an exact range of bytes at a zero-based offset.
+    read: func(offset: u32, length: u32) -> result<list<u8>, error>;
+    /// Replaces bytes in place without changing the size of the value.
+    write: func(offset: u32, data: list<u8>) -> result<_, error>;
+    /// Switches to another row in the same table and column.
+    reopen: func(rowid: s64) -> result<_, error>;
+    /// Closes the native handle and reports any commit error.
+    close: func() -> result<_, error>;
+  }
+
+  /// Owns an independent SQLite connection.
+  resource connection {
+    /// Prepares one statement and rejects empty input or additional statements.
+    prepare: func(sql: string) -> result<statement, error>;
+    /// Executes a script and discards result rows.
+    exec: func(sql: string) -> result<_, error>;
+    /// Opens a fixed-size value for incremental I/O by rowid.
+    blob-open: func(schema: string, table: string, column: string, rowid: s64, writable: bool) -> result<blob-handle, error>;
+    /// Returns the rows changed directly by the most recent completed write.
+    changes: func() -> result<s64, error>;
+    /// Returns the cumulative rows changed on this connection.
+    total-changes: func() -> result<s64, error>;
+    /// Returns the rowid of the most recent successful insert into a rowid table.
+    last-insert-rowid: func() -> result<s64, error>;
+    /// Sets the value returned by last-insert-rowid.
+    set-last-insert-rowid: func(rowid: s64) -> result<_, error>;
+    /// Reports whether SQLite is in autocommit mode.
+    autocommit: func() -> result<bool, error>;
+    /// Returns the transaction state or unknown for an unrecognized schema.
+    txn-state: func(schema: string) -> result<transaction, error>;
+    /// Configures how long to wait for locks and disables waiting for nonpositive values.
+    busy-timeout: func(milliseconds: s32) -> result<_, error>;
+    /// Returns the filename or none for an unknown schema.
+    filename: func(schema: string) -> result<option<string>, error>;
+    /// Reports whether the named database is read-only or returns none for an unknown schema.
+    read-only: func(schema: string) -> result<option<bool>, error>;
+    /// Reads the previous limit and requests a new value when nonnegative.
+    limit: func(kind: category, value: s32) -> result<s32, error>;
+    /// Checkpoints a named database in write-ahead log mode.
+    wal-checkpoint: func(schema: string, mode: checkpoint-mode) -> result<checkpoint, error>;
+    /// Reads the connection's latest primary SQLite code.
+    error-code: func() -> result<s32, error>;
+    /// Reads the connection's latest extended SQLite code.
+    extended-error-code: func() -> result<s32, error>;
+    /// Reads the connection's latest SQLite diagnostic.
+    error-message: func() -> result<string, error>;
+    /// Closes the connection or returns SQLITE_BUSY while native statements or blobs remain open.
+    close: func() -> result<_, error>;
+  }
+
+  /// Opens a database with sqlite3_open_v2.
+  open: func(path: string, access: mode) -> result<connection, error>;
+  /// Returns the linked SQLite version.
+  version: func() -> string;
+  /// Returns the numeric SQLite version.
+  version-number: func() -> s32;
+  /// Identifies the linked SQLite source revision.
+  source-id: func() -> string;
+  /// Returns the SQLITE_THREADSAFE value selected at compile time.
+  threadsafe: func() -> s32;
+  /// Tests whether a script ends with a complete statement without preparing it.
+  complete: func(sql: string) -> result<bool, error>;
+  /// Returns SQLite's generic description of a result code.
+  error-string: func(code: s32) -> string;
+}

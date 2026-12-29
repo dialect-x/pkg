@@ -1,0 +1,11 @@
+package demo:app@1.0.0;
+
+/// Runs a database client as a WASI command.
+world app {
+  import dx:sqlite/database@0.1.0;
+  import wasi:cli/environment@0.2.6;
+  import wasi:cli/stdout@0.2.6;
+  import wasi:cli/stderr@0.2.6;
+  import wasi:io/streams@0.2.6;
+  export wasi:cli/run@0.2.6;
+}

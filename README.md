@@ -22,7 +22,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. [Markdown](incubator/tooling/markdown) selects complete sections by row and byte budget. [Measurements](incubator/tooling/measurements) reports nearest-rank percentiles. [Usage report](incubator/tooling/usage-report) streams ACP session snapshots to CSV. [WIT C](incubator/tooling/wit-c) generates native providers for WebAssembly components. |
 | [UI](stable/ui) | [Components](stable/ui/components), [Editing](stable/ui/editing), [Runtime](stable/ui/runtime) and [Scene](stable/ui/scene) support standalone use and [GUI](stable/ui/gui) programs. [Incremental](stable/ui/incremental) updates derived values on demand. | [Terminal](incubator/ui/terminal) collects bounded multiline drafts and completes slash commands. |
-| Vendor | | [SQLite](incubator/vendor/sqlite) returns tables, visits rows and runs batches inside optional nested transactions. |
+| Vendor | | [SQLite](incubator/vendor/sqlite) exposes connections, prepared statements, incremental blobs and WAL checkpoints through WIT. |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
 ### List packages offline
