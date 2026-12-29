@@ -1,0 +1,5 @@
+; Extracts session usage from ACP messages and writes CSV records.
+(library "usage-report"
+  (depend protocol (path "../../protocol/acp"))
+  (depend framing (path "../../io/line-reader"))
+  (expose report))

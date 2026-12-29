@@ -1,0 +1,27 @@
+(import report)
+(import std/cli)
+(import std/command)
+(import std/result)
+(import std/text)
+
+(fn/private (require T) [(outcome (result/T T text/T))] T
+  (match outcome
+    ((Ok value) value)
+    ((Err message) (do (cli/eprintln message) (cli/exit 1) (trap)))))
+
+(fn/private run [(latest bool/T) (limit i32/T)] unit/T
+  (let stream (require (report/create cli/println :limit limit :latest latest))
+    (do
+      (require (result/map-error
+        (cli/fold-stdin () (lambda [_ bytes]
+          (do (require (report/feed stream bytes)) (variant _ Ok ()))))
+        (lambda [code] (text/format "cannot read stdin (errno " code ")"))))
+      (require (report/finish stream)))))
+
+; Prints usage snapshots as CSV from one ACP message per line on stdin.
+(fn main [] unit/T
+  (cli/parse-as "usage-report" "Read ACP JSON Lines and print session usage as CSV."
+    (command/combine
+      (command/flag "latest" :help "Keep only the last snapshot of each session and sort by session ID.")
+      (command/integer-or "max-bytes" 1048576 :min 1 :help "Limit each input line in bytes, excluding LF.")
+      run)))

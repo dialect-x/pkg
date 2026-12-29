@@ -1,0 +1,111 @@
+(import report)
+(import std/array)
+(import std/byte-array)
+(import std/csv)
+(import std/json)
+(import std/pair)
+(import std/result)
+(import std/text)
+(import std/utf8)
+(import std/vector)
+
+(fn/private message [(id text/T) (used text/T) (extra text/T)] text/T
+  (text/format "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":" (json/quote id)
+    ",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":" used ",\"size\":18446744073709551615" extra "}}}"))
+
+(fn/private cost [] text/T
+  ",\"cost\":{\"amount\":-0.0012300e+4,\"currency\":\"U,S\"}")
+
+(fn/private bytes [(s text/T)] byte-array/T
+  (match (utf8/encode s) ((Ok value) value) (_ (trap))))
+
+(fn/private open-report [(lines (vector/T text/T)) (latest bool/T) (limit i32/T :default 1024)] report/Stream
+  (match (report/create (lambda [s] (vector/push lines s)) :limit limit :latest latest)
+    ((Ok value) value)
+    (_ (trap))))
+
+(test "exact CSV strings escape text and preserve unsigned counts and decimal cost"
+  (match (report/read (message "a\"b" "9007199254740993" (cost)))
+    ((Ok (Some item))
+      (text/= (csv/write-row (report/fields item))
+        "\"a\"\"b\",9007199254740993,18446744073709551615,-0.0012300e+4,\"U,S\""))
+    (_ false)))
+
+(test "other methods, updates and responses produce no rows"
+  (let/* [
+    (lines ((vector/create text/T)))
+    (stream (open-report lines false))]
+    (and
+      (result/is-ok (report/feed stream (bytes (text/format
+        "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\"}\n"
+        "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\"}}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":21,\"result\":null}\n"))))
+      (result/is-ok (report/finish stream))
+      (match (array/of-vector lines) ((:array "session,used,size,amount,currency") true) (_ false)))))
+
+(test "latest waits for EOF and replaces each snapshot including null and missing costs"
+  (let/* [
+    (lines ((vector/create text/T)))
+    (stream (open-report lines true))]
+    (and
+      (result/is-ok (report/feed stream (bytes (text/format
+        (message "z" "15" (cost)) "\n" (message "a" "12" (cost)) "\n"
+        (message "z" "8" "") "\n" (message "a" "0" ",\"cost\":null")))))
+      (= (vector/length lines) 0)
+      (result/is-ok (report/finish stream))
+      (result/is-err (report/finish stream))
+      (match (array/of-vector lines)
+        ((:array "session,used,size,amount,currency" "a,0,18446744073709551615,," "z,8,18446744073709551615,,") true)
+        (_ false)))))
+
+(fn/private split [(data byte-array/T) (i i32/T)] bool/T
+  (let/* [
+    (lines ((vector/create text/T)))
+    (n (byte-array/length data))
+    (stream (open-report lines false :limit (- n 1)))]
+    (match (pair/make (byte-array/slice data 0 i) (byte-array/slice data i n))
+      ([(Some left) (Some right)]
+        (and
+          (result/is-ok (report/feed stream left))
+          (result/is-ok (report/feed stream right))
+          (match (array/of-vector lines)
+            ((:array _ "🙂,42,18446744073709551615,,") true) (_ false))
+          (result/is-ok (report/finish stream))))
+      (_ false))))
+
+(test "a complete line streams before EOF across every two-chunk split including CRLF"
+  (let data (bytes (text/format (message "🙂" "42" "") "\r\n"))
+    (array/all (array/init (+ (byte-array/length data) 1) (lambda [i] i))
+      (lambda [i] (split data i)))))
+
+(test "invalid envelopes and out of range counts are not silently ignored"
+  (and
+    (result/is-err (report/read (message "s" "18446744073709551616" "")))
+    (result/is-err (report/read (message "s" "-1" "")))
+    (result/is-err (report/read (message "s" "0" ",\"cost\":{}")))
+    (result/is-err (report/read "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"id\":1}"))
+    (result/is-err (report/read "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\"}"))
+    (result/is-err (report/read "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"result\":1}"))
+    (result/is-err (report/read "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{}}}"))))
+
+(test "a bad middle message stops the chunk with the physical line and no latest report"
+  (let/* [
+    (lines ((vector/create text/T)))
+    (stream (open-report lines true))
+    (wire (bytes (text/format (message "a" "1" "") "\n!\n" (message "b" "2" "") "\n")))]
+    (and
+      (match (report/feed stream wire) ((Err "line 2: invalid JSON at 0") true) (_ false))
+      (result/is-err (report/finish stream))
+      (= (vector/length lines) 0))))
+
+(test "byte limits and invalid UTF-8 fail before delivering the offending row"
+  (let/* [
+    (lines ((vector/create text/T)))
+    (bad (byte-array/of-array (array/literal _ 255 10)))]
+    (and
+      (result/is-err (report/create (lambda [_] ()) :limit 0))
+      (match (report/feed (open-report lines true :limit 3) (bytes "🙂"))
+        ((Err "line 1: input exceeds the line byte limit") true) (_ false))
+      (match (report/feed (open-report lines true) bad)
+        ((Err "line 1: invalid UTF-8") true) (_ false))
+      (= (vector/length lines) 0))))
