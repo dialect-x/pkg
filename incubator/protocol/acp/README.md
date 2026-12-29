@@ -87,6 +87,37 @@ The notification has no request ID.
 The agent completes the original prompt with a `Done` value.
 Unknown stop reasons fail decoding.
 
+## Advertise commands
+
+Use `available` for the [ACP v1 command menu](https://agentclientprotocol.com/protocol/v1/slash-commands).
+The agent sends a complete list, including an empty list to clear the menu.
+Route each `session/update` by session and `sessionUpdate` first.
+Pass the entire inner `update` object, including its tag, to `available/Update`.
+An omitted or null `input` means the command has no hint.
+Encoding a command with no hint writes an explicit null.
+Clients decide which names to show and how to handle user input.
+
+```dx
+(import available)
+(import std/array)
+(import std/json)
+(import turn)
+
+(test "receive one command with an input hint"
+  (let request (available/notify "desk" (array/literal _
+    (new available/Command "find" "Find records" (variant _ Some (new available/Hint "pattern")))))
+    (match (get request params)
+      ((Some (Named fields))
+        (match ((json/decode turn/Update) (variant _ Object fields))
+          ((Ok {sessionId "desk" update data})
+            (match ((json/decode available/Update) data)
+              ((Ok {sessionUpdate "available_commands_update"
+                availableCommands (:array {name "find" input (Some {hint "pattern"})})}) true)
+              (_ false)))
+          (_ false)))
+      (_ false))))
+```
+
 ## Reply to a permission request
 
 Decode the params of [`session/request_permission`](https://agentclientprotocol.com/protocol/v1/tool-calls#requesting-permission) as `permission/Request` to identify the session, tool call and offered options.
