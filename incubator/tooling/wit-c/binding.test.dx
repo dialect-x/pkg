@@ -166,13 +166,13 @@
           (text/contains h "wcb_write_demo_block(c, v.value)")))
       (_ false))))
 
-(test "optional types reject cycles and handles before generating C"
+(test "optional types reject cycles, borrowed results and name collisions"
   (and
     (rejected (document "{'kind':{'option':0}}" "" (read-call "0")) "Recursive WIT type")
     (rejected
-      (document "{'name':'file','kind':'resource'},{'kind':{'handle':{'own':0}}},{'kind':{'option':1}}"
+      (document "{'name':'file','kind':'resource'},{'kind':{'handle':{'borrow':0}}},{'kind':{'option':1}}"
         "'file':0" (read-call "2"))
-      "Unsupported WIT definition handle")
+      "Expected own resource")
     (rejected
       (document "{'kind':{'option':'u32'}}" ""
         "'option-u32':{'kind':'freestanding','params':[],'result':0}")
@@ -417,6 +417,30 @@
       (if extra (map/put sources "demo:fs/store@2.1.1" "other") ())
       (binding/header input "demo:sample/api@1.0.0" "demo" :providers sources))))
 
+(fn/private shared-result [(owner text/T)] json/T
+  (let raw (text/format
+    "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0}},"
+    "{'name':'demo:fs@2.1.0','interfaces':{'store':1}}],"
+    "'interfaces':[{'name':'api','package':0,'types':{'saved':3},'functions':{" (read-call "3") "}},"
+    "{'name':'store','package':1,'types':{'file':0,'entry':2},'functions':{}}],"
+    "'types':[{'name':'file','owner':{'interface':" owner "},'kind':'resource'},"
+    "{'kind':{'handle':{'own':0}}},{'name':'entry','owner':{'interface':1},"
+    "'kind':{'record':{'fields':[{'name':'value','type':1}]}}},{'name':'saved','kind':{'type':2}}]}")
+    (match (json/read (text/replace raw "'" "\"")) ((Ok value) value) (_ (trap)))))
+
+(test "resources inside imported records resolve in the declaring interface"
+  (and
+    (rejected (shared-result "0") "Inconsistent WIT type owner")
+    (match (linked (shared-result "1") "fs")
+      ((Ok h)
+        (and
+          (text/contains h "typedef struct fs_file demo_store_file;")
+          (text/contains h "demo_store_file *f_value;")
+          (text/contains h "wit_own(c, 0, v.f_value)")
+          (text/contains h "typedef demo_store_entry demo_saved;")
+          (! (text/contains h "wcb_read_demo_store_entry"))))
+      (_ false))))
+
 (test "imported aliases name the declaring provider and reuse its resource"
   (let input (shared-resource)
     (and
@@ -467,6 +491,66 @@
           (! (text/contains h "drop_item"))
           (! (text/contains h "drop_entry"))))
       (_ false))))
+
+(test "nested handles keep their direction through records, variants and result arms"
+  (let input (document (text/format
+    "{'name':'file','kind':'resource'},{'kind':{'handle':{'borrow':0}}},{'kind':{'handle':{'own':0}}},"
+    "{'kind':{'option':1}},{'name':'request','kind':{'record':{'fields':[{'name':'input','type':3}]}}},"
+    "{'name':'fault','kind':{'variant':{'cases':[{'name':'failed','type':2},{'name':'closed'}]}}},"
+    "{'kind':{'list':2}},{'kind':{'result':{'ok':6,'err':5}}}")
+    "'file':0,'request':4,'fault':5"
+    "'copy':{'kind':'freestanding','params':[{'name':'from','type':4}],'result':7}")
+    (match (header input)
+      ((Ok h)
+        (and
+          (text/contains h "demo_file *value; } demo_option_borrow_file;")
+          (text/contains h "wit_borrow(c, item, 0)")
+          (text/contains h "demo_file *const *data; size_t size; } demo_list_own_file;")
+          (text/contains h "wit_owned_list(c, v.data, v.size)")
+          (text/contains h "wit_own(c, 0, v.data[i])")
+          (text/contains h "wit_own(c, 0, v.of.f_failed)")
+          (text/contains h "demo_request arg_from, demo_list_own_file *out, demo_fault *error")
+          (! (text/contains h "wcb_write_demo_request"))
+          (! (text/contains h "wcb_read_demo_fault"))
+          (! (text/contains h "wcb_read_demo_list_own_file"))))
+      (_ false))))
+
+(test "named handles are pointer aliases with a single conversion"
+  (let input (document (text/format
+    "{'name':'file','kind':'resource'},{'name':'loan','kind':{'handle':{'borrow':0}}},"
+    "{'name':'owner','kind':{'handle':{'own':0}}},{'name':'saved','kind':{'type':2}},"
+    "{'kind':{'tuple':{'types':[3,2]}}}")
+    "'file':0,'loan':1,'owner':2,'saved':3"
+    "'save':{'kind':'freestanding','params':[{'name':'item','type':1}],'result':4}")
+    (match (header input)
+      ((Ok h)
+        (and
+          (text/contains h "typedef demo_file *demo_loan;")
+          (text/contains h "typedef demo_file *demo_owner;")
+          (text/contains h "typedef demo_owner demo_saved;")
+          (text/contains h "demo_tuple_saved_owner demo_save(wit_call *c, demo_loan arg_item)")
+          (text/contains h "return wit_borrow(c, v, 0);")
+          (text/contains h "return wit_own(c, 0, v);")
+          (! (text/contains h "wcb_write_demo_loan"))
+          (! (text/contains h "wcb_read_demo_owner"))
+          (! (text/contains h "wcb_read_demo_saved"))))
+      (_ false))))
+
+(test "handle aliases cannot hide invalid ownership or convert a handle twice"
+  (let/* [
+    (types (text/format
+      "{'name':'file','kind':'resource'},{'name':'loan','kind':{'handle':{'borrow':0}}},"
+      "{'kind':{'handle':{'own':0}}},"))
+    (names "'file':0,'loan':1")]
+    (and
+      (rejected (document (text/format types "{'kind':{'tuple':{'types':[1,2]}}}") names (read-call "3"))
+        "Cannot mix borrowed and owned WIT handles")
+      (rejected (document (text/format types "{'name':'alias','kind':{'type':1}}") (text/format names ",'alias':3")
+        (read-call "3")) "Expected own resource")
+      (rejected (document (text/format types "{'kind':{'handle':{'own':1}}}") names (read-call "3"))
+        "Expected a local WIT resource")
+      (rejected (document (text/format types "{'kind':{'handle':{'own':0,'borrow':0}}}") names (read-call "3"))
+        "Expected borrow or own resource"))))
 
 (test "a resource alias still requires a handle and cannot own a method"
   (let types "{'name':'item','kind':{'type':1}},{'name':'row','kind':'resource'}"
@@ -551,8 +635,8 @@
     (rejected
       (document
         "{'name':'row','kind':'resource'},{'kind':{'handle':{'own':0}}},{'kind':{'list':1}}"
-        "'row':0" (read-call "2"))
-      "Unsupported WIT definition handle")))
+        "'row':0" "'count':{'kind':'freestanding','params':[{'name':'items','type':2}]}")
+      "Expected borrow resource")))
 
 (test "unknown type indices and unsupported functions are errors"
   (and

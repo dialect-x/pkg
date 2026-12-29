@@ -72,6 +72,9 @@ void *wit_list_storage(wit_call *, const wit_val *, size_t);
 // Allocates a WIT list whose elements the generated writer must initialize.
 wit_val wit_list(wit_call *, const void *, size_t);
 
+// Visits every returned owner even when the call has already failed.
+wit_val wit_owned_list(wit_call *, const void *, size_t);
+
 // Moves values in declaration order into a WIT record.
 wit_val wit_record(const char *const *, wit_val *, size_t);
 

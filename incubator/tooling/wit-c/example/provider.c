@@ -9,7 +9,10 @@
 // Comes from the generated header included by environment.c.
 extern const wit_interface env_interface;
 
-typedef struct { uint32_t created, dropped; } counts;
+typedef struct {
+  uint32_t created, dropped;
+  bool fail_batch;
+} counts;
 
 struct buf_snapshot {
   counts *stats;
@@ -35,6 +38,18 @@ static buf_image *buf_copy(wit_call *call, wit_bytes input) {
   s->size = input.size;
   if (s->size) memcpy(s->data, input.data, s->size);
   return s;
+}
+
+static buf_list_own_image buf_copy_many(wit_call *call, buf_list_borrow_image items) {
+  buf_image **copies = wit_alloc(call, items.size * sizeof *copies);
+  if (!copies) return (buf_list_own_image){0};
+  for (size_t i = 0; i < items.size; ++i) {
+    buf_image *s = items.data[i];
+    copies[i] = buf_copy(call, (wit_bytes){s->data, s->size});
+  }
+  counts *stats = wit_data(call);
+  if (stats->fail_batch) wit_fail(call, "Failed batch");
+  return (buf_list_own_image){copies, items.size};
 }
 
 static arc_saved *arc_save(wit_call *call, arc_source *value) {
@@ -109,6 +124,9 @@ int main(int argc, char **argv) {
   int status;
   if (argc == 3 && !strcmp(argv[1], "--isolated")) {
     status = wit_run(argv[2], NULL, providers, 3);
+  } else if (argc == 4 && !strcmp(argv[1], "--fail-batch")) {
+    stats.fail_batch = true;
+    status = wit_command(argc - 1, argv + 1, providers, 2);
   } else {
     status = wit_command(argc, argv, providers, 2);
   }
