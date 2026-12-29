@@ -3,7 +3,6 @@
 
 (import std/array)
 (import std/character)
-(import std/hex)
 (import std/iter)
 (import std/json)
 (import std/option)
@@ -11,7 +10,6 @@
 (import std/result)
 (import std/set)
 (import std/text)
-(import std/utf16)
 (import std/vector)
 
 ; Distinguishes malformed input, indentation errors and unsupported features.
@@ -558,48 +556,82 @@
 ; The key limit counts Unicode scalars in the quoted spelling, including both quotes.
 (enum WriteError (InvalidText i32/T) (InvalidNumber i32/T) (KeyLimit) (DuplicateKey text/T) (DepthLimit))
 
-(fn/private extra-escape [(s text/T) (i i32/T)] i32/T
+; Printable ASCII needs only two exceptions.
+; Other units stop the run at controls, line separators, surrogates, U+FEFF, U+FFFE or U+FFFF.
+(fn/private unescaped-end [(s text/T) (i i32/T)] i32/T
   (if (= i (text/code-unit-length s)) i
     (match (text/code-unit-at s i)
-      ((:or (:range 127 159) 8232 8233 65279 65534 65535) i)
-      (_ (extra-escape s (+ i 1))))))
+      ((:as (:range 32 126) c) (if (or (= c 34) (= c 92)) i (unescaped-end s (+ i 1))))
+      ((:or (:range 160 8231) (:range 8234 55295) (:range 57344 65278) (:range 65280 65533))
+        (unescaped-end s (+ i 1)))
+      (_ i))))
 
-; Escape controls, line separators and markers that JSON would leave in the source.
-(fn/private append-quoted [(out text/Builder) (quoted text/T) (start i32/T)] unit/T
-  (let at (extra-escape quoted start)
-    (if (and (= start 0) (= at (text/code-unit-length quoted))) (text/append out quoted)
+; Returns the short escape letter or zero for a six-character Unicode escape.
+(fn/private short-code [(c i32/T)] i32/T
+  (match c
+    ((:or 34 92) c)
+    (8 98) (9 116) (10 110) (12 102) (13 114)
+    (_ 0)))
+
+(fn/private hex-char [(c i32/T)] i32/T
+  (text/code-unit-at "0123456789abcdef" (i32/& c 15)))
+
+(fn/private put-escape [(buf u16-array/T) (at i32/T) (c i32/T)] i32/T
+  (let code (short-code c)
+    (do
+      (u16-array/set buf at 92)
+      (if (= code 0)
+        (do
+          (u16-array/set buf (+ at 1) 117)
+          (u16-array/set buf (+ at 2) (hex-char (i32/>>> c 12)))
+          (u16-array/set buf (+ at 3) (hex-char (i32/>>> c 8)))
+          (u16-array/set buf (+ at 4) (hex-char (i32/>>> c 4)))
+          (u16-array/set buf (+ at 5) (hex-char c))
+          (+ at 6))
+        (do (u16-array/set buf (+ at 1) code) (+ at 2))))))
+
+; Copies complete runs, including all surrogate pairs validated during sizing.
+(fn/private fill-quoted [(buf u16-array/T) (dest i32/T) (s text/T) (start i32/T) (at i32/T)] unit/T
+  (if (i32/less-unsigned (- (unit s at) 55296) 1024)
+    (fill-quoted buf dest s start (unescaped-end s (+ at 2)))
+    (let n (- at start)
       (do
-        (if (< start at) (text/append out (text/slice-code-units quoted start at)) ())
-        (if (= at (text/code-unit-length quoted)) ()
-          (let c (text/code-unit-at quoted at)
-            (do
-              (text/append out "\\u")
-              (text/append out (hex/encode (byte-array/literal (i32/>>> c 8) (i32/& c 255))))
-              (append-quoted out quoted (+ at 1)))))))))
+        (if (> n 0) (u16-array/copy buf dest (ref/cast u16-array/T s) start n) ())
+        (if (= at (text/code-unit-length s)) (u16-array/set buf (+ dest n) 34)
+          (let next (put-escape buf (+ dest n) (text/code-unit-at s at))
+            (fill-quoted buf next s (+ at 1) (unescaped-end s (+ at 1)))))))))
 
-(fn/private plain-ascii [(s text/T) (i i32/T)] bool/T
-  (if (= i (text/code-unit-length s)) true
-    (let c (text/code-unit-at s i)
-      (if (or (< c 32) (> c 126) (= c 34) (= c 92)) false
-        (plain-ascii s (+ i 1))))))
+(fn/private too-wide [(key bool/T) (width i32/T)] bool/T
+  (and key (> width 1024)))
 
-; Plain ASCII needs no temporary string and contributes no surrogate pairs.
+; Counts each surrogate pair as one scalar in a key and leaves it intact in the output.
+; The size includes both quotes and grows by at most five units per escape.
+(fn/private quoted-size [(s text/T) (key bool/T) (at i32/T) (size i32/T) (pairs i32/T)] (result/T i32/T WriteError)
+  (if (< size 0) (trap)
+    (match (unit s at)
+      (-1 (if (too-wide key (- size pairs)) (raise (variant WriteError KeyLimit)) (variant _ Ok size)))
+      ((:range 55296 56319) :when (i32/less-unsigned (- (unit s (+ at 1)) 56320) 1024)
+        (quoted-size s key (unescaped-end s (+ at 2)) size (+ pairs 1)))
+      ((:range 55296 57343) (raise (variant WriteError InvalidText at)))
+      ((:as _ c)
+        (let extra (if (= (short-code c) 0) 5 1)
+          (quoted-size s key (unescaped-end s (+ at 1)) (+ size extra) pairs))))))
+
+; The builder can keep the original string when no escape expands it.
 (fn/private write-quoted [(out text/Builder) (s text/T) (key bool/T)] (result/T unit/T WriteError)
   (let/* [
-    (start (text/builder-length out))
-    (pairs (if (plain-ascii s 0)
-      (do
-        (text/append out "\"")
-        (text/append out s)
-        (text/append out "\"")
-        0)
-      (let size (try/result (utf16/scalar-count (ref/cast u16-array/T s)) :map-error (variant/fn WriteError InvalidText))
-        (do
-          (append-quoted out (json/quote s) 0)
-          (- (text/code-unit-length s) size)))))
-    ; Escapes add only ASCII, so each original pair still represents a single character.
-    (width (- (text/builder-length out) start))]
-    (if (and key (> (- width pairs) 1024)) (raise (variant WriteError KeyLimit))
+    (n (text/code-unit-length s))
+    (first (unescaped-end s 0))
+    (size (if (and (= first n) (! (too-wide key (+ n 2)))) (+ n 2)
+      (try/result (quoted-size s key first (+ n 2) 0))))]
+    (do
+      (if (= size (+ n 2))
+        (do (text/append out "\"") (text/append out s) (text/append out "\""))
+        (let buf (u16-array/repeat 0 size)
+          (do
+            (u16-array/set buf 0 34)
+            (fill-quoted buf 1 s 0 first)
+            (text/append out (ref/cast text/T buf)))))
       (variant _ Ok ()))))
 
 (fn/private number-token [(s text/T)] (result/T text/T WriteError)

@@ -50,6 +50,16 @@
     (renders (variant _ String s)
       "\"\\u007f\\u0080\\u0085\\u009f\u00a0\\u2028\\u2029\\ufeff\\ufffe\\uffff\"\n")))
 
+(test "printable neighbors of the YAML escapes stay literal between surrogate pairs"
+  (let s "🙂\u00a0\u2027\u202a\ud7ff\ue000\ufefe\uff00\ufffd🙂"
+    (renders (variant _ String s) (text/format "\"" s "\"\n"))))
+
+(test "C0 controls and punctuation keep their JSON spellings between supplementary characters"
+  (let/* [
+    (controls (units/literal 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31))
+    (s (text/format "🙂" (ref/cast text/T controls) "\"\\/🙂"))]
+    (renders (variant _ String s) (text/format (json/quote s) "\n"))))
+
 (fn/private field [(key text/T)] json/T
   (variant _ Object (array/literal _ (new json/Member key (variant _ Null)))))
 
@@ -62,6 +72,14 @@
       (renders (field escaped) (text/format (json/quote escaped) ": null\n"))
       (match (config/write (field (text/format emoji "!"))) ((Err (KeyLimit)) true) (_ false))
       (match (config/write (field (text/format escaped "a"))) ((Err (KeyLimit)) true) (_ false)))))
+
+(test "the key budget combines surrogate pairs with short and six-character escapes"
+  (let/* [
+    (prefix (text/repeat "🙂" 1014))
+    (s (text/format prefix "\n\u0085"))]
+    (and
+      (renders (field s) (text/format "\"" prefix "\\n\\u0085\": null\n"))
+      (match (config/write (field (text/format s "🙂"))) ((Err (KeyLimit)) true) (_ false)))))
 
 (test "ASCII keys at the last two positions of the implicit key budget"
   (let s (text/repeat "x" 1022)
@@ -95,6 +113,12 @@
       ((Err (InvalidText 1)) true) (_ false))
     (match (config/write (ref/cast text/T (units/literal 55296 56320 56320)))
       ((Err (InvalidText 2)) true) (_ false))))
+
+(test "validation keeps the original offset after escapes even in an oversized key"
+  (let data (units/repeat 120 1029)
+    (do
+      (units/copy data 1023 (units/literal 133 55357 56898 9 55296 65) 0 6)
+      (match (config/write (field (ref/cast text/T data))) ((Err (InvalidText 1027)) true) (_ false)))))
 
 (fn/private invalid-number [(s text/T) (offset i32/T)] bool/T
   (match (config/write (variant json/T Number s))
