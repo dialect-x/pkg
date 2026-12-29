@@ -126,7 +126,59 @@
       (check "Explicit null" (match (column s 7) ((case-null) true) (_ false)))
       (fails (db/database--statement--column s 8) 20)
       (done s)
+      (must (db/database--statement--reset s))
+      (fails (db/database--statement--next-row s) 20)
+      (check "Decoding failed on the current row" (match (column s 0) ((case-integer n) (i64/= n min)) (_ false)))
+      (done s)
       (t/drop--statement s))))
+
+(fn/private rows [(c t/resource--connection)] unit/T
+  (let/* [
+    (query (text/format
+      "SELECT 9007199254740993,-0.125,'a'||char(0)||'🍋',X'0001ff',NULL "
+      "UNION ALL SELECT -1,1.5,'',X'',NULL"))
+    (s (must (db/database--connection--prepare c query)))
+    (first (must (db/database--statement--next-row s)))]
+    (do
+      (check "Current column" (match (column s 2) ((case-text "a\u0000🍋") true) (_ false)))
+      (check "Second row"
+        (match (must (db/database--statement--next-row s))
+          ((case-row (:array (case-integer i) (case-real r) (case-text "") (case-blob bytes) (case-null)))
+            (and (i64/= i (i64/from-i32 -1)) (f64/= r (f64/literal 1.5)) (= (byte-array/length bytes) 0)))
+          (_ false)))
+      (check "No more rows"
+        (match (must (db/database--statement--next-row s)) ((case-done) true) (_ false)))
+      (must (db/database--statement--reset s))
+      (row s)
+      (check "Next row after step"
+        (match (must (db/database--statement--next-row s))
+          ((case-row (:array (case-integer i) _ _ _ _)) (i64/= i (i64/from-i32 -1)))
+          (_ false)))
+      (must (db/database--statement--finalize s))
+      (fails (db/database--statement--next-row s) 21)
+      (t/drop--statement s)
+      (check "Retained first row"
+        (match first
+          ((case-row (:array (case-integer i) (case-real r) (case-text "a\u0000🍋") (case-blob bytes) (case-null)))
+            (and (i64/= i (i64/literal "9007199254740993")) (f64/= r (f64/literal -0.125))
+              (equal/same bytes (byte-array/literal 0 1 255))))
+          (_ false))))))
+
+; Incremental vacuum can yield rows with zero columns before completion.
+(fn/private empty-rows [] unit/T
+  (let/* [
+    (c (must (db/database--open ":memory:" (variant _ case-create))))
+    (_ (must (db/database--connection--exec c (text/format
+      "PRAGMA auto_vacuum=INCREMENTAL; VACUUM; CREATE TABLE pages(x); "
+      "INSERT INTO pages VALUES(zeroblob(524288)); DROP TABLE pages"))))
+    (s (must (db/database--connection--prepare c "PRAGMA incremental_vacuum(1)")))]
+    (do
+      (check "Zero-column row"
+        (match (must (db/database--statement--next-row s)) ((case-row (:array)) true) (_ false)))
+      (check "Vacuum done"
+        (match (must (db/database--statement--next-row s)) ((case-done) true) (_ false)))
+      (t/drop--statement s)
+      (t/drop--connection c))))
 
 (fn/private resets [(c t/resource--connection)] unit/T
   (let/* [
@@ -143,6 +195,8 @@
       (fails (db/database--statement--reset s) 19)
       (done s)
       (must (db/database--statement--reset s))
+      (fails (db/database--statement--next-row s) 19)
+      (fails (db/database--statement--reset s) 19)
       (fails (db/database--statement--step s) 19)
       (fails (db/database--statement--finalize s) 19)
       (t/drop--statement s)
@@ -304,6 +358,8 @@
       (state c)
       (metadata c)
       (storage c)
+      (rows c)
+      (empty-rows)
       (resets c)
       (blobs c)
       (lifetime)

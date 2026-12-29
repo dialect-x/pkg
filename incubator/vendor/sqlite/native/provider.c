@@ -546,6 +546,23 @@ static bool sql_statement_column(wit_call *c, sql_statement *s, uint32_t index, 
 }
 
 
+static bool sql_statement_next_row(wit_call *c, sql_statement *s, sql_step_result *out, sql_error *error) {
+  sql_state state = sql_state_done;
+  if (!sql_statement_step(c, s, &state, error)) return false;
+  if (state == sql_state_done) {
+    out->tag = sql_step_result_done;
+    return true;
+  }
+  int n = sqlite3_data_count(s->stmt);
+  sql_value *values = wit_alloc(c, (size_t)n * sizeof *values);
+  if (!values) return false;
+  for (int i = 0; i < n; ++i)
+    if (!sql_statement_column(c, s, (uint32_t)i, &values[i], error)) return false;
+  out->tag = sql_step_result_row;
+  out->of.f_row = (sql_list_value){values, (size_t)n};
+  return true;
+}
+
 struct sql_blob_handle {
   sql_connection *owner;
   sqlite3_blob *blob;
