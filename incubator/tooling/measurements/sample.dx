@@ -1,0 +1,54 @@
+; @module
+; Nearest-rank summaries for nonnegative measurements.
+
+(import std/array)
+(import std/f64)
+(import std/json)
+(import std/option)
+(import std/order)
+(import std/text)
+
+; Sample count and the two rounded nearest-rank percentiles.
+(struct Distribution [(samples i32/T) (p50 f64/T) (p95 f64/T)] :derive [json/Encode])
+
+(fn/private scale [(places i32/T)] (option/T f64/T)
+  (let factor (try/option (f64/of-text (text/format "1e" places)))
+    (if (and (f64/is-finite factor) (f64/> factor (f64/literal 0.0))) (variant _ Some factor) (variant _ None))))
+
+(fn/private rounded [(value f64/T) (factor f64/T)] f64/T
+  (let/* [
+    (scaled (f64/* value factor))
+    (whole (f64/floor scaled))]
+    ; Round half up after scaling, without adding 0.5 before flooring.
+    (f64// (if (f64/>= (f64/- scaled whole) (f64/literal 0.5))
+      (f64/+ whole (f64/literal 1.0)) whole) factor)))
+
+; Resolve ties toward positive infinity after binary floating-point scaling.
+; Return the original value if the scale or result cannot be represented.
+(fn round [(value f64/T) (places i32/T :default 1)] f64/T
+  (match (scale places)
+    ((Some factor) (let result (rounded value factor)
+      (if (f64/is-finite result) result value)))
+    (_ value)))
+
+(fn/private compare [(left f64/T) (right f64/T)] order/T
+  (if (f64/< left right) (variant _ Less)
+    (if (f64/> left right) (variant _ Greater) (variant _ Equal))))
+
+; Summarize finite nonnegative samples without changing their order.
+; Return None for empty or invalid input, an invalid scale or an overflow.
+(fn summarize [(samples (array/T f64/T)) (places i32/T :default 1)] (option/T Distribution)
+  (if (and (> (array/length samples) 0)
+    (array/all samples (lambda [n] (and (f64/is-finite n) (f64/>= n (f64/literal 0.0))))))
+    (let/* [
+      (factor (try/option (scale places)))
+      ; Sort a copy, leaving the input unchanged.
+      (sorted (array/sorted-with samples compare))
+      (n (array/length samples))
+      ; The zero-based nearest rank is ceil(p * n) - 1.
+      (p50 (rounded (array/get sorted (i32// (- n 1) 2)) factor))
+      (p95 (rounded (array/get sorted (- (- n 1) (i32// n 20))) factor))]
+      (if (and (f64/is-finite p50) (f64/is-finite p95))
+        (variant _ Some (new Distribution n p50 p95))
+        (variant _ None)))
+    (variant _ None)))

@@ -1,0 +1,5 @@
+; @module
+; @subject statistics
+
+; Summarizes nonnegative measurements with nearest-rank percentiles.
+(library "measurements" (expose sample))

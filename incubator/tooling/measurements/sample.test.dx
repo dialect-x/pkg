@@ -1,0 +1,106 @@
+(import sample)
+(import std/array)
+(import std/f64)
+(import std/json)
+(import std/option)
+(import std/result)
+
+
+(fn/private matches [(result (option/T sample/Distribution)) (count i32/T) (p50 f64/T) (p95 f64/T)] bool/T
+  (match result
+    ((Some d) (and (= (get d samples) count) (f64/= (get d p50) p50) (f64/= (get d p95) p95)))
+    (_ false)))
+
+(fn/private missing [(result (option/T sample/Distribution))] bool/T
+  (match result ((None) true) (_ false)))
+
+(fn/private descending [(count i32/T)] (array/T f64/T)
+  (array/init count (lambda [i] (f64/from-i32 (- count i)))))
+
+(test "single, even and odd samples use nearest ranks"
+  (and
+    (matches (sample/summarize (array/literal _ (f64/literal 1.25))) 1 (f64/literal 1.3) (f64/literal 1.3))
+    (matches (sample/summarize (descending 4)) 4 (f64/literal 2.0) (f64/literal 4.0))
+    (matches (sample/summarize (descending 5)) 5 (f64/literal 3.0) (f64/literal 5.0))))
+
+(test "p95 changes rank at the integer boundary"
+  (and
+    (matches (sample/summarize (descending 19)) 19 (f64/literal 10.0) (f64/literal 19.0))
+    (matches (sample/summarize (descending 20)) 20 (f64/literal 10.0) (f64/literal 19.0))
+    (matches (sample/summarize (descending 21)) 21 (f64/literal 11.0) (f64/literal 20.0))
+    (matches (sample/summarize (descending 1000)) 1000 (f64/literal 500.0) (f64/literal 950.0))
+    (matches (sample/summarize (descending 1001)) 1001 (f64/literal 501.0) (f64/literal 951.0))))
+
+(test "rounding scales before ties and preserves values immediately below them"
+  (and
+    (f64/= (sample/round (f64/literal 1.25)) (f64/literal 1.3))
+    (f64/= (sample/round (f64/literal 1.24)) (f64/literal 1.2))
+    (f64/= (sample/round (f64/literal 0.49999999999999994) :places 0) (f64/literal 0.0))
+    (f64/= (sample/round (f64/literal 4503599627370497.0) :places 0) (f64/literal 4503599627370497.0))
+    (f64/= (sample/round (f64/literal 0.00035) :places 4) (f64/literal 0.0004))
+    (matches (sample/summarize (array/literal _ (f64/literal 0.00035) (f64/literal 1.23454)) :places 4)
+      2 (f64/literal 0.0004) (f64/literal 1.2345))))
+
+(test "sorting preserves input order and counts duplicate and zero samples"
+  (let values (array/literal _ (f64/literal 2.0) (f64/literal 0.0) (f64/literal 2.0) (f64/literal 1.0))
+    (and (matches (sample/summarize values) 4 (f64/literal 1.0) (f64/literal 2.0))
+      (f64/= (array/get values 0) (f64/literal 2.0))
+      (f64/= (array/get values 1) (f64/literal 0.0))
+      (f64/= (array/get values 2) (f64/literal 2.0))
+      (f64/= (array/get values 3) (f64/literal 1.0)))))
+
+(test "empty, negative and nonfinite sample collections have no summary"
+  (let/* [
+    (zero (f64/literal 0.0))
+    (infinity (f64// (f64/literal 1.0) zero))
+    (nan (f64// zero zero))]
+    (and (missing (sample/summarize (array/literal f64/T)))
+      (array/all (array/literal _ (f64/literal -1.0) infinity (f64/- zero infinity) nan)
+        (lambda [bad] (missing (sample/summarize (array/literal _ zero bad))))))))
+
+(test "unrepresentable scales or rounded values do not produce a distribution"
+  (and (missing (sample/summarize (array/literal _ (f64/literal 1.0e308))))
+    (missing (sample/summarize (array/literal _ (f64/literal 1.0)) :places 309))
+    (missing (sample/summarize (array/literal _ (f64/literal 1.0)) :places -324))
+    (f64/= (sample/round (f64/literal 1.0) :places 309) (f64/literal 1.0))))
+
+(struct/private Report [(samples i32/T) (p50 f64/T) (p95 f64/T)] :derive [json/Decode])
+
+(test "the distribution encodes three numeric fields"
+  (match (sample/summarize (array/literal _ (f64/literal 10.24) (f64/literal 2.46)
+    (f64/literal 3.24) (f64/literal 0.0)))
+    ((Some d)
+      (match ((json/read-as Report) (result/value-or (json/write d) ""))
+        ((Ok {samples 4 p50 median p95 high})
+          (and (f64/= median (f64/literal 2.5)) (f64/= high (f64/literal 10.2))))
+        (_ false)))
+    (_ false)))
+
+(test "nearest ranks survive reversal and tripling each sample"
+  (array/all (array/init 121 (lambda [i] (+ i 1)))
+    (lambda [n]
+      (and
+        (matches (sample/summarize (descending n))
+          n
+          (f64/from-i32 (i32// (+ (* n 50) 99) 100))
+          (f64/from-i32 (i32// (+ (* n 95) 99) 100)))
+        (matches (sample/summarize (array/init (* n 3) (lambda [i] (f64/from-i32 (- n (i32// i 3))))))
+          (* n 3)
+          (f64/from-i32 (i32// (+ (* n 50) 99) 100))
+          (f64/from-i32 (i32// (+ (* n 95) 99) 100)))))))
+
+
+(test "round falls back to the original finite sample when scaling overflows"
+  (let value (f64/literal 1.0e308)
+    (and (f64/= (sample/round value) value)
+      (missing (sample/summarize (array/literal _ value))))))
+
+(test "a finite scale can overflow for an ordinary duration"
+  (let value (f64/literal 2.0)
+    (and (f64/= (sample/round value :places 308) value)
+      (missing (sample/summarize (array/literal _ value) :places 308)))))
+
+(test "negative places round to multiples of ten and ties move up"
+  (and (f64/= (sample/round (f64/literal 125.0) :places -1) (f64/literal 130.0))
+    (matches (sample/summarize (array/literal _ (f64/literal 124.0) (f64/literal 127.0)) :places -1)
+      2 (f64/literal 120.0) (f64/literal 130.0))))
