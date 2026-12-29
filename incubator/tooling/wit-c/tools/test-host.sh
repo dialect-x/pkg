@@ -95,8 +95,11 @@ DX
 cat >wit/app.wit <<'WIT'
 package demo:strings@1.0.0;
 interface path {
+  type label = option<string>;
+  type position = u32;
   name: func(value: string) -> string;
-  matches: func(data: list<u8>, offset: u32, part: list<u8>) -> bool;
+  optional-name: func(value: label) -> label;
+  matches: func(data: list<u8>, offset: position, part: list<u8>) -> bool;
   length: func(value: string) -> u32;
   piece: func(mode: u8) -> result<string, list<u8>>;
 }
@@ -110,7 +113,7 @@ dx fmt --check lib.dx app.dx
 dx deps --wit --target app --write-adapters app >/dev/null
 dx build --target app -o strings.wasm
 wasm-tools component wit strings.wasm --json > strings.json
-dx run "$root/main.dx" demo:strings/path@1.0.0 path name=out matches=matches < strings.json > path.h
+dx run "$root/main.dx" demo:strings/path@1.0.0 path name=out optional-name=optional_name matches=matches < strings.json > path.h
 build_host "$root/tools/string-call.c" "$root/native/wit-command.c" -o example
 ./example strings.wasm success
 check_error() {
@@ -120,6 +123,8 @@ check_error() {
 check_error nul 'Embedded NUL in C string'
 check_error missing 'Expected a non-null C string'
 check_error malformed 'Expected UTF-8 from C string'
+check_error optional-nul 'Embedded NUL in C string'
+check_error optional-malformed 'Expected UTF-8 from C string'
 check_error invalid-text 'Expected UTF-8 in WIT string'
 check_error null-text 'Invalid WIT string'
 check_error null-bytes 'Invalid WIT list'
@@ -129,6 +134,7 @@ cat >wrong.c <<'C'
 #include <stddef.h>
 #include <stdint.h>
 const char *out(char *);
+char *optional_name(const char *);
 bool matches(const uint8_t *, size_t, uint32_t, uint8_t *, size_t);
 #include "path.h"
 static uint32_t path_length(wit_call *c, wit_string v) { (void)c; return (uint32_t)v.size; }
@@ -138,5 +144,6 @@ if "${CC:-cc}" -std=c11 -fsyntax-only -I. -I"$root/native" -isystem "$sdk/includ
   exit 1
 fi
 grep -Fq 'Wrong signature for out' wrong.log
+grep -Fq 'Wrong signature for optional_name' wrong.log
 grep -Fq 'Wrong signature for matches' wrong.log
 echo 'WIT C provider checks passed'
