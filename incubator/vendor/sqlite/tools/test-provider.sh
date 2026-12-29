@@ -10,7 +10,8 @@ export DX_CACHE_DIR="$work/cache"
 cd "$work"
 bash "$tools/build-host.sh" "$@" -o host sqlite
 
-mkdir cli io wit sqlite
+mkdir cli io wit sqlite stream
+cp "$tools/../stable/io/stream/"{lib,chunk}.dx stream/
 cp "$tools/wasi/cli.wit" cli/
 cp "$tools/wasi/io.wit" io/
 cp -R "$package/wit" "$package/lib.dx" "$package/database.dx" "$package/host.dx" sqlite/
@@ -28,6 +29,13 @@ test "$(./host kv.wasm 'sample db' "$key" first)" = first
 test "$(./host kv.wasm 'sample db' "$key" second)" = second
 test "$(./host kv.wasm 'sample db' "$key")" = second
 test "$(./host kv.wasm 'sample db' missing)" = 'Key not found'
+# Split the UTF-8 bytes of a single character across two WASI writes.
+large=$(printf '%04095d🍋%04096d' 0 0)
+printf '%s\n' "$large" > expected-value
+./host kv.wasm 'sample db' large "$large" > written-value
+./host kv.wasm 'sample db' large > stored-value
+cmp expected-value written-value
+cmp expected-value stored-value
 if ./host kv.wasm absent key > output 2> diagnostic; then exit 1; else test "$?" = 1; fi
 test ! -e absent
 test ! -s output

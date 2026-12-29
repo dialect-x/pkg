@@ -1,5 +1,6 @@
 (import incoming :as db)
 (import wit-type :as t)
+(import stream/chunk)
 (import std/array)
 (import std/result)
 (import std/text)
@@ -52,7 +53,8 @@
 (fn/private write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
   (let answer (match (utf8/encode (text/format message "\n"))
     ((Ok bytes)
-      (match (db/streams--output-stream--blocking-write-and-flush out bytes)
+      (match (chunk/write-all bytes 4096 (lambda [part]
+        (db/streams--output-stream--blocking-write-and-flush out part)))
         ((Ok _) (variant (result/T unit/T unit/T) Ok ()))
         ((Err (case-last-operation-failed e)) (do (t/drop--error e) (variant _ Err ())))
         (_ (variant _ Err ()))))

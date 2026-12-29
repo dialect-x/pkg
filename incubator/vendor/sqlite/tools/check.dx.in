@@ -1,5 +1,6 @@
 (import incoming :as db)
 (import wit-type :as t)
+(import stream/chunk)
 (import std/array)
 (import std/bool)
 (import std/equal)
@@ -13,7 +14,8 @@
     (out (db/stderr--get-stderr))
     (bytes (match (utf8/encode (text/format label "\n")) ((Ok bytes) bytes) (_ (trap))))]
     (do
-      (match (db/streams--output-stream--blocking-write-and-flush out bytes)
+      (match (chunk/write-all bytes 4096 (lambda [part]
+        (db/streams--output-stream--blocking-write-and-flush out part)))
         ((Ok _) ())
         ((Err (case-last-operation-failed e)) (t/drop--error e))
         (_ ()))

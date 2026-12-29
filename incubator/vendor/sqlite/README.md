@@ -25,7 +25,8 @@ work=$(cd "$work" && pwd -P)
 export DX_CACHE_DIR="$work/cache"
 bash tools/build-host.sh -o "$work/host" sqlite
 package=incubator/vendor/sqlite
-mkdir "$work/cli" "$work/io" "$work/wit" "$work/sqlite"
+mkdir "$work/cli" "$work/io" "$work/wit" "$work/sqlite" "$work/stream"
+cp stable/io/stream/{lib,chunk}.dx "$work/stream/"
 cp tools/wasi/cli.wit "$work/cli/"
 cp tools/wasi/io.wit "$work/io/"
 cp -R "$package/wit" "$package/lib.dx" "$package/database.dx" "$package/host.dx" "$work/sqlite/"
@@ -48,6 +49,7 @@ The temporary directory contains the database, generated adapters, component and
 Start with the [world](example/app.wit) and [target](example/lib.dx.in).
 Replace the local `(depend store (path "sqlite"))` with a [pinned dependency](../../../README.md#try-a-package) on `incubator/vendor/sqlite` and run `dx fetch`.
 Keep `(depend store)` in the target's world so dX loads the WIT package from that pin.
+The [stream library](../../../stable/io/stream) divides each line into writes of at most 4,096 bytes, including the final newline.
 The command imports a [subset of WASI CLI](../../../tools/wasi/cli.wit) and [WASI I/O](../../../tools/wasi/io.wit) for arguments and output.
 Use the same collection revision to [build the native host](../../../tools/build-host.sh).
 
