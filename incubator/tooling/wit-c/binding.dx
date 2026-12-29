@@ -155,7 +155,11 @@
         (text/format "typedef struct " t " " t ";\n"
           "static void " p "_drop_" name "(" t " *value);\n"
           "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))
-      ("type" (alias p t (get (array/get parts 0) item)))
+      ("type"
+        (let target (get (array/get parts 0) item)
+          (match target
+            ((Resource base _) (text/format "typedef " p "_" base " " t ";\n"))
+            (_ (alias p t target)))))
       ("record" (product p t parts false))
       ("tuple" (product p t parts true))
       ("option" (optional p t (get (array/get parts 0) item)))

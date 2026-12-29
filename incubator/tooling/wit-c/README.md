@@ -215,6 +215,14 @@ Register all providers with the same host so their resource types stay distinct.
   Use `wit_fail` for a trap when the declared result cannot describe the failure.
   Teardown releases any resources the guest did not drop.
 
+## Alias a resource
+
+An alias keeps the original resource's identity.
+The [buffer interface](example/buffer.wit) declares `type image = snapshot`, returns an `image` from `copy` and accepts `borrow<image>` in `size`.
+With the prefix `buf`, the generated header contains `typedef buf_snapshot buf_image;`.
+The [provider](example/provider.c) implements one destructor, `buf_drop_snapshot`.
+A value from `copy` can call a method of `snapshot` and a value from the constructor can go straight to `size`.
+
 ## Share value types
 
 Use `type` for a local name or `use` to import a value type from another interface.
@@ -277,7 +285,7 @@ A named option also keeps its declared name, as in the [buffer example](example/
 An omitted label can appear next to an empty string in the same list.
 Options of scalars, strings and byte slices use the shared C types, so `env_option_string` is a typedef of `wit_option_string`.
 
-Resource aliases, asynchronous calls and resources inside aggregates need a different binding or an extension to the generator.
+Resource imports from another interface, asynchronous calls and resources inside aggregates need a different binding or an extension to the generator.
 Use matching WIT sources on both sides.
 Changes to a native library's C signatures, memory ownership or error conventions still require a review of the provider.
 

@@ -395,15 +395,49 @@
 (test "anonymous aliases cannot introduce C type names"
   (rejected (document "{'kind':{'type':'s16'}}" "" (read-call "0")) "Expected a named WIT alias"))
 
-(test "aliases reject missing targets, cycles, resources and name collisions"
+(test "resource aliases keep one slot across forward references and typed handles"
+  (let input (document (text/format
+    "{'name':'other','kind':'resource'},{'name':'entry','kind':{'type':2}},"
+    "{'name':'item','kind':{'type':3}},{'name':'row','kind':'resource'},"
+    "{'kind':{'handle':{'borrow':1}}},{'kind':{'handle':{'own':2}}}")
+    "'other':0,'entry':1,'item':2,'row':3"
+    (text/format
+      "'copy':{'kind':'freestanding','params':[{'name':'source','type':4}],'result':5},"
+      "'[constructor]row':{'kind':{'constructor':3},'params':[],'result':5}"))
+    (match (header input)
+      ((Ok h)
+        (and
+          (text/contains h "typedef demo_row demo_item;")
+          (text/contains h "typedef demo_item demo_entry;")
+          (text/contains h "demo_item *demo_copy(wit_call *c, demo_entry *arg_source)")
+          (text/contains h "demo_item *demo_new_row(wit_call *c)")
+          (text/contains h "wit_borrow(c, &args[0], 1)")
+          (text/contains h "wit_own(c, 1, out)")
+          (text/contains h "wcb_demo_resources, 2")
+          (! (text/contains h "drop_item"))
+          (! (text/contains h "drop_entry"))))
+      (_ false))))
+
+(test "a resource alias still requires a handle and cannot own a method"
+  (let types "{'name':'item','kind':{'type':1}},{'name':'row','kind':'resource'}"
+    (and
+      (rejected (document types "'item':0,'row':1" (read-call "0")) "Expected a WIT handle")
+      (rejected
+        (document (text/format types ",{'kind':{'handle':{'borrow':0}}}") "'item':0,'row':1" (read-call "2"))
+        "Expected own resource")
+      (rejected
+        (document (text/format types ",{'kind':{'list':0}}") "'item':0,'row':1" (read-call "2"))
+        "Expected a WIT handle")
+      (rejected
+        (document types "'item':0,'row':1" "'[static]item.sum':{'kind':{'static':0},'params':[]}")
+        "Expected a local WIT resource"))))
+
+(test "aliases reject missing targets, cycles and name collisions"
   (and
     (rejected (document "{'name':'x','kind':{'type':9}}" "'x':0" "") "Unknown WIT index 9")
     (rejected
       (document "{'name':'x','kind':{'type':1}},{'name':'y','kind':{'type':0}}" "'x':0,'y':1" "")
       "Recursive WIT type")
-    (rejected
-      (document "{'name':'x','kind':{'type':1}},{'name':'r','kind':'resource'}" "'x':0,'r':1" "")
-      "Expected a WIT handle")
     (rejected (document "{'name':'read-all','kind':{'type':'u64'}}" "'read-all':0" (read-call "0"))
       "Duplicate C name read_all")))
 
