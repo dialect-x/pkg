@@ -1,0 +1,5 @@
+; Builds a database client as a WASI command.
+(library "example"
+  (depend store (path "sqlite"))
+  (target app (component "entry.dx")
+    (world "demo:app/app@1.0.0" (depend store) (depend (path "cli")) (depend (path "io")))))

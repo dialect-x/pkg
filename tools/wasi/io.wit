@@ -1,0 +1,24 @@
+package wasi:io@0.2.6;
+
+/// Identifies a failed stream operation.
+interface error {
+  /// Owns a host error until the guest releases it.
+  resource error;
+}
+
+/// Declares the standard stream operations used by the example commands.
+interface streams {
+  use error.{error};
+
+  /// Describes a failed operation or a closed stream.
+  variant stream-error {
+    last-operation-failed(error),
+    closed,
+  }
+
+  /// Owns a writable stream.
+  resource output-stream {
+    /// Writes the complete slice and flushes it before returning.
+    blocking-write-and-flush: func(contents: list<u8>) -> result<_, stream-error>;
+  }
+}

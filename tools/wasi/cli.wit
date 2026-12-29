@@ -1,0 +1,27 @@
+package wasi:cli@0.2.6;
+
+/// Declares the process arguments used by the example commands.
+interface environment {
+  /// Reads the program name and arguments.
+  get-arguments: func() -> list<string>;
+}
+
+/// Provides standard output.
+interface stdout {
+  use wasi:io/streams@0.2.6.{output-stream};
+  /// Opens an output stream for stdout.
+  get-stdout: func() -> output-stream;
+}
+
+/// Provides standard error.
+interface stderr {
+  use wasi:io/streams@0.2.6.{output-stream};
+  /// Opens an output stream for stderr.
+  get-stderr: func() -> output-stream;
+}
+
+/// Declares the command entry point.
+interface run {
+  /// Runs the command and reports success or failure.
+  run: func() -> result;
+}

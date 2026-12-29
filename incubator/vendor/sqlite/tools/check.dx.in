@@ -1,0 +1,318 @@
+(import incoming :as db)
+(import wit-type :as t)
+(import std/array)
+(import std/bool)
+(import std/equal)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/utf8)
+
+(fn/private report [(label text/T)] unit/T
+  (let/* [
+    (out (db/stderr--get-stderr))
+    (bytes (match (utf8/encode (text/format label "\n")) ((Ok bytes) bytes) (_ (trap))))]
+    (do
+      (match (db/streams--output-stream--blocking-write-and-flush out bytes)
+        ((Ok _) ())
+        ((Err (case-last-operation-failed e)) (t/drop--error e))
+        (_ ()))
+      (t/drop--output-stream out))))
+
+(fn/private check [(label text/T) (holds bool/T)] unit/T
+  (if holds () (do (report label) (trap))))
+
+(fn/private (must A) [(answer (result/T A t/record--error))] A
+  (match answer
+    ((Ok value) value)
+    ((Err e) (do (report (text/format (get e extended) " " (get e message))) (trap)))))
+
+(fn/private (fails A) [(answer (result/T A t/record--error)) (code i32/T)] unit/T
+  (match answer
+    ((Err e)
+      (do
+        (check (text/format "Expected " code " and received " (get e code)) (= code (get e code)))
+        (check "Missing diagnostic" (> (text/code-unit-length (get e message)) 0))))
+    (_ (do (report (text/format "Missing SQLite error " code)) (trap)))))
+
+(fn/private row [(s t/resource--statement)] unit/T
+  (check "Expected a row" (match (must (db/database--statement--step s)) ((case-row) true) (_ false))))
+
+(fn/private done [(s t/resource--statement)] unit/T
+  (check "Expected completion" (match (must (db/database--statement--step s)) ((case-done) true) (_ false))))
+
+(fn/private column [(s t/resource--statement) (index i32/T)] t/variant--value
+  (must (db/database--statement--column s index)))
+
+(fn/private metadata [(c t/resource--connection)] unit/T
+  (let/* [
+    (query "SELECT :who AS 名, :who, ?4, ?")
+    (s (must (db/database--connection--prepare c query)))]
+    (do
+      (check "Parameter slots" (= 5 (must (db/database--statement--parameter-count s))))
+      (check "Named slot" (match (must (db/database--statement--parameter-index s ":who")) ((Some 1) true) (_ false)))
+      (check "Prefix required" (option/is-none (must (db/database--statement--parameter-index s "who"))))
+      (check "Gap" (option/is-none (must (db/database--statement--parameter-name s 3))))
+      (check "Numbered slot" (match (must (db/database--statement--parameter-name s 4)) ((Some "?4") true) (_ false)))
+      (check "Anonymous slot" (option/is-none (must (db/database--statement--parameter-name s 5))))
+      (fails (db/database--statement--parameter-name s 0) 25)
+      (fails (db/database--statement--bind-named s ":absent" (variant _ case-null)) 25)
+      (fails (db/database--statement--bind s -1 (variant _ case-null)) 25)
+      (fails (db/database--statement--bind s 6 (variant _ case-null)) 25)
+      (must (db/database--statement--bind-named s ":who" (variant _ case-text "O'Brien")))
+      (check "Original SQL" (text/= query (must (db/database--statement--sql s))))
+      (check "Expanded SQL" (text/contains (must (db/database--statement--expanded-sql s)) "'O''Brien'"))
+      (check "Read only" (must (db/database--statement--read-only s)))
+      (check "Columns before step" (= 4 (must (db/database--statement--column-count s))))
+      (check "No data before step" (= 0 (must (db/database--statement--data-count s))))
+      (check "Column name" (text/= "名" (must (db/database--statement--column-name s 0))))
+      (check "Expression type" (option/is-none (must (db/database--statement--column-decltype s 0))))
+      (fails (db/database--statement--column-name s 4) 25)
+      (fails (db/database--statement--column s 0) 25)
+      (row s)
+      (fails (db/database--connection--close c) 5)
+      (check "Busy" (must (db/database--statement--busy s)))
+      (check "Row width" (= 4 (must (db/database--statement--data-count s))))
+      (check "Shared binding" (match (column s 1) ((case-text "O'Brien") true) (_ false)))
+      (check "Unused parameter" (match (column s 2) ((case-null) true) (_ false)))
+      (fails (db/database--statement--column-type s -1) 25)
+      (fails (db/database--statement--bind s 1 (variant _ case-null)) 21)
+      (done s)
+      (check "Finished" (bool/= false (must (db/database--statement--busy s))))
+      (check "Count runs" (= 1 (must (db/database--statement--status s (variant _ case-run) true))))
+      (check "Cleared counter" (= 0 (must (db/database--statement--status s (variant _ case-run) false))))
+      (fails (db/database--statement--column s 0) 25)
+      (must (db/database--statement--reset s))
+      (must (db/database--statement--clear-bindings s))
+      (row s)
+      (check "Cleared binding" (match (column s 0) ((case-null) true) (_ false)))
+      (must (db/database--statement--finalize s))
+      (fails (db/database--statement--step s) 21)
+      (fails (db/database--statement--finalize s) 21)
+      (t/drop--statement s))))
+
+(fn/private storage [(c t/resource--connection)] unit/T
+  (let/* [
+    (s (must (db/database--connection--prepare c "SELECT ?,?,?,?,?,?,?,?,CAST(X'80' AS TEXT)")))
+    (min (i64/literal "-9223372036854775808"))
+    (max (i64/literal "9223372036854775807"))
+    (real (f64/literal -0.125))
+    (text "naïve🍋\u0000é")
+    (bytes (byte-array/literal 0 128 255 0))]
+    (do
+      (must (db/database--statement--bind s 1 (variant _ case-integer min)))
+      (must (db/database--statement--bind s 2 (variant _ case-integer max)))
+      (must (db/database--statement--bind s 3 (variant _ case-real real)))
+      (must (db/database--statement--bind s 4 (variant _ case-text text)))
+      (must (db/database--statement--bind s 5 (variant _ case-blob bytes)))
+      (must (db/database--statement--bind s 6 (variant _ case-text "")))
+      (must (db/database--statement--bind s 7 (variant _ case-blob (byte-array/literal))))
+      (must (db/database--statement--bind s 8 (variant _ case-null)))
+      (row s)
+      (check "Integer type" (match (must (db/database--statement--column-type s 0)) ((case-integer) true) (_ false)))
+      (check "Real type" (match (must (db/database--statement--column-type s 2)) ((case-real) true) (_ false)))
+      (check "Text type" (match (must (db/database--statement--column-type s 3)) ((case-text) true) (_ false)))
+      (check "Blob type" (match (must (db/database--statement--column-type s 4)) ((case-blob) true) (_ false)))
+      (check "Null type" (match (must (db/database--statement--column-type s 7)) ((case-null) true) (_ false)))
+      (check "Minimum" (match (column s 0) ((case-integer n) (i64/= n min)) (_ false)))
+      (check "Maximum" (match (column s 1) ((case-integer n) (i64/= n max)) (_ false)))
+      (check "Double" (match (column s 2) ((case-real n) (f64/= n real)) (_ false)))
+      (check "Embedded NUL" (match (column s 3) ((case-text v) (text/= v text)) (_ false)))
+      (check "Blob" (match (column s 4) ((case-blob v) (equal/same v bytes)) (_ false)))
+      (check "Empty text" (match (column s 5) ((case-text "") true) (_ false)))
+      (check "Empty blob" (match (column s 6) ((case-blob v) (= 0 (byte-array/length v))) (_ false)))
+      (check "Explicit null" (match (column s 7) ((case-null) true) (_ false)))
+      (fails (db/database--statement--column s 8) 20)
+      (done s)
+      (t/drop--statement s))))
+
+(fn/private resets [(c t/resource--connection)] unit/T
+  (let/* [
+    (_ (must (db/database--connection--exec c "CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);INSERT INTO t VALUES(1,'old')")))
+    (s (must (db/database--connection--prepare c "INSERT INTO t VALUES(?1,?2)")))]
+    (do
+      (must (db/database--statement--bind s 1 (variant _ case-integer (i64/from-i32 1))))
+      (must (db/database--statement--bind s 2 (variant _ case-text "new")))
+      (fails (db/database--statement--step s) 19)
+      (check "Primary constraint" (= 19 (must (db/database--connection--error-code c))))
+      (check "Extended primary key" (= 1555 (must (db/database--connection--extended-error-code c))))
+      (check "Constraint message" (text/contains (must (db/database--connection--error-message c)) "t.k"))
+      (must (db/database--connection--exec c "DELETE FROM t"))
+      (fails (db/database--statement--reset s) 19)
+      (done s)
+      (must (db/database--statement--reset s))
+      (fails (db/database--statement--step s) 19)
+      (fails (db/database--statement--finalize s) 19)
+      (t/drop--statement s)
+      (let verify (must (db/database--connection--prepare c "SELECT k,v FROM t"))
+        (do
+          (check "Declared type" (match (must (db/database--statement--column-decltype verify 1))
+            ((Some "TEXT") true) (_ false)))
+          (row verify)
+          (check "Key retained" (match (column verify 0) ((case-integer k) (i64/= k (i64/from-i32 1))) (_ false)))
+          (check "Text retained" (match (column verify 1) ((case-text "new") true) (_ false)))
+          (done verify)
+          (t/drop--statement verify))))))
+
+(fn/private blobs [(c t/resource--connection)] unit/T
+  (let/* [
+    (one (i64/from-i32 1))
+    (two (i64/from-i32 2))
+    (_ (must (db/database--connection--exec c "CREATE TABLE payload(b BLOB)")))
+    (s (must (db/database--connection--prepare c "INSERT INTO payload VALUES(?),(X'00FF')")))
+    (_ (must (db/database--statement--bind-zeroblob s 1 (i64/from-i32 65539))))
+    (_ (done s))
+    (_ (t/drop--statement s))
+    (b (must (db/database--connection--blob-open c "main" "payload" "b" one true)))
+    (bytes (byte-array/literal 128 0 255 127))]
+    (do
+      (fails (db/database--connection--close c) 5)
+      (check "Blob size" (= 65539 (must (db/database--blob-handle--bytes b))))
+      (must (db/database--blob-handle--write b 65535 bytes))
+      (check "Blob slice" (equal/same bytes (must (db/database--blob-handle--read b 65535 4))))
+      (check "Empty at end" (= 0 (byte-array/length (must (db/database--blob-handle--read b 65539 0)))))
+      (fails (db/database--blob-handle--read b 65536 4) 1)
+      (fails (db/database--blob-handle--read b 0 -1) 1)
+      (fails (db/database--blob-handle--write b 65536 bytes) 1)
+      (must (db/database--blob-handle--reopen b two))
+      (check "New size" (= 2 (must (db/database--blob-handle--bytes b))))
+      (check "New row" (equal/same (byte-array/literal 0 255) (must (db/database--blob-handle--read b 0 2))))
+      (must (db/database--blob-handle--close b))
+      (fails (db/database--blob-handle--read b 0 0) 21)
+      (t/drop--blob-handle b)
+      (let read (must (db/database--connection--blob-open c "main" "payload" "b" one false))
+        (do
+          (check "Stored slice" (equal/same bytes (must (db/database--blob-handle--read read 65535 4))))
+          (fails (db/database--blob-handle--write read 0 bytes) 8)
+          (must (db/database--connection--exec c "UPDATE payload SET b=X'01' WHERE rowid=1"))
+          (fails (db/database--blob-handle--read read 0 1) 4)
+          (t/drop--blob-handle read))))))
+
+(fn/private state [(c t/resource--connection)] unit/T
+  (let/* [
+    (saved (must (db/database--connection--limit c (variant _ case-variable-number) 4)))
+    (wide (i64/literal "4294967297"))]
+    (do
+      (check "Read limit" (= 4 (must (db/database--connection--limit c (variant _ case-variable-number) -1))))
+      (fails (db/database--connection--prepare c "SELECT ?5") 1)
+      (check "Restore limit" (= 4 (must (db/database--connection--limit c (variant _ case-variable-number) saved))))
+      (fails (db/database--connection--prepare c "SELECT 1;SELECT 2") 21)
+      (fails (db/database--connection--prepare c "-- empty") 21)
+      (fails (db/database--connection--exec c "SELECT 1\u0000;SELECT 2") 21)
+      (check "Unknown schema" (option/is-none (must (db/database--connection--read-only c "missing"))))
+      (check "Unknown file" (option/is-none (must (db/database--connection--filename c "missing"))))
+      (check "Autocommit" (must (db/database--connection--autocommit c)))
+      (must (db/database--connection--exec c "BEGIN IMMEDIATE;CREATE TABLE n(x);INSERT INTO n VALUES(1),(2)"))
+      (check "In transaction" (bool/= false (must (db/database--connection--autocommit c))))
+      (check "Write" (match (must (db/database--connection--txn-state c "main")) ((case-write) true) (_ false)))
+      (check "Last changes" (i64/= (i64/from-i32 2) (must (db/database--connection--changes c))))
+      (must (db/database--connection--exec c "INSERT INTO n VALUES(3)"))
+      (check "Total changes" (i64/= (i64/from-i32 3) (must (db/database--connection--total-changes c))))
+      (check "Last row" (i64/= (i64/from-i32 3) (must (db/database--connection--last-insert-rowid c))))
+      (must (db/database--connection--set-last-insert-rowid c wide))
+      (check "Wide rowid" (i64/= wide (must (db/database--connection--last-insert-rowid c))))
+      (must (db/database--connection--exec c "ROLLBACK"))
+      (check "Rolled back" (match (must (db/database--connection--txn-state c "main")) ((case-none) true) (_ false)))
+      (check "Unknown transaction" (match (must (db/database--connection--txn-state c "absent"))
+        ((case-unknown) true) (_ false)))
+      (fails (db/database--connection--prepare c "SELECT * FROM n") 1))))
+
+(fn/private lifetime [] unit/T
+  (let/* [
+    (c (must (db/database--open ":memory:" (variant _ case-create))))
+    (_ (must (db/database--connection--exec c "CREATE TABLE t(b);INSERT INTO t VALUES(X'FF')")))
+    (s (must (db/database--connection--prepare c "SELECT b FROM t")))
+    (b (must (db/database--connection--blob-open c "main" "t" "b" (i64/from-i32 1) false)))
+    (other (must (db/database--connection--prepare c "SELECT 'other'")))]
+    (do
+      (t/drop--connection c)
+      (row s)
+      (row other)
+      (check "Independent cursors" (match (column other 0) ((case-text "other") true) (_ false)))
+      (t/drop--statement other)
+      (check "Retained statement" (match (column s 0) ((case-blob v) (equal/same (byte-array/literal 255) v)) (_ false)))
+      (t/drop--statement s)
+      (check "Retained blob" (equal/same (byte-array/literal 255) (must (db/database--blob-handle--read b 0 1))))
+      (t/drop--blob-handle b))))
+
+(fn/private files [(path text/T)] unit/T
+  (let/* [
+    (_ (fails (db/database--open path (variant _ case-read-write)) 14))
+    (c (must (db/database--open path (variant _ case-create))))
+    (_ (must (db/database--connection--exec c "PRAGMA journal_mode=WAL;CREATE TABLE x(i INTEGER PRIMARY KEY)")))
+    (other (must (db/database--open path (variant _ case-read-write))))]
+    (do
+      (check "Filename" (match (must (db/database--connection--filename c "main"))
+        ((Some name) (text/ends-with name path)) (_ false)))
+      (must (db/database--connection--busy-timeout other 1))
+      (must (db/database--connection--exec c "BEGIN IMMEDIATE;INSERT INTO x VALUES(1)"))
+      (fails (db/database--connection--exec other "INSERT INTO x VALUES(2)") 5)
+      (must (db/database--connection--exec c "COMMIT"))
+      (must (db/database--connection--exec other "INSERT INTO x VALUES(2)"))
+      (match (db/database--connection--exec c "INSERT INTO x VALUES(1)")
+        ((Err e)
+          (do
+            (must (db/database--connection--exec c "SELECT 1"))
+            (check "Retained error" (and (= 19 (get e code)) (= 1555 (get e extended))
+              (text/contains (get e message) "x.i")))))
+        (_ (trap)))
+      (t/drop--connection other)
+      (let status (must (db/database--connection--wal-checkpoint c "main" (variant _ case-full)))
+        (check "Checkpoint" (and (> (get status log) 0) (= (get status log) (get status checkpointed)))))
+      (t/drop--connection c)
+      (let r (must (db/database--open path (variant _ case-read-only)))
+        (do
+          (check "Read only" (match (must (db/database--connection--read-only r "main")) ((Some true) true) (_ false)))
+          (fails (db/database--connection--exec r "DELETE FROM x") 8)
+          (t/drop--connection r))))))
+
+(fn/private trap-with-owners [(path text/T)] unit/T
+  (let c (must (db/database--open path (variant _ case-read-write)))
+    (do
+      (must (db/database--connection--exec c "BEGIN IMMEDIATE;INSERT INTO x VALUES(3)"))
+      (row (must (db/database--connection--prepare c "SELECT i FROM x")))
+      (report "Open transaction")
+      (trap))))
+
+(fn/private recovered [(path text/T)] unit/T
+  (let/* [
+    (c (must (db/database--open path (variant _ case-read-write))))
+    (s (must (db/database--connection--prepare c "SELECT sum(i) FROM x")))]
+    (do
+      (row s)
+      (check "Committed rows" (match (column s 0) ((case-integer total) (i64/= total (i64/from-i32 3))) (_ false)))
+      (t/drop--statement s)
+      (must (db/database--connection--exec c "BEGIN IMMEDIATE;ROLLBACK"))
+      (t/drop--connection c))))
+
+(fn/private library [] unit/T
+  (do
+    (check "Version" (> (text/code-unit-length (db/database--version)) 0))
+    (check "Version number" (>= (db/database--version-number) 3037000))
+    (check "Source ID" (> (text/code-unit-length (db/database--source-id)) 0))
+    (check "Thread mode" (>= (db/database--threadsafe) 0))
+    (check "Error name" (> (text/code-unit-length (db/database--error-string 19)) 0))
+    (check "Complete" (must (db/database--complete "SELECT 1;")))
+    (check "Incomplete" (bool/= false (must (db/database--complete "SELECT 1"))))
+    (fails (db/database--open "db\u0000suffix" (variant _ case-create)) 21)))
+
+(fn/private verify [] unit/T
+  (let c (must (db/database--open ":memory:" (variant _ case-create)))
+    (do
+      (state c)
+      (metadata c)
+      (storage c)
+      (resets c)
+      (blobs c)
+      (lifetime)
+      (must (db/database--connection--close c))
+      (fails (db/database--connection--changes c) 21)
+      (t/drop--connection c))))
+
+; Exercises the native database interface.
+(fn run--run [] (result/T unit/T unit/T)
+  (match (db/environment--get-arguments)
+    ((:array _ "verify" path) (do (library) (verify) (files path) (variant _ Ok ())))
+    ((:array _ "trap" path) (do (trap-with-owners path) (raise ())))
+    ((:array _ "recover" path) (do (recovered path) (variant _ Ok ())))
+    (_ (raise ()))))
