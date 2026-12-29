@@ -242,15 +242,82 @@
       ((Err {line 2 column 3 kind (Indentation)}) true)
       (_ false))))
 
-(test "a line break cannot replace a separator or divide a key or scalar"
+(test "quoted values fold breaks and preserve one line feed per empty line"
+  (and
+    (string-is " a  \t\r\n  b\t\r \t \n\n c  " " a b\n\nc  ")
+    (string-is "\n\tword\n" " word ")
+    (reads "'a''s  \t\r\n b\\\r\r\n\t # c'" "\"a's b\\\\\\n# c\"")
+    (reads "'\n\n'" "\"\\n\"")))
+
+(test "double quotes distinguish escapes from whitespace around a break"
+  (and
+    (string-is "a  \\\n  b" "a  b")
+    (string-is "a\\\r\n   \r \nb" "a\n\nb")
+    (string-is "a\\t\\  \t\n b" "a\t  b")
+    (string-is "a\\\\\r\nb" "a\\ b")
+    (string-is "a\\\nb\\\nc" "abc")
+    (string-is "a\\\n\\U0001f34b\n\\uD83D\\uDE42" "a🍋 🙂")))
+
+(test "quoted values continue inside flow collections and return to their siblings"
+  (reads
+    "list: ['a\n b', {x: \"c\n  d\", y: 'e\n  # f'}]\nnext: 3"
+    "{\"list\":[\"a b\",{\"x\":\"c d\",\"y\":\"e # f\"}],\"next\":3}"))
+
+(test "block values use the surrounding key or dash as their indentation baseline"
+  (and
+    (reads "a:\n    'x\n y'\nb: 2" "{\"a\":\"x y\",\"b\":2}")
+    (reads "- key: \"a\n   \tb\"\n- 'c\n d'" "[{\"key\":\"a b\"},\"c d\"]")
+    (reads "k: 'a\n ---\n ...\n b' # comment" "{\"k\":\"a --- ... b\"}")))
+
+(test "quoted values cannot continue through a root document boundary"
+  (and
+    (rejects "\"a\\\n---\nend\"")
+    (rejects "'a\n... # end\nb'")
+    (reads "'a\n---b\n...c'" "\"a ---b ...c\"")))
+
+(test "implicit keys stay on one physical line"
+  (and
+    (rejects "'a\n b': 1")
+    (rejects "- \"a\\\n b\": 1")
+    (rejects "x: 1\n'a\n b': 2")
+    (rejects "{'a\n b': 2}")
+    (rejects "{\"a\\\n b\": 2}")))
+
+(test "continuations report the failing physical line and UTF-16 column"
+  (and
+    (match (config/read "- key: 'a\n  b'") ((Err {line 2 column 3 kind (Indentation)}) true) (_ false))
+    (match (config/read "a: [\"x\\\n\tb\"]") ((Err {line 2 column 1 kind (Indentation)}) true) (_ false))
+    (match (config/read "\"a\n\n 🍋\\xZ\"") ((Err {line 3 column 6 kind (Syntax)}) true) (_ false))
+    (match (config/read "'a\n 🍋") ((Err {line 2 column 4 kind (Syntax)}) true) (_ false))
+    (rejects "a: 'x\n\nb: 2")
+    (rejects "a: \"x\n b\"#comment")
+    (rejects "a: \"x\n \u0001\"")))
+
+(test "bad Unicode escapes at the start of a continuation report the backslash"
+  (and
+    (match (config/read "\"a\n\\uD800\"") ((Err {line 2 column 1 kind (Syntax)}) true) (_ false))
+    (match (config/read "\"\\\r\n\\U00110000\"") ((Err {line 2 column 1 kind (Syntax)}) true) (_ false))
+    (rejects "\"a\n\\uD800\\u1234\"")
+    (rejects "\"a\n\\uDFFF\"")))
+
+(test "even blank continuations require spaces before any tab used as separation"
+  (and
+    (reads "- x: 'a\n \n   \t\n   b'" "[{\"x\":\"a\\n\\nb\"}]")
+    (match (config/read "- x: 'a\n  \t\n   b'") ((Err {line 2 column 3 kind (Indentation)}) true) (_ false))))
+
+(test "many physical lines and empty breaks fit in one scalar"
+  (and
+    (string-is (text/repeat "x\\\n" 4096) (text/repeat "x" 4096))
+    (string-is (text/format "x\n" (text/repeat "\n" 4096) "y")
+      (text/format "x" (text/repeat "\n" 4096) "y"))))
+
+(test "a line break cannot replace a separator or divide a key or plain scalar"
   (and
     (rejects "[a\n b]")
     (rejects "[a,\n ,b]")
     (rejects "{a: 1\n b: 2}")
     (rejects "{a:\n }")
     (rejects "{a\n : b}")
-    (rejects "['a\n b']")
-    (rejects "[\"a\n b\"]")
     (rejects "[a,\n b}")))
 
 (test "comments in flow collections need separation and cannot hide invalid input"
