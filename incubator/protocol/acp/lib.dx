@@ -1,2 +1,2 @@
-; Provides ACP session lists, title updates, prompt turns and permission replies.
-(library "acp" (expose turn listing metadata permission))
+; Provides ACP session setup, lists, title updates, prompt turns and permission replies.
+(library "acp" (expose turn listing metadata permission session))

@@ -5,6 +5,42 @@ It represents prompts, updates, cancellation and completion as dX values.
 The client and the agent can use the same records.
 The caller manages initialization, sessions, capabilities, transport, permission checks and the lifetime of pending requests.
 
+## Open or reconnect to a session
+
+Use `session` for the core [session setup requests](https://agentclientprotocol.com/protocol/v1/session-setup).
+The client chooses a request only after checking the agent's capabilities.
+Call `open` to start a new session.
+For an existing session, call `load` to receive its history or `resume` to reconnect without replay.
+Call `close` to end the active session.
+
+```dx
+(import session)
+(import std/array)
+(import std/json)
+(import std/jsonrpc :as rpc)
+(import std/text)
+
+(test "receive a load request with an explicit server list"
+  (let request (session/load (variant _ String "client-7")
+    (new session/Load "example" "/work" (array/literal json/T)))
+    (and (text/= (get request method) "session/load")
+      (match (get request params)
+        ((Some (Named fields))
+          (match ((json/decode session/Load) (variant _ Object fields))
+            ((Ok {sessionId "example" cwd "/work" mcpServers (:array)}) true)
+            (_ false)))
+        (_ false)))))
+```
+
+Decode `session/new`, `session/load` and `session/resume` with `session/Open`, `session/Load` and `session/Resume` respectively.
+Decode `session/close` with `turn/Session`.
+Only `Resume` accepts a missing `mcpServers` array and reads it as empty.
+A present value must be an array for all three setup requests.
+
+The records keep server entries in order as JSON values.
+Check that `cwd` is an allowed absolute path and validate the server definitions before using them.
+Keep the original parameters if you need other fields such as `additionalDirectories` or `configOptions`.
+
 ## Send and receive a prompt
 
 The request builder keeps the client's JSON-RPC identifier.

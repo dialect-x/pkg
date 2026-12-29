@@ -1,0 +1,64 @@
+; @module
+; Encodes the core ACP v1 session requests.
+; The caller negotiates capabilities and checks working directories and MCP server definitions.
+
+(import turn)
+(import std/array)
+(import std/json)
+(import std/jsonrpc)
+(import std/result)
+(import std/text)
+
+; Opens a session in a working directory with an explicit list of MCP servers.
+(struct Open
+  [(cwd text/T) (mcpServers (array/T json/T))]
+  :derive [json/Encode json/Decode])
+
+; Identifies a session to load with history replay.
+(struct Load
+  [(sessionId text/T) (cwd text/T) (mcpServers (array/T json/T))]
+  :derive [json/Encode json/Decode])
+
+; Identifies a session to resume without replaying its history.
+; Decodes a missing server list as an empty array.
+(struct Resume
+  [(sessionId text/T) (cwd text/T)
+    (mcpServers (array/T json/T) :default (array/literal _))]
+  :derive [json/Encode])
+
+(fn/private decode-resume [(v json/T)] (result/T Resume json/DecodeError)
+  (variant _ Ok
+    (new Resume
+      (try/result (json/decode-field v "sessionId" json/decode-text))
+      (try/result (json/decode-field v "cwd" json/decode-text))
+      (try/result
+        (json/decode-field-or-else v "mcpServers"
+          (json/decode-array (lambda [s] (variant _ Ok s)))
+          (lambda [] (array/literal _)))))))
+
+(impl json/Decode Resume (decode decode-resume))
+
+; All four callers pass records that encode as objects.
+(fn/private (build (T json/Encode))
+  [(id jsonrpc/Id) (method text/T) (body T)] jsonrpc/Request
+  (match (json/of body)
+    ((Object fields)
+      (new jsonrpc/Request
+        {id id method method params (variant _ Named fields)}))
+    (_ (trap))))
+
+; Builds a request to open a new session.
+(fn open [(id jsonrpc/Id) (body Open)] jsonrpc/Request
+  (build id "session/new" body))
+
+; Requests the session and its history.
+(fn load [(id jsonrpc/Id) (body Load)] jsonrpc/Request
+  (build id "session/load" body))
+
+; Requests an existing session without history replay.
+(fn resume [(id jsonrpc/Id) (body Resume)] jsonrpc/Request
+  (build id "session/resume" body))
+
+; Builds a request to close a session.
+(fn close [(id jsonrpc/Id) (sid text/T)] jsonrpc/Request
+  (build id "session/close" (new turn/Session sid)))
