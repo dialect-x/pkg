@@ -24,6 +24,12 @@ static const char *optional_name(const char *value) {
   return value ? out(value) : "default";
 }
 
+// Both outputs borrow the input until the generated wrapper copies them.
+static void parts(const char **path, const char *value, const char **name) {
+  *path = strcmp(value, "absent") ? value : NULL;
+  if (strcmp(value, "untouched")) *name = out(value);
+}
+
 // A library can expose both a function and a function-like macro of the same name.
 #define out(value) "macro"
 #include "path.h"

@@ -24,19 +24,36 @@
       (> (get statements item-1) 0)
       (= (get statements item-2) 0))))
 
+; Read the first result after a second SQLite call invalidates the borrowed C pointers.
+(fn check-metadata [(db t/resource--connection)] bool/T
+  (let/* [
+    (typed (incoming/api--table-column-metadata db (variant _ None) "t" "x"))
+    (untyped (incoming/api--table-column-metadata db (variant _ Some "main") "t" "y"))]
+    (and
+      (match typed
+        ({item-0 0 item-1 (Some "TEXT") item-2 (Some "NOCASE") item-3 1 item-4 0 item-5 0} true)
+        (_ false))
+      (match untyped
+        ({item-0 0 item-1 (None) item-2 (Some "BINARY") item-3 0 item-4 0 item-5 0} true)
+        (_ false)))))
+
 (fn statement [(db t/resource--connection) (query text/T)] bool/T
   (match (incoming/database--prepare-first db query)
     ((Ok (Some first))
-      (let valid (match (incoming/database--prepare-first db "CREATE TABLE t(x)")
+      (let valid (match (incoming/database--prepare-first db "CREATE TABLE t(x TEXT COLLATE NOCASE NOT NULL, y)")
         ((Ok (Some second))
           (let/* [
             (min (i64/literal "-9223372036854775808"))
             (max (i64/literal "9223372036854775807"))
             (saved (incoming/api--sql first))
-            (flags (and (= (incoming/api--stmt-readonly first) 1) (= (incoming/api--stmt-readonly second) 0)))
+            (flags (and
+              (= (incoming/api--stmt-readonly first) 1)
+              (= (incoming/api--stmt-readonly second) 0)
+              (= (incoming/api--step second) 101)))
             (_ (t/drop--stmt second))]
             (and flags
               (check-counters db)
+              (check-metadata db)
               (= (incoming/api--column-count first) 6)
               (match (incoming/api--column-name first 0) ((Some "☀") true) (_ false))
               (= (incoming/api--bind-parameter-count first) 5)

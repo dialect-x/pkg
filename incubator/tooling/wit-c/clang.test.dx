@@ -128,7 +128,28 @@
       ((Ok wit) (text/contains wit "%read: func() -> tuple<u8, s32>;"))
       (_ false))))
 
-(test "Clang requires each output to point to a single writable scalar"
+(test "borrowed string outputs consume nullability choices in native parameter order"
+  (let/* [
+    (params (array/literal text/T "const char **" "const char *" "const char * *" "int *"))
+    (slots (array/literal i32/T 0 2 3))]
+    (and
+      (match (with-outputs "int" params slots :selection "read=option<string>,string,string")
+        ((Ok wit)
+          (text/contains wit "%read: func(a0: string) -> tuple<s32, option<string>, string, s32>;"))
+        (_ false))
+      (result/is-err (with-outputs "int" params slots :selection "read=string,string"))
+      (result/is-err (with-outputs "int" params slots :selection "read=string,string,list<u8>"))
+      (result/is-err (with-outputs "void" (array/literal text/T "const char **") (array/literal i32/T 0))))))
+
+(test "Clang rejects writable string data, read-only slots and indirect inputs"
+  (let slot (array/literal i32/T 0)
+    (and
+      (array/all (array/literal text/T "char **" "char * *" "const char *const *" "const char ***")
+        (lambda [t]
+          (result/is-err (with-outputs "void" (array/literal text/T t) slot :selection "read=string"))))
+      (rejected (function "read" "void" (array/literal text/T "const char **")) "read=string" "Unsupported C type"))))
+
+(test "Clang requires each scalar output to point to a single writable value"
   (array/all (array/literal text/T "int" "int **" "int * *" "const int *" "const char *" "void *" "api_row *")
     (lambda [t]
       (result/is-err (with-outputs "void" (array/literal text/T t) (array/literal i32/T 0))))))
