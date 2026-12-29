@@ -58,6 +58,33 @@ Each match is the original row without its LF delimiter.
 Tabs, trailing spaces and any CR remain in the row.
 The caller controls how to display this text.
 
+## Offer distinct choices
+
+Use `completion/choices` for names or arguments that share a literal prefix.
+It keeps the first appearance of each match, including names with spaces.
+The optional `accept` predicate filters matches before they count against the limit.
+For example, one client can display a filename with spaces and another can allow only a single word.
+
+```dx
+(import completion)
+(import std/array)
+(import std/text)
+
+(test "choose one word without changing the offered names"
+  (let names (array/literal _ "café notes" "café" "café")
+    (and
+      (match (completion/choices names "ca" 1)
+        ((None) true) (_ false))
+      (match (completion/choices names "ca" 1 :accept (lambda [s] (! (text/contains s " "))))
+        ((Some (:array "café")) true) (_ false)))))
+```
+
+`Some` holds the entire list, which can be empty.
+A negative limit or a distinct match over the limit returns `None`.
+In that case leave the input unchanged.
+A partial list could make a prefix look unique.
+The caller decides which values can be inserted and how to quote them.
+
 ```dx
 (import completion)
 (import std/array)

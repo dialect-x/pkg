@@ -2,6 +2,7 @@
 (import std/array)
 (import std/equal)
 (import std/text)
+(import std/vector)
 
 (test "commands retain source order, case and repeated entries"
   (equal/same
@@ -62,3 +63,42 @@
       (array/literal text/T "/📦one first" "/📦二\tsecond"))
     (= 0 (array/length (completion/rows "  /help\n/x see /help\n//help\n/helpful" "/HELP")))
     (= 0 (array/length (completion/rows "  /help\n/x see /help\n//help" "/help")))))
+
+(test "choices match a literal prefix once per value in encounter order"
+  (match (completion/choices (array/literal _ "ab" "ac" "ab" "AB" "a") "a" 3)
+    ((Some (:array "ab" "ac" "a")) true)
+    (_ false)))
+
+(test "choices preserve spaces, non-ASCII names and empty values"
+  (let files (array/literal _ "" "café notes" "café noir" "📄/one" "café new" "")
+    (and
+      (match (completion/choices files "café n" 3)
+        ((Some (:array "café notes" "café noir" "café new")) true)
+        (_ false))
+      (match (completion/choices files "📄" 1) ((Some (:array "📄/one")) true) (_ false))
+      (match (completion/choices files "" 5)
+        ((Some (:array "" "café notes" "café noir" "📄/one" "café new")) true)
+        (_ false)))))
+
+(test "no matches and invalid or exceeded bounds are distinct"
+  (let names (array/literal _ "run" "run" "runner")
+    (and
+      (match (completion/choices names "none" 0) ((Some (:array)) true) (_ false))
+      (match (completion/choices names "run" 0) ((None) true) (_ false))
+      (match (completion/choices names "run" 1) ((None) true) (_ false))
+      (match (completion/choices names "none" -1) ((None) true) (_ false)))))
+
+(test "a caller can exclude candidates before counting distinct matches"
+  (let names (array/literal _ "a b" "ab" "ab" "ABC")
+    (and
+      (match (completion/choices names "a" 1) ((None) true) (_ false))
+      (match (completion/choices names "a" 1 :accept (lambda [s] (! (text/contains s " "))))
+        ((Some (:array "ab")) true)
+        (_ false)))))
+
+(test "the first excess choice stops the scan"
+  (let visits ((vector/create text/T))
+    (match (completion/choices (array/literal _ "ignore" "ax" "ay" "az") "a" 1
+      :accept (lambda [s] (do (vector/push visits s) true)))
+      ((None) (equal/same (array/of-vector visits) (array/literal _ "ax" "ay")))
+      (_ false))))

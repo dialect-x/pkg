@@ -2,7 +2,10 @@
 ; Finds slash command names in line-oriented help text.
 
 (import std/array)
+(import std/option)
+(import std/set)
 (import std/text)
+(import std/vector)
 
 (fn/private slash [(s text/T)] bool/T
   (and (text/starts-with s "/") (! (text/starts-with s "//"))))
@@ -35,3 +38,23 @@
 ; A double slash escapes the row or prefix.
 (fn rows [(menu text/T) (prefix text/T)] (array/T text/T)
   (matching menu prefix (lambda [row] row)))
+
+(fn/private eligible [(accept (option/T (-> text/T bool/T))) (s text/T)] bool/T
+  (match accept ((Some test) (apply test s)) ((None) true)))
+
+; Returns distinct choices in order of first appearance. Match a literal
+; case-sensitive prefix and apply the caller's eligibility rule before counting.
+; None means a negative limit or too many choices. Stop at the first excess
+; choice so callers never complete a word from a truncated list.
+(fn choices [(values (array/T text/T)) (prefix text/T) (limit i32/T)
+  (accept (option/T (-> text/T bool/T)) :optional)] (option/T (array/T text/T))
+  (let/* [
+    (seen ((set/create text/T)))
+    (found ((vector/create text/T)))]
+    (if (and (>= limit 0)
+      (array/all values (lambda [s]
+        (if (and (text/starts-with s prefix) (eligible accept s) (set/insert seen s))
+          (if (> (set/size seen) limit) false (do (vector/push found s) true))
+          true))))
+      (variant _ Some (array/of-vector found))
+      (variant _ None))))
