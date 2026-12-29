@@ -153,6 +153,7 @@ The compiler checks that `sqlite3_libversion_number` and `sqlite3_threadsafe` re
 The [thread safety function](https://www.sqlite.org/c3ref/threadsafe.html) reports the library's compile-time setting.
 
 Direct mode accepts Boolean, integer, floating-point, character and string parameters and at most one such return value.
+It also accepts byte lists as inputs.
 The whole-interface `--direct` mode requires an interface with no type declarations.
 
 For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function that should call C directly.
@@ -170,7 +171,20 @@ From dX, pass the same name pairs to `binding/header` as a map using `:direct`.
 Use each WIT function name exactly once and spell the C name as an ASCII identifier starting with a letter.
 The prefixes `wit_` and `wcb_` belong to the runtime and generator.
 The named function must have a visible declaration.
-Resource methods, byte lists, aggregates and `result` values still need typed callbacks.
+Resource methods, byte list results, other lists, aggregates and `result` values still need typed callbacks.
+
+Each direct `list<u8>` argument becomes a `const uint8_t *` and a `size_t` byte count in the same position.
+For example, `matches: func(data: list<u8>, offset: u32, part: list<u8>) -> bool` can call this [C function](tools/string-call.c) with `matches=matches`.
+
+```c
+bool matches(const uint8_t *data, size_t size, uint32_t offset, const uint8_t *part, size_t count);
+```
+
+The binding packs the bytes in temporary storage and borrows them for the call.
+The pointer is non-null even when the count is zero.
+Read only the declared bytes and copy them if they must survive the call.
+Embedded NUL and arbitrary non-UTF-8 bytes pass through unchanged.
+The [dX caller](tools/string-call.dx.in) supplies three arguments and the generated callback passes five to C.
 
 A direct `string` uses `const char *` in either direction.
 The binding copies the input to a NUL-terminated buffer for the call and traps on embedded NUL before invoking C.

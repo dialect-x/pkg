@@ -81,7 +81,7 @@ for input in surrogate 'too large'; do
   grep -Fq 'Invalid WIT character' "$input.err"
 done
 
-# Checks direct C strings through a real command with a handwritten sibling callback.
+# Checks direct C strings and byte lists in a command with handwritten sibling callbacks.
 mkdir -p strings/wit
 cd strings
 cp -R ../cli .
@@ -96,6 +96,7 @@ cat >wit/app.wit <<'WIT'
 package demo:strings@1.0.0;
 interface path {
   name: func(value: string) -> string;
+  matches: func(data: list<u8>, offset: u32, part: list<u8>) -> bool;
   length: func(value: string) -> u32;
   piece: func(mode: u8) -> result<string, list<u8>>;
 }
@@ -109,7 +110,7 @@ dx fmt --check lib.dx app.dx
 dx deps --wit --target app --write-adapters app >/dev/null
 dx build --target app -o strings.wasm
 wasm-tools component wit strings.wasm --json > strings.json
-dx run "$root/main.dx" demo:strings/path@1.0.0 path name=out < strings.json > path.h
+dx run "$root/main.dx" demo:strings/path@1.0.0 path name=out matches=matches < strings.json > path.h
 build_host "$root/tools/string-call.c" "$root/native/wit-command.c" -o example
 ./example strings.wasm success
 check_error() {
@@ -124,13 +125,18 @@ check_error null-text 'Invalid WIT string'
 check_error null-bytes 'Invalid WIT list'
 
 cat >wrong.c <<'C'
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 const char *out(char *);
+bool matches(const uint8_t *, size_t, uint32_t, uint8_t *, size_t);
 #include "path.h"
 static uint32_t path_length(wit_call *c, wit_string v) { (void)c; return (uint32_t)v.size; }
 C
 if "${CC:-cc}" -std=c11 -fsyntax-only -I. -I"$root/native" -isystem "$sdk/include" wrong.c 2>wrong.log; then
-  echo 'Unexpectedly accepted a mutable string parameter' >&2
+  echo 'Unexpectedly accepted mutable string and byte pointers' >&2
   exit 1
 fi
 grep -Fq 'Wrong signature for out' wrong.log
+grep -Fq 'Wrong signature for matches' wrong.log
 echo 'WIT C provider checks passed'

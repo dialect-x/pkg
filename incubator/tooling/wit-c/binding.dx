@@ -207,7 +207,10 @@
     (if direct
       ; Check the visible declaration before C can silently convert an argument or return value.
       (let/* [
-        (types (array/map params (lambda [arg] (native p (get arg item)))))
+        (types (array/map params (lambda [arg]
+          (match (get arg item)
+            ((Scalar "bytes" _) "const uint8_t *, size_t")
+            (_ (native p (get arg item)))))))
         (args (if (= (array/length types) 0) "void" (text/join types ", ")))]
         (text/format "_Static_assert(_Generic(&" symbol ", " (declaration p ok "(*)(") args
           "): 1, default: 0), \"Wrong signature for " symbol "\");\n"
@@ -236,7 +239,10 @@
       (let t (get part item)
         (text/format "  " (declaration p t (text/format "a" i)) " = " (read p t (text/format "&args[" i "]")) ";\n")))))
     (empty (= (array/length params) 0))
-    (actual (text/join (array/map-indexed params (lambda [i _] (text/format "a" i))) ", "))
+    (actual (text/join (array/map-indexed params (lambda [i part]
+      (match (get part item)
+        ((Scalar "bytes" _) :when direct (text/format "a" i ".data, a" i ".size"))
+        (_ (text/format "a" i))))) ", "))
     (start (if direct (text/format "(" callee ")(" actual)
       (text/format symbol "(c" (if empty "" ", ") actual)))
     (invoke (if fallible
@@ -288,12 +294,12 @@
       ((:or 95 (:range 48 57)) :when (> i 0) (c-name s (+ i 1)))
       (_ false))))
 
-(fn/private direct-type [(t def/Type)] (result/T def/Type text/T)
+(fn/private direct-type [(t def/Type) (input bool/T)] (result/T def/Type text/T)
   (match t
     ((Scalar "string" _) (variant _ Ok (variant _ Scalar "c_string" "const char *")))
-    ((Scalar "bytes" _) (raise "Direct C bindings require scalars or strings"))
+    ((Scalar "bytes" _) :when (! input) (raise "Byte list results require a typed C callback"))
     ((:or (Unit) (Scalar _ _)) (variant _ Ok t))
-    (_ (raise "Direct C bindings require scalars or strings"))))
+    (_ (raise "Direct C bindings require scalars, strings or byte list inputs"))))
 
 (fn/private bind [(p text/T) (f def/Function) (direct (map/T text/T text/T))] (result/T text/T text/T)
   (match (map/get direct (get f name))
@@ -305,8 +311,8 @@
         (_ (if (and (c-name target 0) (! (text/starts-with target "wcb_")) (! (text/starts-with target "wit_")))
           () (raise (text/format "Invalid direct C symbol " target))))
         (params (try/result (array/try-map (get f params) (lambda [arg]
-          (variant _ Ok (with arg {item (try/result (direct-type (get arg item)))}))))))
-        (ok (try/result (direct-type (get f ok))))]
+          (variant _ Ok (with arg {item (try/result (direct-type (get arg item) true))}))))))
+        (ok (try/result (direct-type (get f ok) false)))]
         (variant _ Ok (call p (with f {params params ok ok}) (variant _ Some target)))))))
 
 (fn/private emit [(api def/Interface) (direct (map/T text/T text/T)) (providers (map/T text/T text/T))]
@@ -354,7 +360,8 @@
         (raise "Unknown WIT function in direct C bindings")))))
 
 ; Binds every function to its prefixed C name in a header included before the generated file.
-; Accepts scalars and borrowed NUL-terminated UTF-8 strings or an empty return.
+; Accepts scalars, borrowed NUL-terminated UTF-8 strings and byte list inputs.
+; Expands each byte list into a read-only pointer followed by a size_t count.
 (fn direct-header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))

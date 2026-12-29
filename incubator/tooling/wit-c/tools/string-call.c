@@ -3,6 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Compares a byte sequence at a given offset without interpreting NUL or high bytes.
+static bool matches(const uint8_t *data, size_t size, uint32_t offset, const uint8_t *part, size_t count) {
+  if (!data || !part) abort();
+  return offset <= size && count <= size - offset && (!count || !memcmp(data + offset, part, count));
+}
+
 // Returns a borrowed pointer inside the argument or injects a malformed result.
 // Its name also matches a local variable inside the generated callback.
 static const char *out(const char *value) {
