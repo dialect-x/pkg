@@ -1,0 +1,87 @@
+(import clang)
+(import std/array)
+(import std/json)
+(import std/result)
+(import std/text)
+
+(fn/private graph [(functions text/T)] json/T
+  (let s (text/format "{'symbols':[" functions "]}")
+    (match (json/read (text/replace s "'" "\""))
+      ((Ok value) value)
+      (_ (trap)))))
+
+(fn/private function [(name text/T) (output text/T) (params (array/T text/T))] text/T
+  (let/* [
+    (items (array/map params (lambda [t]
+      (text/format "{'declarationFragments':[{'kind':'typeIdentifier','spelling':'" t " '},"
+        "{'kind':'internalParam','spelling':'p'}]}"))))
+    (names (array/map params (lambda [_] ",{'kind':'internalParam','spelling':'p'}")))]
+    (text/format "{'kind':{'identifier':'c.func'},'names':{'title':'api_" name "'},"
+      "'declarationFragments':[{'kind':'identifier','spelling':'api_" name "'}" (text/join names "") "],"
+      "'functionSignature':{'returns':[{'kind':'typeIdentifier','spelling':'" output "'}]"
+      (if (= (array/length params) 0) "" (text/format ",'parameters':[" (text/join items ",") "]")) "}}")))
+
+(fn/private generate [(symbols text/T) (selected (array/T text/T))] (result/T text/T text/T)
+  (clang/interface (graph symbols) "demo:math/world@1.0.0" "api" selected))
+
+(fn/private rejected [(symbols text/T) (name text/T) (reason text/T)] bool/T
+  (match (generate symbols (array/literal text/T name))
+    ((Err e) (text/contains e reason))
+    (_ false)))
+
+(test "Clang selections retain order, skip unrelated declarations and escape WIT keywords"
+  (let symbols (text/format
+    (function "type" "void" (array/literal text/T)) ","
+    (function "other" "void *" (array/literal text/T)) ","
+    (function "read_all" "double" (array/literal text/T "int8_t" "uint16_t" "int" "uint64_t" "float" "bool")))
+    (match (generate symbols (array/literal text/T "read-all" "type"))
+      ((Ok s) (text/= s (text/format "package %demo:%math@1.0.0;\n\ninterface %world {\n"
+        "  %read-all: func(a0: s8, a1: u16, a2: s32, a3: u64, a4: f32, a5: bool) -> f64;\n"
+        "  %type: func();\n}\n")))
+      (_ false))))
+
+(test "Clang pointer choices start at the result and collapse only a complete byte span"
+  (let symbols (function "lookup" "const char *"
+    (array/literal text/T "const char *" "int32_t" "const uint8_t *" "size_t" "unsigned int"))
+    (match (generate symbols (array/literal text/T "lookup=option<string>,string,list<u8>"))
+      ((Ok s) (text/contains s
+        "%lookup: func(a0: string, a1: s32, a2: list<u8>, a3: u32) -> option<string>;"))
+      (_ false))))
+
+(test "Clang rejects unreviewed pointers, unrelated length types and surplus choices"
+  (let/* [
+    (name (function "name" "const char *" (array/literal text/T)))
+    (part (function "part" "bool" (array/literal text/T "const uint8_t *" "size_t")))]
+    (and
+      (rejected name "name" "api_name: Select string")
+      (rejected name "name=list<u8>" "Select string")
+      (rejected name "name=string,string" "Unused pointer")
+      (rejected part "part" "Select list<u8>")
+      (rejected (function "part" "int" (array/literal text/T "const uint8_t *" "uint32_t"))
+        "part=list<u8>" "Unsupported C type")
+      (rejected (function "name" "char *" (array/literal text/T)) "name=string" "Unsupported C type")
+      (rejected (function "call" "void" (array/literal text/T "void (*)(int)")) "call" "Unsupported C type"))))
+
+(test "Clang rejects missing, duplicated and malformed selections"
+  (let f (function "one" "int" (array/literal text/T))
+    (and
+      (rejected f "two" "Missing C function api_two")
+      (rejected f "no-2" "Invalid WIT function")
+      (rejected (text/format f "," f) "one" "Duplicate C function")
+      (match (generate f (array/literal text/T "one" "one"))
+        ((Err e) (text/contains e "Duplicate C function api_one"))
+        (_ false))
+      (match (generate f (array/literal text/T)) ((Err _) true) (_ false))
+      (match (clang/interface (graph f) "demo:math/api@1.0.0" "wit" (array/literal text/T "one"))
+        ((Err e) (text/contains e "prefix"))
+        (_ false))
+      (match (clang/interface (graph f) "demo:math/api@1" "api" (array/literal text/T "one"))
+        ((Err e) (text/contains e "namespace:package"))
+        (_ false)))))
+
+(test "Clang rejects absent signature metadata instead of emitting a shorter declaration"
+  (let f (function "two" "int" (array/literal text/T "int" "int"))
+    (and
+      (rejected (text/replace f "'parameters'" "'omitted'") "two" "parameter count")
+      (rejected (text/replace f "'returns'" "'omitted'") "two" "Missing returns")
+      (rejected (text/replace f "'c.func'" "'c.var'") "two" "Missing C function"))))

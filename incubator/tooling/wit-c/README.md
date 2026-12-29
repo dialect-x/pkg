@@ -110,6 +110,53 @@ wasm-tools component wit "$root/example/buffer.wit" --json |
   dx run "$root/main.dx" --functions demo:buffer/buffer@1.0.0
 ```
 
+## Start from a C header
+
+Use Clang's [API extractor](https://llvm.org/devmtg/2022-11/slides/QuickTalk6-clang-extract-api.pdf) to select functions from a library header.
+The following commands create an interface for six SQLite calls and generate the native provider from it.
+Set `root` to the absolute directory containing this README and `header` to the absolute path of `sqlite3.h`.
+Run the commands in a fresh build directory with the same include paths and defines as the host build.
+
+```sh
+id=demo:sqlite/build@1.0.0
+clang -std=c11 -Werror=strict-prototypes -extract-api -x c-header "$header" -o api.json
+dx run "$root/main.dx" --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
+  'compileoption-get=option<string>' compileoption-used=string strlike=string,string < api.json > build.wit
+wasm-tools component wit build.wit
+wasm-tools component wit build.wit --json | dx run "$root/main.dx" --direct "$id" sqlite3 > build.h
+```
+
+`--from-clang` reads a C symbol graph and emits only the requested functions in the order given.
+For example, `libversion-number` selects `sqlite3_libversion_number`.
+The caller supplies the package, interface and version.
+The generator escapes WIT identifiers with `%` and uses positional argument names so an unnamed C parameter keeps its place.
+The first `wasm-tools` command prints the canonical WIT.
+Review it before using it as a public contract.
+
+Use a bare function name for fixed-width integers, `int`, `unsigned int`, Boolean and floating-point values or a void return.
+The C compiler checks the resulting prototypes against the header, including the assumption that `int` matches `int32_t` on the target.
+For each pointer, give one WIT type after `=` in C declaration order, starting with the return value and continuing from left to right through the arguments.
+
+| C declaration | Selection | Required lifetime and meaning |
+| --- | --- | --- |
+| `const char *` | `string` | Borrows non-null, NUL-terminated UTF-8. |
+| `const char *` | `option<string>` | Allows a null pointer for absence. |
+| `const uint8_t *` followed by `size_t` | `list<u8>` | Borrows a read-only byte range for the call. |
+
+For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
+Check the library's documentation for ownership, encoding and buffer length requirements.
+A string result must remain readable until the binding copies it.
+The C library must not retain any input pointer.
+Use [typed callbacks](#construct-a-resource) for stateful handles, owned memory or error translation.
+The importer rejects array parameters, variadic functions, callbacks and unrecognized types.
+For instance, [`sqlite3_open`](https://www.sqlite.org/c3ref/open.html) writes a database handle through `sqlite3 **`.
+The [SQLite provider](../../vendor/sqlite) represents that handle as a WIT resource and decides how to close it.
+If any selected declaration fails, the command reports the problem on standard error and emits no partial WIT.
+
+Run `bash "$root/tools/test-clang.sh" "$header"` with SQLite's [compile option diagnostics](https://www.sqlite.org/c3ref/compileoption_get.html) enabled to build a [dX client](tools/clang-call.dx.in) and run it against the installed library.
+Set `CLANG` to choose the API extractor and `CC` to choose the host compiler.
+From dX, pass the parsed symbol graph, interface identifier, prefix and selection array to `clang/interface`.
+
 ## Call existing C functions directly
 
 Use `--direct` when each function in an interface already has a matching C prototype.
@@ -399,7 +446,7 @@ Changes to a native library's C signatures, memory ownership or error convention
 
 ## Call the generator from dX
 
-[Pin the package](../../../README.md#try-a-package) at `incubator/tooling/wit-c` and import `binding` through your dependency prefix.
+[Pin the package](../../../README.md#try-a-package) at `incubator/tooling/wit-c` and import `binding` or `clang` through your dependency prefix.
 The Git pin supplies the dX library.
 Take the C runtime from the same collection revision when compiling a provider.
 

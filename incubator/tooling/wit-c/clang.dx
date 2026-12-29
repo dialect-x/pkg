@@ -1,0 +1,143 @@
+(import definition :as def)
+(import std/array)
+(import std/iter)
+(import std/json)
+(import std/map)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/vector)
+(import std/wit-id)
+
+(fn/private field [(obj json/T) (key text/T)] json/T
+  (option/value-or (json/field obj key) (variant _ Null)))
+
+(fn/private fragments [(obj json/T) (key text/T)] (result/T (array/T json/T) text/T)
+  (match (field obj key)
+    ((Array items) :when (> (array/length items) 0) (variant _ Ok items))
+    (_ (raise (text/format "Missing " key)))))
+
+(fn/private parameter [(f json/T)] bool/T
+  (match (field f "kind") ((String "internalParam") true) (_ false)))
+
+; Clang keeps the parameter name in a separate fragment, including an empty name for an unnamed argument.
+(fn/private spelling [(parts (array/T json/T))] (result/T text/T text/T)
+  (let pieces (try/result (array/try-map parts (lambda [f]
+    (match (field f "spelling")
+      ((String s) (variant _ Ok (if (parameter f) "" s)))
+      (_ (raise "Missing C declaration spelling"))))))
+    (variant _ Ok (text/trim (text/join pieces "")))))
+
+; Requires a caller decision for each borrowed pointer, in C declaration order.
+(fn/private scalar [(name text/T) (choices (iter/T text/T))] (result/T text/T text/T)
+  (match name
+    ((:or "bool" "_Bool") (variant _ Ok "bool"))
+    ("int8_t" (variant _ Ok "s8"))
+    ("uint8_t" (variant _ Ok "u8"))
+    ("int16_t" (variant _ Ok "s16"))
+    ("uint16_t" (variant _ Ok "u16"))
+    ((:or "int" "int32_t") (variant _ Ok "s32"))
+    ((:or "unsigned int" "uint32_t") (variant _ Ok "u32"))
+    ("int64_t" (variant _ Ok "s64"))
+    ("uint64_t" (variant _ Ok "u64"))
+    ("float" (variant _ Ok "f32"))
+    ("double" (variant _ Ok "f64"))
+    ("const char *"
+      (match (iter/next choices)
+        ((Some (:as (:or "string" "option<string>") t)) (variant _ Ok t))
+        (_ (raise "Select string or option<string> for each borrowed const char *"))))
+    (_ (raise (text/format "Unsupported C type " name)))))
+
+(fn/private parameters [(types (array/T text/T)) (at i32/T) (choices (iter/T text/T)) (out (vector/T text/T))]
+  (result/T text/T text/T)
+  (if (= at (array/length types)) (variant _ Ok (text/join (array/of-vector out) ", "))
+    (let/* [
+      (current (array/get types at))
+      (bytes (and (text/= current "const uint8_t *") (< (+ at 1) (array/length types))
+        (text/= (array/get types (+ at 1)) "size_t")))
+      (t (if bytes
+        (match (iter/next choices)
+          ((Some "list<u8>") "list<u8>")
+          (_ (raise "Select list<u8> for a borrowed const uint8_t * and size_t")))
+        (try/result (scalar current choices))))]
+      (do
+        (vector/push out (text/format "a" (vector/length out) ": " t))
+        (parameters types (+ at (if bytes 2 1)) choices out)))))
+
+(fn/private signature [(symbol json/T) (choices (iter/T text/T))] (result/T text/T text/T)
+  (let/* [
+    (parts (try/result (fragments symbol "declarationFragments")))
+    (decl (try/result (spelling parts)))
+    ; The signature omits a variadic tail and C adjusts array parameters to pointers.
+    (_ (if (text/contains decl "...") (raise "Variadic functions need a C wrapper") ()))
+    (_ (if (text/contains decl "[") (raise "Array parameters need a C wrapper") ()))
+    (sig (field symbol "functionSignature"))
+    (ret (try/result (spelling (try/result (fragments sig "returns")))))
+    (result (if (text/= ret "void") "" (text/format " -> " (try/result (scalar ret choices)))))
+    (args (match (json/field sig "parameters")
+      ((Some (Array items)) items)
+      ((None) (array/literal json/T))
+      (_ (raise "Invalid C parameter list"))))
+    (_ (if (= (array/length args) (array/count-if parts parameter)) ()
+      (raise "C parameter count disagrees with the declaration")))
+    (types (try/result (array/try-map args (lambda [arg]
+      (spelling (try/result (fragments arg "declarationFragments")))))))
+    (inputs (try/result (parameters types 0 choices (vector/create))))]
+    (if (option/is-some (iter/next choices)) (raise "Unused pointer type")
+      (variant _ Ok (text/format "func(" inputs ")" result)))))
+
+(fn/private functions [(graph json/T)] (result/T (map/T text/T (option/T json/T)) text/T)
+  (let/* [
+    (entries (try/result (fragments graph "symbols")))
+    (table ((map/create text/T (option/T json/T))))]
+    (do
+      (array/for-each entries (lambda [entry]
+        (match (field (field entry "kind") "identifier")
+          ((String "c.func")
+            (match (field (field entry "names") "title")
+              ((String name)
+                (map/put table name (if (map/contains table name) (variant _ None) (variant _ Some entry))))
+              (_ ())))
+          (_ ()))))
+      (variant _ Ok table))))
+
+(fn/private declarations [(graph json/T) (prefix text/T) (names (array/T text/T))] (result/T text/T text/T)
+  (let/* [
+    (table (try/result (functions graph)))
+    (lines (try/result (array/try-map names (lambda [selection]
+      (let/* [
+        (parts (text/split selection "="))
+        (name (array/get parts 0))
+        (_ (if (wit-id/is-identifier name) () (raise (text/format "Invalid WIT function " name))))
+        (choices (match parts
+          ((:array _) (array/literal text/T))
+          ((:array _ values) (text/split values ","))
+          (_ (raise (text/format "Expected FUNCTION or FUNCTION=TYPES, got " selection)))))
+        (symbol (text/format prefix "_" (def/ident name)))
+        (entry (match (map/get table symbol)
+          ((Some (Some value)) value)
+          ((Some (None)) (raise (text/format "Duplicate C function " symbol)))
+          (_ (raise (text/format "Missing C function " symbol)))))
+        (_ (map/put table symbol (variant _ None)))
+        (body (try/result (signature entry (iter/of-array choices))
+          :map-error (lambda [reason] (text/format symbol ": " reason))))]
+        (variant _ Ok (text/format "  %" name ": " body ";\n")))))))]
+    (variant _ Ok (text/join lines ""))))
+
+; Generates a WIT interface from selected functions in a Clang C symbol graph.
+; Each name selects the prefixed C symbol with hyphens translated to underscores.
+; A suffix such as `=option<string>,string` declares borrowed pointer types in return-then-argument order.
+(fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))] (result/T text/T text/T)
+  (let/* [
+    (_ (try/result (def/check-prefix prefix)))
+    (_ (if (= (array/length names) 0) (raise "Select one or more C functions") ()))
+    (path (match (wit-id/parse id)
+      ((Some value) (get value path))
+      (_ (raise "Expected namespace:package/interface@version"))))
+    (body (try/result (declarations graph prefix names)))]
+    (match (text/split-once path "/")
+      ((Some [pkg name])
+        (let version (text/slice id (text/code-unit-length path) (text/code-unit-length id))
+          (variant _ Ok (text/format "package %" (text/replace pkg ":" ":%") version ";\n\ninterface %"
+            name " {\n" body "}\n"))))
+      (_ (trap)))))

@@ -1,2 +1,2 @@
-; Generates native Wasmtime bindings from a resolved WIT interface.
-(library "wit-c" (expose binding))
+; Generates WIT from selected C declarations and native Wasmtime bindings from WIT.
+(library "wit-c" (expose binding clang))
