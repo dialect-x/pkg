@@ -115,8 +115,26 @@ interface database {
     close: func() -> result<_, error>;
   }
 
+  /// Distinguishes an incomplete backup from a completed copy.
+  enum backup-state { more, done }
+
+  /// Retains both connections and reserves the destination until finish or drop, even after `done`.
+  resource backup {
+    /// Copies at most the requested number of pages or all remaining pages for a negative count.
+    step: func(pages: s32) -> result<backup-state, error>;
+    /// Returns the remaining page count recorded by the latest step.
+    remaining: func() -> result<s32, error>;
+    /// Returns the source page count recorded by the latest step.
+    page-count: func() -> result<s32, error>;
+    /// Releases the destination and rolls back an incomplete copy.
+    finish: func() -> result<_, error>;
+  }
+
   /// Owns an independent SQLite connection.
   resource connection {
+    /// Starts a backup from another connection into this idle destination.
+    /// A completed backup replaces the destination schema.
+    backup-init: func(destination-schema: string, source: borrow<connection>, source-schema: string) -> result<backup, error>;
     /// Prepares one statement and rejects empty input or additional statements.
     prepare: func(sql: string) -> result<statement, error>;
     /// Executes a script and discards result rows.
