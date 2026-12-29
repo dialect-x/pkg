@@ -85,7 +85,7 @@
               (= (incoming/api--db-readonly first "main") 0)
               (= (incoming/api--db-readonly first "missing") -1)
               ; Both WAL frame counts are -1 for the in-memory main database.
-              (match (incoming/api--wal-checkpoint-v2 first "main" 0)
+              (match (incoming/api--wal-checkpoint first "main" 0)
                 ({item-0 0 item-1 -1 item-2 -1} true)
                 (_ false))
               (statement first "SELECT :name AS \"☀\", ?, :name, ?, ?, length(?)"))))
@@ -96,7 +96,7 @@
 ; Checks borrowed SQLite values and distinct connection and statement handles.
 (export/fn run--run [] (result/T unit/T unit/T)
   (if (and
-    (text/starts-with (incoming/api--libversion) "3.")
+    (text/starts-with (incoming/api--version) "3.")
     (>= (incoming/api--libversion-number) 3000000)
     (>= (incoming/api--threadsafe) 0)
     (<= (incoming/api--threadsafe) 2)

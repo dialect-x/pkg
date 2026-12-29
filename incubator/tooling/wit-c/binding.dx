@@ -1,5 +1,6 @@
 (import definition :as def)
 (import integer)
+(import mapping)
 (import output)
 (import std/array)
 (import std/json)
@@ -419,7 +420,7 @@
     (types (get api types))
     (names ((map/create text/T def/Type)))
     (tuples ((map/create text/T (array/T def/Part))))
-    (calls (new Calls names tuples ((set/create text/T)) integers (output/create outputs)))
+    (calls (new Calls names tuples ((set/create text/T)) integers (mapping/create outputs)))
     (_ (if (= (map/size direct) 0) () (direct-types types calls)))
     (structs (option/value-or tags ((map/create text/T text/T))))
     (_ (try/result (def/check-structs structs (array/map (get api resources) (lambda [d]
@@ -427,7 +428,7 @@
     (callbacks (try/result (array/try-map (get api functions) (lambda [f]
       (result/map-error (bind p f direct calls) (lambda [s] (text/format (get f name) " - " s)))))))
     (_ (try/result (integer/check integers)))
-    (_ (try/result (output/check (get calls outputs))))
+    (_ (try/result (mapping/check (get calls outputs) "output")))
     (_ (if (and only-direct (!= (array/length types)
       (+ (map/size names) (+ (array/length (get api resources)) (set/size (get calls used-tuples))))))
       (raise "Direct C bindings require scalar aliases, optional strings, byte lists, output tuples or local resources") ()))
@@ -483,21 +484,24 @@
       (array/any (get f params) (lambda [arg]
         (match (get arg item) ((Resource t _ (Input)) (text/= t name)) (_ false))))))))
 
-; Binds every function to its prefixed C name in a header included before the generated file.
+; Binds every function to a C declaration visible before the generated header.
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
 ; Borrows local resources as native pointers and requires a provider destructor for each resource.
 ; Expands each byte list into a read-only pointer followed by a size_t count.
 ; Lifts selected scalar outputs to a single result or a tuple after the C return value.
+; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
 ; @param structs Maps prefixed resource names to native C struct tags.
 ; @param integers Maps WIT integers in direct calls to range-checked native typedefs.
 ; @param outputs Maps C symbols to increasing zero-based positions of single-scalar output pointers.
 (export/fn direct-header [(document json/T) (id text/T) (prefix text/T)
+  (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
   (integers (option/T (map/T text/T text/T)) :optional)
   (outputs (option/T (map/T text/T (array/T i32/T))) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
+    (overrides (mapping/create symbols))
     (resources (get api resources))
     (_ (if (array/all resources (lambda [d] (borrowed api d))) ()
       (raise "Direct C bindings require a borrowed parameter for each resource")))
@@ -505,7 +509,9 @@
     (_ (try/result (check-providers api providers)))]
     (do
       (array/for-each (get api functions) (lambda [f]
-        (map/put targets (get f name) (text/format prefix "_" (get f symbol)))))
+        (map/put targets (get f name)
+          (option/value-or (mapping/lookup overrides (get f name)) (text/format prefix "_" (get f symbol))))))
+      (try/result (mapping/check overrides "symbol"))
       (emit api targets providers true structs integers outputs))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.

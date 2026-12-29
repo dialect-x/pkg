@@ -121,14 +121,19 @@ Run the commands in a fresh build directory with the same include paths and defi
 ```sh
 id=demo:sqlite/build@1.0.0
 clang -std=c11 -Werror=strict-prototypes -extract-api -x c-header "$header" -o api.json
-dx run "$root/main.dx" --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
+dx run "$root/main.dx" --symbol version=sqlite3_libversion \
+  --from-clang "$id" sqlite3 version=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string < api.json > build.wit
 wasm-tools component wit build.wit
-wasm-tools component wit build.wit --json | dx run "$root/main.dx" --direct "$id" sqlite3 > build.h
+wasm-tools component wit build.wit --json | \
+  dx run "$root/main.dx" --symbol version=sqlite3_libversion --direct "$id" sqlite3 > build.h
 ```
 
 `--from-clang` reads a C symbol graph and emits only the requested functions in the order given.
-For example, `libversion-number` selects `sqlite3_libversion_number`.
+By default, `libversion-number` selects `sqlite3_libversion_number`.
+Use `--symbol FUNCTION=SYMBOL` before both commands when the public name differs or a library has no common prefix.
+Here `version=string` declares a WIT function named `version` that borrows the string returned by `sqlite3_libversion`.
+The header checks that exact C declaration and keeps the `sqlite3` prefix for the generated provider.
 The caller supplies the package, interface and version.
 The generator escapes WIT identifiers with `%` and uses positional argument names so an unnamed C parameter keeps its place.
 The first `wasm-tools` command prints the canonical WIT.
@@ -158,6 +163,9 @@ If any selected declaration fails, the command reports the problem on standard e
 Run `bash "$root/tools/test-clang.sh" "$header"` with SQLite's [compile option diagnostics](https://www.sqlite.org/c3ref/compileoption_get.html) enabled to build a [dX client](tools/clang-call.dx.in) and run it against the installed library.
 Set `CLANG` to choose the API extractor and `CC` to choose the host compiler.
 From dX, pass the parsed symbol graph, interface identifier, prefix and selection array to `clang/interface`.
+Supply the same optional map of WIT names to C names as `:symbols` to `clang/interface` and `binding/direct-header`.
+Use the WIT spelling without `%` as the key and the exact C name for any `--out` mapping.
+The generator rejects unused entries and invalid C symbols.
 
 ### Use a library's integer typedefs
 
