@@ -5,7 +5,7 @@ The host registers only the requested WIT interfaces alongside WASI.
 Native providers run with the process's permissions.
 Use trusted components and inputs.
 
-Use dX v0.22.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Use dX v0.23.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
 For SQLite, install development headers and a library at version 3.37 or later.
 The examples run on Apple Silicon macOS, Linux ARM64 and Linux amd64.
 
@@ -49,3 +49,22 @@ It was tested with wit-bindgen 0.64.1 and Zig 0.17.1.
 The [script](test-c-guest.sh) runs `wit-bindgen c`, builds a core Wasm reactor and uses `wasm-tools component new` to produce the command.
 The same native host accepts both guests.
 Pass `--sanitize` to either test to check the host with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+## Use the same C function on the host and in Wasm
+
+The [Layout contract](../stable/graphics/layout/wit/lib.wit) exposes one point test with six signed coordinates and dimensions.
+The [client](example/point.dx.in) checks all 262,144 combinations of eight boundary values against an independent calculation.
+The [test script](test-direct.sh) builds this command once and runs it with each implementation.
+
+```sh
+bash tools/test-direct.sh
+bash tools/test-direct.sh --component
+```
+
+The first command runs the [dX implementation](../stable/graphics/layout/wasm.dx) and the [native C implementation](example/geometry.c).
+[`wit-c --direct`](../incubator/tooling/wit-c/README.md#call-existing-c-functions-directly) generates the Wasmtime callbacks and checks the C prototype.
+Changing one coordinate to an unsigned value must prevent compilation.
+
+The second command also generates a C header and component adapter with `wit-bindgen c`.
+It builds the same C function with Zig for WASI, compares the exported WIT with the dX component and repeats the client checks.
+Use the same versions of wit-bindgen and Zig as for the [C guest](#check-the-interface-from-c).

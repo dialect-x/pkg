@@ -177,22 +177,38 @@
 (fn/private local [(p text/T) (t def/Type) (name text/T)] text/T
   (if (has-value t) (text/format "  " (declaration p t name) " = {0};\n") ""))
 
-(fn/private call [(p text/T) (f def/Function)] text/T
+(fn/private signature [(p text/T) (f def/Function) (symbol text/T) (direct bool/T)] text/T
+  (let/* [
+    (params (get f params))
+    (ok (get f ok))]
+    (if direct
+      ; Check the visible declaration before C can silently convert an argument or return value.
+      (let types (array/map params (lambda [arg] (native p (get arg item))))
+        (text/format "_Static_assert(_Generic(&" symbol ", " (native p ok) " (*)("
+          (if (= (array/length types) 0) "void" (text/join types ", "))
+          "): 1, default: 0), \"Wrong signature for " symbol "\");\n"))
+      (let/* [
+        (head (if (get f fallible) (text/format "bool " symbol) (declaration p ok symbol)))
+        (args (array/map params (lambda [arg]
+          (text/format ", " (declaration p (get arg item) (text/format "arg_" (def/ident (get arg name))))))))
+        (outputs (if (get f fallible)
+          (text/format (output-param p ok "out") (output-param p (get f error) "error")) ""))]
+        (text/format "static " head "(wit_call *c" (text/join args "") outputs ");\n")))))
+
+(fn/private call [(p text/T) (f def/Function) (direct bool/T)] text/T
   (let/* [
     (symbol (text/format p "_" (get f symbol)))
     (params (get f params))
     (ok (get f ok))
     (err (get f error))
     (fallible (get f fallible))
-    (head (if fallible (text/format "bool " symbol) (declaration p ok symbol)))
-    (args (array/map params (lambda [arg]
-      (text/format ", " (declaration p (get arg item) (text/format "arg_" (def/ident (get arg name))))))))
-    (outputs (if fallible (text/format (output-param p ok "out") (output-param p err "error")) ""))
     (reads (array/map-indexed params (lambda [i part]
       (let t (get part item)
         (text/format "  " (declaration p t (text/format "a" i)) " = " (read p t (text/format "&args[" i "]")) ";\n")))))
-    (actual (text/join (array/map-indexed params (lambda [i _] (text/format ", a" i))) ""))
-    (start (text/format symbol "(c" actual))
+    (empty (= (array/length params) 0))
+    (actual (text/join (array/map-indexed params (lambda [i _] (text/format "a" i))) ", "))
+    (start (if direct (text/format "(" symbol ")(" actual)
+      (text/format symbol "(c" (if empty "" ", ") actual)))
     (invoke (if fallible
       (text/format (local p ok "out") (local p err "error")
         "  if (" start (if (has-value ok) ", &out" "") (if (has-value err) ", &error" "") "))\n"
@@ -201,9 +217,9 @@
       (if (has-value ok)
         (text/format "  " (declaration p ok "out") " = " start ");\n  return " (write p ok "out") ";\n")
         (text/format "  " start ");\n  return wit_unit();\n"))))]
-    (text/format "static " head "(wit_call *c" (text/join args "") outputs ");\n"
+    (text/format (signature p f symbol direct)
       "static wit_val wcb_call_" symbol "(wit_call *c, const wit_val *args) {\n"
-      (if (= (array/length params) 0) "  (void)args;\n"
+      (if empty (if direct "  (void)c;\n  (void)args;\n" "  (void)args;\n")
         (text/format (text/join reads "") "  if (!wit_valid(c)) return wit_unit();\n"))
       invoke "}\n")))
 
@@ -215,7 +231,7 @@
 (fn/private slice [(kind text/T) (p text/T) (n i32/T)] text/T
   (if (= n 0) "NULL, 0" (text/format "wcb_" p "_" kind "s, " n)))
 
-(fn/private emit [(api def/Interface)] text/T
+(fn/private emit [(api def/Interface) (direct bool/T)] text/T
   (let/* [
     (p (get api prefix))
     (functions (array/map (get api functions) (lambda [f]
@@ -226,7 +242,7 @@
       (text/format "  {\"" (get d name) "\", wcb_drop_" p "_" (def/ident (get d name)) "},\n"))))]
     (text/format "// Generated for " (get api name) " by wit-c.\n#include \"wit-binding.h\"\n\n"
       (text/join (array/map (get api types) (lambda [d] (definition p d))) "\n") "\n"
-      (text/join (array/map (get api functions) (lambda [f] (call p f))) "\n") "\n"
+      (text/join (array/map (get api functions) (lambda [f] (call p f direct))) "\n") "\n"
       (registry "resource" p resources)
       (registry "function" p functions)
       "\n// Registers " (get api name) " with a Wasmtime component linker.\n"
@@ -237,7 +253,24 @@
 ; Generates one typed C provider header from the JSON output of wasm-tools component wit.
 ; Selects a versioned interface such as example:store/data@1.0.0 and prefixes its native symbols.
 (fn header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
-  (result/map (def/parse document id prefix) emit))
+  (result/map (def/parse document id prefix) (lambda [api] (emit api false))))
+
+(fn/private direct-scalar [(t def/Type)] bool/T
+  (match t
+    ((Scalar (:or "bool" "s8" "u8" "s16" "u16" "s32" "u32" "s64" "u64" "f32" "f64") _) true)
+    (_ false)))
+
+; Binds functions declared by a C header included before the generated file.
+; Accepts only Boolean and numeric parameters and results or an empty return.
+(fn direct-header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
+  (let api (try/result (def/parse document id prefix))
+    (if (and (= (array/length (get api types)) 0)
+      (array/all (get api functions) (lambda [f]
+        (and (! (get f fallible))
+          (or (! (has-value (get f ok))) (direct-scalar (get f ok)))
+          (array/all (get f params) (lambda [arg] (direct-scalar (get arg item))))))))
+      (variant _ Ok (emit api true))
+      (raise "Direct C bindings require only numeric or Boolean scalars and no type declarations"))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)

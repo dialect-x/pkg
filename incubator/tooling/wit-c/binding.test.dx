@@ -24,6 +24,34 @@
     ((Err e) (text/contains e reason))
     (_ false)))
 
+(test "direct bindings verify C prototypes and pass only the scalar arguments"
+  (let input (document "" "" (text/format
+    "'clear':{'kind':'freestanding','params':[]},"
+    "'put':{'kind':'freestanding','params':[{'name':'at','type':'u32'},{'name':'value','type':'f64'}],"
+    "'result':'bool'}," (read-call "'s64'")))
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "exports_demo_sample_api")
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&exports_demo_sample_api_clear, void (*)(void): 1,")
+          (text/contains h "_Generic(&exports_demo_sample_api_read_all, int64_t (*)(void): 1,")
+          (text/contains h "_Generic(&exports_demo_sample_api_put, bool (*)(uint32_t, double): 1,")
+          (text/contains h "(exports_demo_sample_api_clear)();")
+          (text/contains h "(exports_demo_sample_api_put)(a0, a1);")
+          (text/contains h "\"read-all\", 0, 1, wcb_call_exports_demo_sample_api_read_all")
+          (! (text/contains h "static bool exports_demo_sample_api_put"))))
+      (_ false))))
+
+(test "direct bindings leave ownership and error handling to providers"
+  (array/all (array/literal _
+    (document "" "" (read-call "'string'"))
+    (document "" "" "'put':{'kind':'freestanding','params':[{'name':'value','type':'string'}]}")
+    (document "{'kind':{'result':{'ok':null,'err':null}}}" "" (read-call "0"))
+    (document "{'kind':{'list':'u8'}}" "" (read-call "0"))
+    (document "{'name':'box','kind':'resource'}" "'box':0" ""))
+    (lambda [input]
+      (and (result/is-ok (header input))
+        (result/is-err (binding/direct-header input "demo:sample/api@1.0.0" "api"))))))
+
 (test "the linker name stays versioned and the C symbol uses underscores"
   (let source (document "" "" (read-call "'s64'"))
     (match (header source)
@@ -440,6 +468,7 @@
 (test "C symbols require supported prefixes and WIT names"
   (let input (document "" "" (read-call "'bool'"))
     (and
-      (array/all (array/literal _ "" "2d" "two-parts" "wit" "wcb" "upperCase" "bad\nprefix")
+      (array/all (array/literal _ "" "2d" "two-parts" "wit" "wcb" "upperCase" "bad\nprefix"
+        "_test" "test_" "test__app" "test_1" "wit_own" "wcb_call")
         (lambda [p] (result/is-err (binding/header input "demo:sample/api@1.0.0" p))))
       (rejected (document "" "" "'bad name':{'kind':'freestanding','params':[]}") "identifier"))))
