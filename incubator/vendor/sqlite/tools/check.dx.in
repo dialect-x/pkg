@@ -255,6 +255,28 @@
                 (_ false)))
             (t/drop--statement q)))))))
 
+(fn/private batch-width [(c t/resource--connection)] unit/T
+  (let/* [
+    (s (must (db/database--connection--prepare c (text/format
+      "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 342) "
+      "SELECT 3*n - 2, 3*n - 1, 3*n FROM seq ORDER BY n"))))
+    (at (lambda [(b t/record--row-batch) (i i32/T) (expected i32/T)]
+      (match (array/get (get b cells) i)
+        ((case-integer n) (i64/= n (i64/from-i32 expected)))
+        (_ false))))
+    (a (must (db/database--statement--next-rows s 500)))
+    (b (must (db/database--statement--next-rows s 500)))]
+    (do
+      (check "Three columns fit 341 rows below the cell limit" (and (= (get a rows) 341) (= (get a columns) 3)
+        (! (get a done)) (= (array/length (get a cells)) 1023)))
+      (check "One full row remains after the cell limit" (and (= (get b rows) 1) (= (get b columns) 3)
+        (get b done) (= (array/length (get b cells)) 3)))
+      (check "Last row of the first batch"
+        (and (at a 1020 1021) (at a 1021 1022) (at a 1022 1023)))
+      (check "First row of the next batch"
+        (and (at b 0 1024) (at b 1 1025) (at b 2 1026)))
+      (t/drop--statement s))))
+
 (fn/private batch-columns [(c t/resource--connection)] unit/T
   (let/* [
     (_ (must (db/database--connection--exec c "CREATE TABLE grow(i); INSERT INTO grow VALUES(7)")))
@@ -631,6 +653,7 @@
       (batches c)
       (computed-batches c)
       (batch-limits c)
+      (batch-width c)
       (batch-columns c)
       (batch-errors c)
       (empty-rows)
