@@ -9,12 +9,12 @@
 (import std/vector)
 
 ; Describes a supported argument or return value.
-(enum Type (Unit) (Scalar text/T text/T) (Named text/T) (Resource text/T i32/T) (Optional text/T))
+(enum Type (Unit) (Scalar text/T text/T) (Named text/T) (Resource text/T i32/T))
 
 ; Names a field, case or parameter with its resolved type.
 (struct Part [(name text/T) (item Type)])
 
-; Describes a value type or resource in dependency order, including anonymous lists and tuples.
+; Describes a value type or resource in dependency order, including anonymous lists, tuples and options.
 (struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))])
 
 ; Keeps the exact linker spelling beside the C callback name and signature.
@@ -148,7 +148,7 @@
   (let/* [
     (local (map/get (get index local) key))
     (parts (match tag
-      ("list" (array/literal _ (new Part "item" (try/result (value index body)))))
+      ((:or "list" "option") (array/literal _ (new Part "item" (try/result (value index body)))))
       ("tuple"
         (try/result (array/try-map-indexed (try/result (items body "types"))
           (lambda [i v] (variant _ Ok (new Part (text/format i) (try/result (value index v))))))))
@@ -200,11 +200,6 @@
               (match (vector/find-index resources (lambda [d] (= (get d key) target)))
                 ((Some i) (variant _ Ok (variant _ Resource (ident (get (vector/get resources i) name)) i)))
                 ((None) (raise "Expected a local WIT resource")))))
-          ((Object (:array {key "option" value item}))
-            (if input (raise "Optional inputs are unsupported")
-              (match (try/result (value index item))
-                ((Scalar name _) (variant _ Ok (variant _ Optional name)))
-                (_ (raise "Expected an optional scalar, string or list<u8>")))))
           (_ (value index v)))))
     (_ (scalar v))))
 

@@ -46,6 +46,12 @@ wit_val wit_unit(void);
 // Constructs a WIT result with an optional payload.
 wit_val wit_result(bool, wit_val);
 
+// Returns a borrowed option payload or NULL for absence and reports invalid arguments.
+const wit_val *wit_option_value(wit_call *, const wit_val *);
+
+// Wraps a value as present or the unit sentinel as absent.
+wit_val wit_option(wit_val);
+
 // Constructs a named WIT variant with an optional payload.
 wit_val wit_variant(const char *, wit_val);
 
@@ -82,12 +88,11 @@ const wit_val *wit_payload(wit_call *, const wit_val *, bool);
 // Checks the order and names of the fields in a WIT record.
 bool wit_fields(wit_call *, const wit_val *, const char *const *, size_t);
 
-// Declares conversions for scalars, borrowed strings, byte slices and optional results.
+// Declares conversions for scalars, borrowed strings and byte slices with their optional types.
 #define WIT_CONVERSIONS(name, type) \
   typedef struct { bool present; type value; } wit_option_##name; \
   type wit_read_##name(wit_call *, const wit_val *); \
-  wit_val wit_write_##name(type); \
-  wit_val wit_write_option_##name(wit_option_##name)
+  wit_val wit_write_##name(type)
 
 WIT_CONVERSIONS(bool, bool);
 WIT_CONVERSIONS(s8, int8_t);

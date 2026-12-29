@@ -10,7 +10,6 @@
     ((Unit) "void")
     ((Scalar _ c) c)
     ((Named name) (text/format p "_" name))
-    ((Optional name) (text/format "wit_option_" name))
     ((Resource name _) (text/format p "_" name " *"))))
 
 (fn/private read [(p text/T) (t def/Type) (v text/T)] text/T
@@ -25,7 +24,6 @@
     ((Unit) "wit_unit()")
     ((Scalar name _) (text/format "wit_write_" name "(" v ")"))
     ((Named name) (text/format "wcb_write_" p "_" name "(c, " v ")"))
-    ((Optional name) (text/format "wit_write_option_" name "(" v ")"))
     ((Resource _ i) (text/format "wit_own(c, " i ", " v ")"))))
 
 (fn/private field [(p text/T) (part def/Part)] text/T
@@ -54,6 +52,19 @@
       "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
       "  (void)c;\n  wit_val fields[] = {" (text/join writes ", ") "};\n"
       "  return " build "fields, " n ");\n}\n")))
+
+(fn/private optional [(p text/T) (name text/T) (item def/Type)] text/T
+  (let t (match item
+    ((Scalar base _) (text/format "wit_option_" base))
+    (_ (text/format "struct { bool present; " (native p item) " value; }")))
+    (text/format "typedef " t " " name ";\n"
+      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
+      "  const wit_val *item = wit_option_value(c, v);\n"
+      "  if (!item) return (" name "){0};\n"
+      "  return (" name "){true, " (read p item "item") "};\n}\n"
+      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
+      "  (void)c;\n"
+      "  return wit_option(v.present ? " (write p item "v.value") " : wit_unit());\n}\n")))
 
 (fn/private sequence [(p text/T) (name text/T) (item def/Type)] text/T
   (let t (native p item)
@@ -138,6 +149,7 @@
           "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))
       ("record" (product p t parts false))
       ("tuple" (product p t parts true))
+      ("option" (optional p t (get (array/get parts 0) item)))
       ("list"
         (match (get (array/get parts 0) item)
           ((Scalar "u8" _) (text/format "typedef wit_bytes " t ";\n"))

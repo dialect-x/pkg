@@ -48,13 +48,16 @@ cc -std=c11 -O2 -isystem "$WASMTIME_C_API/include" -I"$root/native" -I"$work" \
 ```
 
 Include each generated header in one C file and implement its static declarations there.
-For example, the WIT method `snapshot.at` becomes the following declaration.
+For example, the WIT method `snapshot.find` takes an optional range and returns an optional offset.
 
 ```c
-static wit_option_u8 buf_snapshot_at(wit_call *c, buf_snapshot *arg_self, uint32_t arg_index);
+static buf_option_u32 buf_snapshot_find(wit_call *c, buf_snapshot *arg_self,
+                                        uint8_t arg_value, buf_option_span arg_within);
 ```
 
-Return `(wit_option_u8){true, byte}` for a present byte or `(wit_option_u8){0}` for absence.
+Read `arg_within.value` only when `arg_within.present` is true.
+The [implementation](example/provider.c) searches the whole snapshot for an absent range and no bytes for a present range of length zero.
+Return `(buf_option_u32){true, 0}` for a match at offset zero or `(buf_option_u32){0}` for no match.
 For a WIT `result`, return true for success or false for failure and fill the corresponding output pointer.
 An empty arm omits its pointer.
 The compiler checks the C implementation against the header.
@@ -79,7 +82,7 @@ The generator translates their WIT return types into these C declarations.
 ```c
 static env_list_tuple_string_string env_get_environment(wit_call *c);
 static env_list_string env_get_arguments(wit_call *c);
-static wit_option_string env_initial_cwd(wit_call *c);
+static env_option_string env_initial_cwd(wit_call *c);
 ```
 
 For `get-environment`, return a slice of `env_tuple_string_string` values.
@@ -153,7 +156,7 @@ The generator rejects collisions after converting hyphens to underscores.
 | Record | Struct with an `f_` prefix on each field. |
 | Variant | Struct with a `tag` and a union named `of` when payloads exist. |
 | Borrowed resource input or owned resource output | Pointer to a provider-defined struct. |
-| Optional scalar, string or byte output | Struct containing `present` and `value`. |
+| Option | Struct containing `present` and `value`. |
 | Top-level result | Boolean status and output pointers for the nonempty arms. |
 
 Lists, nonempty tuples, records and variants can contain scalars, strings, local enums, flags and other such aggregates.
@@ -162,7 +165,12 @@ Anonymous types take their name from their elements, as in `env_list_string`.
 The generator emits each type after its dependencies and rejects conflicting names.
 A named `list<u8>` is a typedef of `wit_bytes`.
 
-Imported type aliases, asynchronous calls, optional inputs and resources inside aggregates need a different binding or an extension to the generator.
+Options can wrap any of these values and can appear in parameters, results and aggregates.
+A named option also keeps its declared name, as in the [buffer example](example/buffer.wit) where `list<label>` contains values of `type label = option<string>`.
+An omitted label can appear next to an empty string in the same list.
+Options of scalars, strings and byte slices use the shared C types, so `env_option_string` is a typedef of `wit_option_string`.
+
+Imported type aliases, asynchronous calls and resources inside aggregates need a different binding or an extension to the generator.
 Use matching WIT sources on both sides.
 Changes to a native library's C signatures, memory ownership or error conventions still require a review of the provider.
 
