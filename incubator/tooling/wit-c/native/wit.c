@@ -468,6 +468,47 @@ wit_val wit_write_string(wit_string s) {
   return out;
 }
 
+bool wit_valid_text(wit_string text) {
+  if (!text.data) return !text.size;
+  const unsigned char *s = (const unsigned char *)text.data;
+  for (size_t i = 0; i < text.size;) {
+    unsigned first = s[i++];
+    if (first < 0x80) continue;
+    if (first < 0xc2 || first > 0xf4) return false;
+    size_t extra = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+    if (extra > text.size - i) return false;
+    if ((first == 0xe0 && s[i] < 0xa0) || (first == 0xed && s[i] >= 0xa0) ||
+        (first == 0xf0 && s[i] < 0x90) || (first == 0xf4 && s[i] >= 0x90)) return false;
+    while (extra--) {
+      if ((s[i++] & 0xc0) != 0x80) return false;
+    }
+  }
+  return true;
+}
+
+const char *wit_terminate(wit_call *call, wit_string s) {
+  if (!s.size) return "";
+  if (!s.data || s.size == SIZE_MAX || memchr(s.data, 0, s.size)) return NULL;
+  char *copy = wit_alloc(call, s.size + 1);
+  if (!copy) return NULL;
+  memcpy(copy, s.data, s.size);
+  copy[s.size] = 0;
+  return copy;
+}
+
+const char *wit_read_c_string(wit_call *call, const wit_val *v) {
+  const char *s = wit_terminate(call, wit_read_string(call, v));
+  if (!s) wit_fail(call, "Embedded NUL in C string");
+  return s;
+}
+
+wit_val wit_write_c_string(wit_call *call, const char *s) {
+  if (!s) return wit_invalid(call, "Expected a non-null C string");
+  wit_string text = wit_text(s);
+  if (!wit_valid_text(text)) return wit_invalid(call, "Expected UTF-8 from C string");
+  return wit_write_string(text);
+}
+
 wit_bytes wit_read_bytes(wit_call *call, const wit_val *v) {
   uint8_t *data = wit_list_storage(call, v, sizeof *data);
   if (!data) return (wit_bytes){0};

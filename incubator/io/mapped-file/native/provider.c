@@ -69,11 +69,8 @@ static uint64_t mm_page_size(wit_call *c) {
 }
 
 static bool mm_open(wit_call *c, wit_string path, mm_open_mode mode, mm_file **out, mm_system_error *error) {
-  if (path.size && memchr(path.data, 0, path.size)) return fail(error, EINVAL);
-  char *text = wit_alloc(c, path.size + 1);
-  if (!text) return false;
-  if (path.size) memcpy(text, path.data, path.size);
-  text[path.size] = 0;
+  const char *text = wit_terminate(c, path);
+  if (!text) return fail(error, EINVAL);
   int flags = mode == mm_open_mode_read_only ? O_RDONLY : O_RDWR;
   if (mode == mm_open_mode_create) flags |= O_CREAT;
   int fd = open(text, flags | O_CLOEXEC | O_NONBLOCK, 0600);

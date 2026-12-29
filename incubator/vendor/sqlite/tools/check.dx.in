@@ -467,20 +467,24 @@
       (must (db/database--connection--exec c "BEGIN IMMEDIATE;ROLLBACK"))
       (t/drop--connection c))))
 
-(fn/private library [] unit/T
-  (do
-    (check "Version" (> (text/code-unit-length (db/database--version)) 0))
-    (check "Version number" (>= (db/database--version-number) 3037000))
-    (check "Source ID" (> (text/code-unit-length (db/database--source-id)) 0))
-    (check "Thread mode" (>= (db/database--threadsafe) 0))
-    (check "Error name" (> (text/code-unit-length (db/database--error-string 19)) 0))
-    (check "Complete" (must (db/database--complete "SELECT 1;")))
-    (check "Incomplete" (bool/= false (must (db/database--complete "SELECT 1"))))
-    (fails (db/database--open "db\u0000suffix" (variant _ case-create)) 21)))
+(fn/private library [(c t/resource--connection)] unit/T
+  (let s (must (db/database--connection--prepare c "SELECT sqlite_version(), sqlite_source_id()"))
+    (do
+      (row s)
+      (check "Version" (match (column s 0) ((case-text v) (text/= v (db/database--version))) (_ false)))
+      (check "Source ID" (match (column s 1) ((case-text v) (text/= v (db/database--source-id))) (_ false)))
+      (t/drop--statement s)
+      (check "Version number" (>= (db/database--version-number) 3037000))
+      (check "Thread mode" (>= (db/database--threadsafe) 0))
+      (check "Error name" (> (text/code-unit-length (db/database--error-string 19)) 0))
+      (check "Complete" (must (db/database--complete "SELECT 1;")))
+      (check "Incomplete" (bool/= false (must (db/database--complete "SELECT 1"))))
+      (fails (db/database--open "db\u0000suffix" (variant _ case-create)) 21))))
 
 (fn/private verify [] unit/T
   (let c (must (db/database--open ":memory:" (variant _ case-create)))
     (do
+      (library c)
       (state c)
       (metadata c)
       (storage c)
@@ -497,7 +501,7 @@
 ; Exercises the native database interface.
 (fn run--run [] (result/T unit/T unit/T)
   (match (db/environment--get-arguments)
-    ((:array _ "verify" path) (do (library) (verify) (files path) (variant _ Ok ())))
+    ((:array _ "verify" path) (do (verify) (files path) (variant _ Ok ())))
     ((:array _ "trap" path) (do (trap-with-owners path) (raise ())))
     ((:array _ "trap-backup" path) (do (trap-with-backup path) (raise ())))
     ((:array _ "recover" path) (do (recovered path) (variant _ Ok ())))

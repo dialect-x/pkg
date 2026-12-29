@@ -43,6 +43,13 @@ void *wit_alloc(wit_call *, size_t);
 // Borrows a NUL-terminated UTF-8 string without its terminator.
 wit_string wit_text(const char *);
 
+// Checks that the bytes encode Unicode scalar values, allowing embedded NUL.
+bool wit_valid_text(wit_string);
+
+// Returns a NUL-terminated string borrowed for this call.
+// Returns NULL for embedded NUL or an allocation failure, which also records a trap.
+const char *wit_terminate(wit_call *, wit_string);
+
 // Copies a string into temporary storage before its native owner releases it.
 wit_string wit_copy(wit_call *, wit_string);
 

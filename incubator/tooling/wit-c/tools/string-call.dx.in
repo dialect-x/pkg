@@ -1,0 +1,17 @@
+(import incoming :as host)
+(import std/result)
+(import std/text)
+
+; Checks a direct C string beside a length-delimited provider input.
+(fn run--run [] (result/T unit/T unit/T)
+  (match (host/environment--get-arguments)
+    ((:array _ "success")
+      (if (and
+        (text/= (host/path--name "root/notes/🍋.txt") "🍋.txt")
+        (text/= (host/path--name "dir/") "")
+        (text/= (host/path--name "") "")
+        (= (host/path--length "a\u0000🍋") 6))
+        (variant _ Ok ()) (raise ())))
+    ((:array _ "nul") (do (host/path--name "stop\u0000here") (raise ())))
+    ((:array _ input) (do (host/path--name input) (raise ())))
+    (_ (raise ()))))

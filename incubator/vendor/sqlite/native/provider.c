@@ -26,27 +26,8 @@ static bool failure(sql_error *error, int code, const char *reason) {
   return false;
 }
 
-// SQLite can hold malformed UTF-8 in a TEXT column, including a CAST of arbitrary bytes.
-// Only Unicode scalar values can cross the component boundary as strings.
-static bool valid_text(wit_string text) {
-  const unsigned char *s = (const unsigned char *)text.data;
-  for (size_t i = 0; i < text.size;) {
-    unsigned first = s[i++];
-    if (first < 0x80) continue;
-    if (first < 0xc2 || first > 0xf4) return false;
-    size_t extra = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
-    if (extra > text.size - i) return false;
-    if ((first == 0xe0 && s[i] < 0xa0) || (first == 0xed && s[i] >= 0xa0) ||
-        (first == 0xf0 && s[i] < 0x90) || (first == 0xf4 && s[i] >= 0x90)) return false;
-    while (extra--) {
-      if ((s[i++] & 0xc0) != 0x80) return false;
-    }
-  }
-  return true;
-}
-
 static bool checked(wit_string text, wit_string *out, sql_error *error) {
-  if (!valid_text(text)) return failure(error, SQLITE_MISMATCH, "Expected UTF-8 text");
+  if (!wit_valid_text(text)) return failure(error, SQLITE_MISMATCH, "Expected UTF-8 text");
   *out = text;
   return true;
 }
@@ -63,7 +44,7 @@ static bool status(wit_call *c, sqlite3 *db, int rc, sql_error *error) {
   wit_string message = wit_text(sqlite3_errstr(rc));
   if (db && (extended & 255) == primary) {
     wit_string detail = wit_text(sqlite3_errmsg(db));
-    if (valid_text(detail)) message = wit_copy(c, detail);
+    if (wit_valid_text(detail)) message = wit_copy(c, detail);
   } else {
     extended = rc;
   }
@@ -76,40 +57,9 @@ static const char *terminated(wit_call *c, wit_string s, sql_error *error) {
     failure(error, SQLITE_TOOBIG, "String exceeds SQLite byte count");
     return NULL;
   }
-  if (s.size && memchr(s.data, 0, s.size)) {
-    failure(error, SQLITE_MISUSE, "Embedded NUL");
-    return NULL;
-  }
-  char *text = wit_alloc(c, s.size + 1);
-  if (!text) return NULL;
-  if (s.size) memcpy(text, s.data, s.size);
-  text[s.size] = 0;
+  const char *text = wit_terminate(c, s);
+  if (!text) failure(error, SQLITE_MISUSE, "Embedded NUL");
   return text;
-}
-
-static wit_string sql_version(wit_call *c) {
-  (void)c;
-  return wit_text(sqlite3_libversion());
-}
-
-static int32_t sql_version_number(wit_call *c) {
-  (void)c;
-  return sqlite3_libversion_number();
-}
-
-static wit_string sql_source_id(wit_call *c) {
-  (void)c;
-  return wit_text(sqlite3_sourceid());
-}
-
-static int32_t sql_threadsafe(wit_call *c) {
-  (void)c;
-  return sqlite3_threadsafe();
-}
-
-static wit_string sql_error_string(wit_call *c, int32_t code) {
-  (void)c;
-  return wit_text(sqlite3_errstr(code));
 }
 
 static bool sql_complete(wit_call *c, wit_string sql, bool *out, sql_error *error) {
