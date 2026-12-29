@@ -2,6 +2,7 @@
 ; Reads bounded ranges of a file or a byte array using signed 64-bit offsets.
 
 (import std/byte-array)
+(import std/iter)
 (import std/option)
 
 ; Borrows a contiguous byte range with its own zero-based offsets.
@@ -32,19 +33,48 @@
 ; Counts the bytes in this view.
 (fn length [(v T)] i64/T (i64/- (get v end) (get v start)))
 
+(fn/private part [(v T) (start i64/T) (end i64/T)] T
+  (new T start end (get v find) (get v copy)))
+
 ; Borrows the bytes from start up to but excluding end, returning None for an invalid range.
 (fn slice [(v T) (start i64/T) (end i64/T)] (option/T T)
   (if (and (i64/>= start (i64/from-i32 0)) (i64/<= start end) (i64/<= end (length v)))
-    (variant _ Some (new T (i64/+ (get v start) start) (i64/+ (get v start) end) (get v find) (get v copy)))
+    (variant _ Some (part v (i64/+ (get v start) start) (i64/+ (get v start) end)))
     (variant _ None)))
+
+(fn/private valid-byte [(value i32/T)] bool/T
+  (and (>= value 0) (<= value 255)))
+
+; Returns the absolute offset of a match or the end of the view.
+(fn/private boundary [(v T) (start i64/T) (value i32/T)] i64/T
+  (let found (apply (get v find) start (get v end) value)
+    (if (and (i64/>= found start) (i64/< found (get v end))) found (get v end))))
 
 ; Finds the first offset of a byte relative to the view.
 ; Returns None for a missing byte or a value outside 0 through 255.
 (fn find-byte [(v T) (value i32/T)] (option/T i64/T)
-  (if (or (< value 0) (> value 255) (i64/= (get v start) (get v end))) (variant _ None)
-    (let found (apply (get v find) (get v start) (get v end) value)
-      (if (or (i64/< found (get v start)) (i64/>= found (get v end))) (variant _ None)
+  (if (or (! (valid-byte value)) (i64/= (get v start) (get v end))) (variant _ None)
+    (let found (boundary v (get v start) value)
+      (if (i64/= found (get v end)) (variant _ None)
         (variant _ Some (i64/- found (get v start)))))))
+
+(struct/private Records [(view T) (terminator i32/T) (mut at i64/T)])
+
+(fn/private pull [(cursor Records)] (option/T T)
+  (let {view v terminator byte at at} cursor
+    (if (i64/= at (get v end)) (variant _ None)
+      (let stop (boundary v at byte)
+        (do
+          (set cursor at (if (i64/= stop (get v end)) stop (i64/+ stop (i64/from-i32 1))))
+          (variant _ Some (part v at stop)))))))
+
+(impl iter/Cursor Records (type Item T) (next pull))
+
+; Yields borrowed records on demand, excluding each terminator byte.
+; Keeps empty records and a nonempty final suffix without adding a record after a final terminator.
+; Yields nothing for an empty view or a terminator outside 0 through 255.
+(fn records [(v T) (terminator i32/T)] (iter/T T)
+  (iter/of-cursor (new Records v terminator (if (valid-byte terminator) (get v start) (get v end)))))
 
 (fn/private fits [(v T) (offset i64/T) (count i32/T)] bool/T
   (and (i64/>= offset (i64/from-i32 0)) (>= count 0)

@@ -1,5 +1,6 @@
 (import file)
 (import view)
+(import std/iter)
 (import std/option)
 
 ; Checks that the host exposes the empty file without mapping a page.
@@ -7,8 +8,23 @@
   (let v (file/mapped)
     (and
       (i64/= (view/length v) (i64/from-i32 0))
+      (option/is-none (iter/next (view/records v 0)))
       (match (view/find-byte v 0) ((None) true) (_ false))
       (match (view/read v (i64/from-i32 0) 0) ((Some out) (= (byte-array/length out) 0)) (_ false)))))
+
+(fn/private check-records [(v view/T) (terminator i32/T) (length i32/T) (next i32/T)] bool/T
+  (let records (view/records v terminator)
+    (and
+      (match (iter/next records)
+        ((Some head) (i64/= (view/length head) (i64/from-i32 length)))
+        (_ false))
+      (match (iter/next records)
+        ((Some tail)
+          (match (view/read tail (i64/from-i32 0) 1)
+            ((Some bytes) (= (byte-array/get bytes 0) next))
+            (_ false)))
+        (_ false))
+      (option/is-none (iter/next records)))))
 
 ; Checks a bounded search near the final byte.
 (fn search [] bool/T
@@ -16,6 +32,7 @@
     (match (view/slice v (i64/from-i32 2) (view/length v))
       ((Some part)
         (and
+          (check-records part 42 65534 43)
           (match (view/find-byte part 255) ((Some i) (i64/= i (i64/from-i32 131071))) (_ false))
           (match (view/find-byte part 1) ((None) true) (_ false))))
       (_ false))))
@@ -69,6 +86,7 @@
       (match (view/slice v (i64/- n (i64/from-i32 1)) (view/length v))
         ((Some tail)
           (and
+            (check-records tail 255 3 64)
             (match (view/find-byte tail 255) ((Some at) (i64/= at (i64/from-i32 3))) (_ false))
             (match (view/read tail (i64/from-i32 0) 5)
               ((Some b)
