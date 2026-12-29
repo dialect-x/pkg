@@ -1,8 +1,8 @@
-# Model Context Protocol metadata, resources and tool results
+# Model Context Protocol metadata, resources and tools
 
 Use `revision` to prepare requests and check responses for the [2026-07-28 MCP revision](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 Use `resource` to exchange a resource URI and [one text item](#reading-one-text-resource).
-Use `tool` to [exchange tool results](#exchanging-tool-results).
+Use `tool` to [list and call tools](#listing-and-calling-tools) and [exchange tool results](#exchanging-tool-results).
 The modules take and return dX values.
 The caller owns the transport, JSON-RPC envelopes, permissions, timeouts and retry policy.
 
@@ -79,6 +79,53 @@ This helper deliberately reads just one text item.
 It reports `ExpectedOne` when `contents` is missing, malformed, empty or has several entries.
 Any `blob` field on a single item gives `Binary`, even alongside text.
 A missing or non-string URI or text gives `InvalidText`.
+
+## Listing and calling tools
+
+Use `tool/List` and `tool/Page` for the parameters and result of [`tools/list`](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+Use `tool/Call` for the parameters of `tools/call`.
+A page keeps each descriptor as a JSON value so you can select the tools you allow before decoding their schemas.
+The caller checks the revision metadata and result type, limits the number of pages and handles repeated cursors.
+
+```dx
+(import tool)
+(import std/array)
+(import std/json)
+(import std/option)
+(import std/text)
+
+(struct/private Schema [(type text/T)] :derive [json/Encode])
+(struct/private Description [(name text/T) (inputSchema Schema)] :derive [json/Encode])
+(struct/private Arguments [(city text/T)] :derive [json/Encode json/Decode])
+
+(test "carry a cursor into the next request"
+  (let/* [
+    (item (json/of (new Description "weather" (new Schema "object"))))
+    (page (new tool/Page (array/literal _ item) (variant _ Some "opaque")))]
+    (match ((json/decode tool/Page) (json/of page))
+      ((Ok {tools (:array entry) nextCursor next})
+        (and
+          (match (json/field entry "name") ((Some (String "weather")) true) (_ false))
+          (match (json/field (json/of (new tool/List next)) "cursor")
+            ((Some (String "opaque")) true)
+            (_ false))))
+      (_ false))))
+
+(test "decode the arguments for a known tool"
+  (let call (new tool/Call "weather" (variant _ Some (json/of (new Arguments "Oslo"))))
+    (match ((json/decode tool/Call) (json/of call))
+      ((Ok {name "weather" arguments (Some args)})
+        (match ((json/decode Arguments) args)
+          ((Ok {city "Oslo"}) true)
+          (_ false)))
+      (_ false))))
+```
+
+`None` omits a cursor or the arguments field.
+Use `None` for the first request and for the last page.
+For a call, distinguish absent arguments from an explicit empty object.
+The record preserves any supplied JSON value, including an explicit `null`.
+Check that the value is an object, validate it against the tool schema and check permission before running any code.
 
 ## Exchanging tool results
 

@@ -1,10 +1,27 @@
 ; @module
-; Builds tool result bodies and extracts text content blocks.
+; Exchanges tool listings, calls and results.
 
 (import std/array)
 (import std/json)
+(import std/option)
 (import std/result)
 (import std/text)
+
+; Carries an optional tools/list cursor without interpreting it.
+(struct List
+  [(cursor (option/T text/T) :json/optional)]
+  :derive [json/Encode json/Decode])
+
+; Preserves raw tool descriptions for selective decoding and an optional next cursor.
+(struct Page
+  [(tools (array/T json/T)) (nextCursor (option/T text/T) :json/optional)]
+  :derive [json/Encode json/Decode])
+
+; Carries a tool name and optional opaque arguments.
+; Callers check that supplied arguments are an object before binding or dispatch.
+(struct Call
+  [(name text/T) (arguments (option/T json/T) :json/optional)]
+  :derive [json/Encode json/Decode])
 
 ; Distinguishes the content array, block type and text field.
 (enum TextError (MissingContent) (NotText) (InvalidText))
