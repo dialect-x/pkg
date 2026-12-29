@@ -1,0 +1,25 @@
+(import incoming)
+(import std/result)
+(import std/text)
+
+(fn/private check-options [(i i32/T)] bool/T
+  (match (incoming/build--compileoption-get i)
+    ((None) (> i 0))
+    ((Some name)
+      (and (> (text/code-unit-length name) 0)
+        (= (incoming/build--compileoption-used name) 1)
+        (check-options (+ i 1))))))
+
+; Checks borrowed SQLite strings, nullable results and the order of scalar and pointer arguments.
+(fn run--run [] (result/T unit/T unit/T)
+  (if (and
+    (text/starts-with (incoming/build--libversion) "3.")
+    (>= (incoming/build--libversion-number) 3000000)
+    (>= (incoming/build--threadsafe) 0)
+    (<= (incoming/build--threadsafe) 2)
+    (= (incoming/build--strlike "file_%.dx" "file-a.dx" 0) 0)
+    (!= (incoming/build--strlike "file-a.dx" "file_%.dx" 0) 0)
+    (= (incoming/build--compileoption-used "MISSING_TEST_OPTION") 0)
+    (match (incoming/build--compileoption-get 2147483647) ((None) true) (_ false))
+    (check-options 0))
+    (variant _ Ok ()) (raise ())))
