@@ -7,6 +7,13 @@
 (import std/pair)
 (import std/result)
 
+(fn/private features [] bool/T
+  (and
+    (= (t/bits--feature (host/buffer--available (t/empty--feature))) 0)
+    (= (t/bits--feature (host/buffer--available (t/singleton--feature (variant _ flag-compression)))) 0)
+    (= (t/bits--feature (host/buffer--available (t/of-bits--feature 7))) 5)
+    (= (t/bits--feature (host/buffer--available (t/of-bits--feature 4))) 4)))
+
 (fn/private snapshots [] bool/T
   (let/* [
     (items (array/init 24 (lambda [i] (host/buffer--copy (byte-array/literal i)))))
@@ -66,7 +73,7 @@
   (match (host/environment--get-arguments)
     ((:array "demo" "" "two words") (if (profile) (variant _ Ok ()) (raise ())))
     ((:array _ "round trip")
-      (if (and (snapshots) (ranges) (values))
+      (if (and (features) (snapshots) (ranges) (values))
         (do (host/buffer--copy (byte-array/create 0)) (variant _ Ok ()))
         (raise ())))
     ((:array _ "trap") (do (host/buffer--copy (byte-array/create 0)) (trap)))

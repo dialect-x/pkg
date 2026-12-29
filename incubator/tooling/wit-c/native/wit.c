@@ -320,6 +320,37 @@ size_t wit_case(wit_call *call, const wit_val *v, bool variant,
   return n;
 }
 
+uint32_t wit_read_flags(wit_call *call, const wit_val *v, const char *const *names, size_t n) {
+  if (!v || v->kind != WASMTIME_COMPONENT_FLAGS || n > 32 || v->of.flags.size > n) {
+    wit_fail(call, "Expected WIT flags");
+    return 0;
+  }
+  uint32_t bits = 0;
+  for (size_t i = 0; i < v->of.flags.size; ++i) {
+    size_t j = 0;
+    while (j < n && !matches(&v->of.flags.data[i], names[j])) ++j;
+    if (j == n || (bits & (UINT32_C(1) << j))) {
+      wit_fail(call, "Unknown or repeated WIT flag");
+      return 0;
+    }
+    bits |= UINT32_C(1) << j;
+  }
+  return bits;
+}
+
+wit_val wit_write_flags(wit_call *call, uint32_t bits, const char *const *names, size_t n) {
+  if (n > 32 || (n < 32 && (bits >> n))) return wit_invalid(call, "Undeclared WIT flag bits");
+  size_t count = 0;
+  for (uint32_t rest = bits; rest; rest &= rest - 1) ++count;
+  wit_val out = {.kind = WASMTIME_COMPONENT_FLAGS};
+  wasmtime_component_valflags_new_uninit(&out.of.flags, count);
+  size_t next = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (bits & (UINT32_C(1) << i)) out.of.flags.data[next++] = name_of(names[i]);
+  }
+  return out;
+}
+
 const wit_val *wit_payload(wit_call *call, const wit_val *v, bool present) {
   if (!v || v->kind != WASMTIME_COMPONENT_VARIANT || (v->of.variant.val != NULL) != present) {
     wit_fail(call, "Unexpected WIT variant payload");
