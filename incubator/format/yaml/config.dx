@@ -84,7 +84,8 @@
       (10 1)
       (13 (if (= (unit source (+ stop 1)) 10) 2 1))
       (_ (raise (error p (- stop start) (variant _ Syntax))))))
-    (skip (and (! block) (or (= left stop) (= (unit source left) 35))))]
+    (skip (and (! block) (let content (spaces source left)
+      (or (= content stop) (= (unit source content) 35)))))]
     (do
       (set p offset (+ stop width))
       (set p s (if skip "" (text/slice-code-units source start stop)))
@@ -128,13 +129,16 @@
   (mut pending i32/T)
   (mut ordinary bool/T)])
 
+(fn folded-break [(breaks i32/T)] text/T
+  (if (= breaks 1) " " (text/repeat "\n" (- breaks 1))))
+
 (fn append-line [(body Body) (line text/T)] unit/T
   (let/* [
     (ordinary (! (space (unit line 0))))
     (breaks (get body pending))
     (fold (and (get body fold) ordinary (get body ordinary)))
     (gap (if fold
-      (if (= breaks 1) " " (text/repeat "\n" (- breaks 1)))
+      (folded-break breaks)
       (text/repeat "\n" breaks)))]
     (do
       (text/append (get body out) gap)
@@ -337,11 +341,58 @@
 
 ; Stop before a separated comment or key separator and exclude trailing spaces.
 (fn plain-end [(s text/T) (i i32/T) (last i32/T) (flow bool/T)] i32/T
-  (let c (unit s i)
-    (if (or (= c -1) (and (= c 35) (> i last)) (and flow (delimiter c))
-      (and (= c 58) (plain-break s (+ i 1) flow)))
-      last
-      (plain-end s (+ i 1) (if (space c) last (+ i 1)) flow))))
+  (if (= i (text/code-unit-length s)) last
+    (let c (text/code-unit-at s i)
+      (match c
+        ((:or 9 32) (plain-end s (+ i 1) last flow))
+        (_
+          (if (or (and (= c 35) (> i last)) (and flow (delimiter c))
+            (and (= c 58) (plain-break s (+ i 1) flow)))
+            last
+            (plain-end s (+ i 1) (+ i 1) flow)))))))
+
+; Stop at a sibling before allocating a cursor or copying its text.
+(fn may-fold [(s text/T) (at i32/T) (minimum i32/T)] bool/T
+  (match (unit s at)
+    (-1 false)
+    ((:or 10 13) true)
+    (32 (or (<= minimum 1) (may-fold s (+ at 1) (- minimum 1))))
+    (_ (= minimum 0))))
+
+; Probe across blank lines without consuming a sibling, comment or document marker.
+(fn plain-next [(q Reader) (flow bool/T) (minimum i32/T)] (result/T bool/T Error)
+  (do
+    (try/result (read-line q true))
+    (skip q)
+    (if (= (peek q) -1)
+      (if (may-fold (get q source) (get q offset) minimum) (plain-next q flow minimum) (variant _ Ok false))
+      (variant _ Ok (! (or (boundary q) (and flow (delimiter (peek q)))))))))
+
+(fn plain-lines [(p Reader) (q Reader) (flow bool/T) (minimum i32/T) (out text/Builder)]
+  (result/T Token Error)
+  (let/* [
+    (s (get q s))
+    (start (get q at))
+    (stop (plain-end s start start flow))]
+    (do
+      (if (= start stop) (raise (error q start (variant _ Syntax))) ())
+      (text/append out (folded-break (- (get q line) (get p line))))
+      (text/append out (text/slice-code-units s start stop))
+      (set q at (spaces s stop))
+      (set p offset (get q offset))
+      (set p line (get q line))
+      (set p s s)
+      (set p at (get q at))
+      (if (and (= (peek q) -1) (may-fold (get q source) (get q offset) minimum)
+        (try/result (plain-next q flow minimum)))
+        (plain-lines p q flow minimum out)
+        (variant _ Ok (new Token (text/of-builder out) false))))))
+
+(fn plain [(p Reader) (flow bool/T) (minimum i32/T) (value text/T)] (result/T Token Error)
+  (let q (with p {s "" at 0})
+    (if (! (try/result (plain-next q flow minimum))) (variant _ Ok (new Token value false))
+      (let out (text/builder)
+        (do (text/append out value) (plain-lines p q flow minimum out))))))
 
 ; An implicit key cannot continue onto another line.
 (fn word [(p Reader) (flow bool/T) (minimum i32/T :default -1)] (result/T Token Error)
@@ -357,9 +408,15 @@
           (if (or (= stop at) (= c 35) (delimiter c)
             (and (or (= c 45) (= c 63)) (plain-break s (+ at 1) flow)))
             (raise (error p at (variant _ Syntax)))
-            (do
-              (set p at (spaces s stop))
-              (variant _ Ok (new Token (text/slice-code-units s at stop) false)))))))))
+            (let/* [
+              (n (text/code-unit-length s))
+              (after (if (= stop n) n (spaces s stop)))
+              (value (text/slice-code-units s at stop))]
+              (do
+                (set p at after)
+                (if (and (= after n) (>= minimum 0) (may-fold (get p source) (get p offset) minimum))
+                  (plain p flow minimum value)
+                  (variant _ Ok (new Token value false)))))))))))
 
 (fn scalar [(token Token)] json/T
   (let s (get token value)

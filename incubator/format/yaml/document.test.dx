@@ -102,8 +102,16 @@
       (done first)
       (item other "false"))))
 
+(test "plain values fold until an unindented document marker"
+  (let docs (config/documents "1\n2\n---\nfirst\n ---\n...more\n...\nlast\n")
+    (and
+      (item docs "\"1 2\"")
+      (item docs "\"first --- ...more\"")
+      (item docs "\"last\"")
+      (done docs))))
+
 (test "adjacent scalars without a document boundary are rejected"
-  (let docs (config/documents "1\n2\n---\n3")
+  (let docs (config/documents "'1'\n2\n---\n3")
     (and
       (match (iter/next docs) ((Some (Err {line 2 column 1 kind (Indentation)})) true) (_ false))
       (done docs))))

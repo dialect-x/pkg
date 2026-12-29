@@ -199,7 +199,7 @@
 (test "misaligned, unexpected and mixed siblings fail"
   (and
     (rejects "a:\n   foo: x\n  bar: y")
-    (rejects "- foo\n - bar")
+    (rejects "- 'foo'\n - bar")
     (rejects "a: 1\n  b: 2")
     (rejects "a: 1\n- 2")
     (rejects "a: b: c")
@@ -240,6 +240,43 @@
     (rejects "- [\n\ttrue]")
     (match (config/read "- tags: [1,\n  2]")
       ((Err {line 2 column 3 kind (Indentation)}) true)
+      (_ false))))
+
+(test "plain values discard surrounding whitespace and keep one line feed per empty line"
+  (and
+    (reads "first  \r\n   second\t\r\r\n \t\n\tthird  \n\n" "\"first second\\n\\nthird\"")
+    (reads "key:\n    one\n two\n  \t\n  \tthree\nnext: 0" "{\"key\":\"one two\\nthree\",\"next\":0}")))
+
+(test "plain sequence values use the parent margin and resolve types after folding"
+  (and
+    (reads "- foo\n - bar\n- true\n  again\n- true" "[\"foo - bar\",\"true again\",true]")
+    (reads "  k: 42\n    see https://host:80/#part # end\n  n: null" "{\"k\":\"42 see https://host:80/#part\",\"n\":null}")))
+
+(test "plain flow values leave comments and delimiters for the collection"
+  (and
+    (reads "[a\n b]" "[\"a b\"]")
+    (reads "[where\n  ? here]" "[\"where ? here\"]")
+    (reads
+      "items: [a\n  b # end\n  , {x: hello\n  there\n  }, 2\n  ]\nnext: 0"
+      "{\"items\":[\"a b\",{\"x\":\"hello there\"},2],\"next\":0}")))
+
+(test "a comment ends a plain value even when followed by indented text"
+  (and
+    (reads "a: one\n  \t\n  # end\nb: two" "{\"a\":\"one\",\"b\":\"two\"}")
+    (rejects "a: one # end\n  two")
+    (rejects "a: one\n  # end\n  two")
+    (rejects "one\n\n# end\ntwo")
+    (rejects "[one\n  # end\n  two]")))
+
+(test "a continued plain value cannot turn into a key or bypass indentation"
+  (and
+    (rejects "one\n  two: value")
+    (rejects "a: one\n  : value")
+    (rejects "{one\n  two: value}")
+    (rejects "items: [one\ntwo]")
+    (rejects "a: one\n\ttwo")
+    (match (config/read "a: [one\n  two🙂\n  three: bad]")
+      ((Err {line 3 column 8 kind (Syntax)}) true)
       (_ false))))
 
 (test "quoted values fold breaks and preserve one line feed per empty line"
@@ -311,9 +348,9 @@
     (string-is (text/format "x\n" (text/repeat "\n" 4096) "y")
       (text/format "x" (text/repeat "\n" 4096) "y"))))
 
-(test "a line break cannot replace a separator or divide a key or plain scalar"
+(test "a line break cannot replace a separator or divide a key"
   (and
-    (rejects "[a\n b]")
+    (rejects "['a'\n b]")
     (rejects "[a,\n ,b]")
     (rejects "{a: 1\n b: 2}")
     (rejects "{a:\n }")
@@ -405,6 +442,11 @@
   (reads
     "a: |+\n    \n  # outside\nb: |\n  \n  # inside\n"
     "{\"a\":\"\\n\",\"b\":\"\\n# inside\\n\"}"))
+
+(test "a blank line with a tab may separate siblings but cannot indent a block scalar"
+  (and
+    (reads "a: 1\n\t\nb: 2" "{\"a\":1,\"b\":2}")
+    (rejects "a: |\n\t\nb: 2")))
 
 (test "blocks reject misaligned content, invalid indicators and adjacent comments"
   (and (rejects "k: |\n    first\n   second\n") (rejects "|\n   \n  first\n")
