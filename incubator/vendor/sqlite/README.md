@@ -78,6 +78,45 @@ Inspect the final component with `wasm-tools component wit guest/app.wasm` to se
 The native host runs the `wasi:cli/run` export and supplies the SQLite imports.
 Plain `dx run` does not supply this provider.
 
+## Prepare a script
+
+Use `connection.prepare` for exactly one statement and `connection.exec` for a script whose rows you can discard.
+When you need to bind parameters or inspect results in a script, `connection.prepare-next` calls [`sqlite3_prepare_v3`](https://www.sqlite.org/c3ref/prepare.html).
+SQLite identifies the first statement, including any semicolons in strings, comments or trigger bodies.
+The call returns `None` for empty input or comments alone.
+Otherwise it returns an owned `statement` and a `tail` containing the exact uncompiled suffix, including leading whitespace.
+A syntax error in a later statement appears when you prepare that suffix.
+
+The visitor below can bind values and step the statement until completion.
+The caller finalizes and drops the statement even if the visitor returns an error.
+
+```lisp
+(import incoming :as db)
+(import wit-type :as t)
+(import std/result)
+
+; Lends each statement to the visitor and closes it before compiling the next one.
+(fn visit-script [(c t/resource--connection) (sql text/T)
+  (visit (-> t/resource--statement (result/T unit/T t/record--error)))] (result/T unit/T t/record--error)
+  (match (try/result (db/database--connection--prepare-next c sql (t/empty--prepare-flags)))
+    ((None) (variant _ Ok ()))
+    ((Some {statement s tail rest})
+      (let/* [
+        (answer (visit s))
+        (closed (db/database--statement--finalize s))]
+        (do
+          (t/drop--statement s)
+          (try/result answer)
+          (try/result closed)
+          (visit-script c rest visit))))))
+```
+
+Use [prepare flags](https://www.sqlite.org/c3ref/c_prepare_dont_log.html) to hint at repeated use with `flag-persistent` or reject virtual tables with `flag-no-vtab`.
+For example, pass `(t/singleton--prepare-flags (variant _ flag-persistent))` for a statement you plan to reset and reuse.
+The provider rejects embedded NUL anywhere in the SQL.
+Each call copies the remaining string across the component boundary.
+Use `exec` for large scripts when you do not need individual statements.
+
 ## Read a complete row
 
 Use `step` and `column` for a single value or a subset of columns.
@@ -185,7 +224,7 @@ Finishing or dropping an incomplete backup rolls back its writes.
 | SQLite operations | Guest contract |
 | --- | --- |
 | [Open](https://www.sqlite.org/c3ref/open.html) and [close](https://www.sqlite.org/c3ref/close.html) | `open(path, access)` selects read-only, read-write or read-write with creation. Check `connection.read-only` for the actual access. |
-| [Prepare](https://www.sqlite.org/c3ref/prepare.html) and [exec](https://www.sqlite.org/c3ref/exec.html) | `prepare` takes one statement with optional trailing whitespace. Use `exec` for a script without result rows, including transaction and savepoint commands. |
+| [Prepare](https://www.sqlite.org/c3ref/prepare.html) and [exec](https://www.sqlite.org/c3ref/exec.html) | `prepare` takes one statement with optional trailing whitespace. [`prepare-next`](#prepare-a-script) returns a statement and the uncompiled suffix. Use `exec` for a script without result rows. |
 | [Bind](https://www.sqlite.org/c3ref/bind_blob.html) and inspect parameters | Slots start at one. Named parameters include their prefix. `parameter-count` includes holes before a numbered slot. |
 | [Step](https://www.sqlite.org/c3ref/step.html) and [read columns](https://www.sqlite.org/c3ref/column_blob.html) | Read zero-based columns only after `row`. The value cases preserve signed 64-bit integers, doubles, text, bytes and NULL. The guest owns its copies after the next step. Use [batches](#read-rows-in-batches) to read several complete rows per call. |
 | [Reset](https://www.sqlite.org/c3ref/reset.html), [clear](https://www.sqlite.org/c3ref/clear_bindings.html) and [finalize](https://www.sqlite.org/c3ref/finalize.html) | Reset preserves bindings and can report the preceding execution error. Clear sets parameters to NULL. Finalize releases the statement even on error. |

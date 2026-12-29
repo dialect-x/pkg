@@ -113,6 +113,20 @@ interface database {
     finalize: func() -> result<_, error>;
   }
 
+  /// Configures sqlite3_prepare_v3 for a reusable statement or a query without virtual tables.
+  flags prepare-flags {
+    /// Hints that the caller plans to reuse the statement.
+    persistent,
+    /// Rejects statements that use virtual tables.
+    no-vtab,
+  }
+
+  /// Pairs an owned statement with the uncompiled suffix of the original SQL.
+  record prepared {
+    statement: statement,
+    tail: string,
+  }
+
   /// Owns an incremental BLOB handle on one row and retains its connection.
   resource blob-handle {
     /// Returns the number of bytes in the open value.
@@ -149,6 +163,9 @@ interface database {
     backup-init: func(destination-schema: string, source: borrow<connection>, source-schema: string) -> result<backup, error>;
     /// Prepares one statement and rejects empty input or additional statements.
     prepare: func(sql: string) -> result<statement, error>;
+    /// Prepares the first statement and preserves the remaining SQL exactly as SQLite left it.
+    /// Returns none when there is no statement to compile.
+    prepare-next: func(sql: string, options: prepare-flags) -> result<option<prepared>, error>;
     /// Executes a script and discards result rows.
     exec: func(sql: string) -> result<_, error>;
     /// Opens a fixed-size value for incremental I/O by rowid.

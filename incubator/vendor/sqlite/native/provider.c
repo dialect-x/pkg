@@ -325,19 +325,20 @@ static void sql_drop_backup(sql_backup *b) {
   free(b);
 }
 
-static bool sql_connection_prepare(wit_call *c, sql_connection *conn, wit_string sql,
-                                   sql_statement **out, sql_error *error) {
+static bool sql_connection_prepare_next(wit_call *c, sql_connection *conn, wit_string sql,
+                                        sql_prepare_flags options, sql_option_prepared *out, sql_error *error) {
   if (!connected(conn, error)) return false;
   const char *source = terminated(c, sql, error), *tail;
   if (!source) return false;
+  unsigned flags = 0;
+  if (options & sql_prepare_flags_persistent) flags |= SQLITE_PREPARE_PERSISTENT;
+  if (options & sql_prepare_flags_no_vtab) flags |= SQLITE_PREPARE_NO_VTAB;
   sqlite3_stmt *stmt = NULL;
-  int rc = sqlite3_prepare_v2(conn->db, source, (int)sql.size, &stmt, &tail);
+  int rc = sqlite3_prepare_v3(conn->db, source, (int)sql.size, flags, &stmt, &tail);
   if (!status(c, conn->db, rc, error)) return false;
-  if (!stmt) return failure(error, SQLITE_MISUSE, "Expected a statement");
-  while (*tail == ' ' || (*tail >= '\t' && *tail <= '\r')) ++tail;
-  if (*tail) {
-    sqlite3_finalize(stmt);
-    return failure(error, SQLITE_MISUSE, "Trailing SQL");
+  if (!stmt) {
+    *out = (sql_option_prepared){0};
+    return true;
   }
   sql_statement *s = malloc(sizeof *s);
   if (!s) {
@@ -346,7 +347,24 @@ static bool sql_connection_prepare(wit_call *c, sql_connection *conn, wit_string
   }
   ++conn->refs;
   *s = (sql_statement){conn, stmt};
-  *out = s;
+  // SQLite points into the terminated input, which stays alive until the binding copies the result.
+  wit_string rest = {tail, sql.size - (size_t)(tail - source)};
+  *out = (sql_option_prepared){true, {s, rest}};
+  return true;
+}
+
+static bool sql_connection_prepare(wit_call *c, sql_connection *conn, wit_string sql,
+                                   sql_statement **out, sql_error *error) {
+  sql_option_prepared next;
+  if (!sql_connection_prepare_next(c, conn, sql, 0, &next, error)) return false;
+  if (!next.present) return failure(error, SQLITE_MISUSE, "Expected a statement");
+  const char *tail = next.value.f_tail.data;
+  while (*tail == ' ' || (*tail >= '\t' && *tail <= '\r')) ++tail;
+  if (*tail) {
+    sql_drop_statement(next.value.f_statement);
+    return failure(error, SQLITE_MISUSE, "Trailing SQL");
+  }
+  *out = next.value.f_statement;
   return true;
 }
 

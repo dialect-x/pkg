@@ -42,16 +42,22 @@ static bool query(dx_sqlite_database_borrow_statement_t stmt, app_list_u8_t byte
 static bool round_trip(app_list_u8_t bytes) {
   app_string_t path, sql;
   app_string_set(&path, ":memory:");
-  app_string_set(&sql, "SELECT ?1, 7 UNION ALL SELECT X'00ff', -2");
+  app_string_set(&sql, "SELECT ?1, 7 UNION ALL SELECT X'00ff', -2; SELECT 42");
   dx_sqlite_database_own_connection_t db;
   dx_sqlite_database_error_t error;
   if (!dx_sqlite_database_open(&path, DX_SQLITE_DATABASE_MODE_CREATE, &db, &error)) return sqlite_failure(&error);
-  dx_sqlite_database_own_statement_t stmt;
-  bool ok = dx_sqlite_database_method_connection_prepare(dx_sqlite_database_borrow_connection(db), &sql, &stmt, &error);
+  dx_sqlite_database_option_prepared_t next;
+  bool ok = dx_sqlite_database_method_connection_prepare_next(dx_sqlite_database_borrow_connection(db), &sql,
+    DX_SQLITE_DATABASE_PREPARE_FLAGS_PERSISTENT, &next, &error);
   dx_sqlite_database_connection_drop_own(db);
   if (!ok) return sqlite_failure(&error);
-  ok = query(dx_sqlite_database_borrow_statement(stmt), bytes);
-  dx_sqlite_database_statement_drop_own(stmt);
+  if (!next.is_some) return false;
+  const char suffix[] = " SELECT 42";
+  app_string_t *tail = &next.val.tail;
+  ok = tail->len == sizeof suffix - 1 && !memcmp(tail->ptr, suffix, tail->len);
+  app_string_free(tail);
+  ok = ok && query(dx_sqlite_database_borrow_statement(next.val.statement), bytes);
+  dx_sqlite_database_statement_drop_own(next.val.statement);
   return ok;
 }
 

@@ -414,6 +414,7 @@
       (fails (db/database--connection--prepare c "SELECT ?5") 1)
       (check "Restore limit" (= 4 (must (db/database--connection--limit c (variant _ case-variable-number) saved))))
       (fails (db/database--connection--prepare c "SELECT 1;SELECT 2") 21)
+      (t/drop--statement (must (db/database--connection--prepare c "SELECT 1; \t\r\n")))
       (fails (db/database--connection--prepare c "-- empty") 21)
       (fails (db/database--connection--exec c "SELECT 1\u0000;SELECT 2") 21)
       (check "Unknown schema" (option/is-none (must (db/database--connection--read-only c "missing"))))
@@ -642,6 +643,71 @@
       (check "Incomplete" (bool/= false (must (db/database--complete "SELECT 1"))))
       (fails (db/database--open "db\u0000suffix" (variant _ case-create)) 21))))
 
+(fn/private next-sql [(c t/resource--connection) (sql text/T)] t/record--prepared
+  (match (must (db/database--connection--prepare-next c sql (t/singleton--prepare-flags (variant _ flag-persistent))))
+    ((Some next) next)
+    (_ (do (report "Expected a prepared statement") (trap)))))
+
+(fn/private trigger-tail [(c t/resource--connection)] unit/T
+  (let/* [
+    (_ (must (db/database--connection--exec c "CREATE TEMP TABLE src(q)")))
+    (_ (must (db/database--connection--exec c "CREATE TEMP TABLE dest(v)")))
+    (suffix "  -- λ\nINSERT INTO src VALUES (1);")
+    (input (text/format "CREATE TEMP TRIGGER tr AFTER INSERT ON src BEGIN "
+      "INSERT INTO dest VALUES ('a;b'); INSERT INTO dest VALUES ('c'); END;" suffix))
+    (p1 (next-sql c input))
+    (s1 (get p1 statement))
+    (_ (check "Trigger tail" (text/= (get p1 tail) suffix)))
+    (_ (done s1))
+    (_ (t/drop--statement s1))
+    (p2 (next-sql c (get p1 tail)))
+    (s2 (get p2 statement))
+    (_ (check "No SQL after insert" (text/= (get p2 tail) "")))
+    (_ (done s2))
+    (_ (t/drop--statement s2))
+    (s3 (must (db/database--connection--prepare c "SELECT v FROM dest ORDER BY rowid")))]
+    (do
+      (row s3)
+      (check "First trigger insert" (match (column s3 0) ((case-text "a;b") true) (_ false)))
+      (row s3)
+      (check "Second trigger insert" (match (column s3 0) ((case-text "c") true) (_ false)))
+      (done s3)
+      (t/drop--statement s3))))
+
+(fn/private scripts [] unit/T
+  (let/* [
+    (c (must (db/database--open ":memory:" (variant _ case-create))))
+    (none (t/empty--prepare-flags))
+    (no-vtab (t/singleton--prepare-flags (variant _ flag-no-vtab)))
+    (virtual "SELECT name FROM pragma_table_info('sqlite_master')")
+    (allowed (get (next-sql c virtual) statement))]
+    (do
+      (row allowed)
+      (t/drop--statement allowed)
+      (fails (db/database--connection--prepare-next c virtual no-vtab) 1)
+      (fails (db/database--connection--prepare-next c virtual
+        (t/union--prepare-flags no-vtab (t/singleton--prepare-flags (variant _ flag-persistent)))) 1)
+      (check "No SQL" (option/is-none (must (db/database--connection--prepare-next c "" none))))
+      (check "Only comments" (option/is-none
+        (must (db/database--connection--prepare-next c " ; -- skip\n /* ; */" none))))
+      (fails (db/database--connection--prepare-next c "SELECT 1;\u0000SELECT 2" none) 21)
+      (trigger-tail c)
+      (let/* [
+        (tail " /* 🍋 */ bad syntax")
+        (query "SELECT '🍋;';")
+        (next (next-sql c (text/format query tail)))
+        (s (get next statement))]
+        (do
+          (check "Uncompiled tail" (text/= (get next tail) tail))
+          (check "Compiled prefix" (text/= (must (db/database--statement--sql s)) query))
+          (fails (db/database--connection--prepare-next c (get next tail) none) 1)
+          (fails (db/database--connection--close c) 5)
+          (t/drop--connection c)
+          (row s)
+          (check "Retained script statement" (match (column s 0) ((case-text "🍋;") true) (_ false)))
+          (done s)
+          (t/drop--statement s))))))
+
 (fn/private verify [] unit/T
   (let c (must (db/database--open ":memory:" (variant _ case-create)))
     (do
@@ -660,7 +726,9 @@
       (resets c)
       (blobs c)
       (lifetime)
+      (scripts)
       (must (db/database--connection--close c))
+      (fails (db/database--connection--prepare-next c "SELECT 1" (t/empty--prepare-flags)) 21)
       (fails (db/database--connection--changes c) 21)
       (backups c)
       (t/drop--connection c))))
