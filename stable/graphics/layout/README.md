@@ -50,11 +50,13 @@ The [component contract](wit/lib.wit) offers a single operation to Wasm hosts.
 The [implementation](wasm.dx) constructs a `Box` and delegates to the same `layout/contains` used by dX callers.
 Its six signed arguments are left, top, width, height, x and y.
 
-With dX v0.24.0, wasm-tools and Wasmtime 48, run these commands in this directory.
+With dX v0.25.0, wasm-tools and Wasmtime 48, run these commands in this directory.
 
 ```sh
+dx deps --wit --target provider --check-contract
 dx deps --wit --target provider --check-adapters wasm
 dx build --target provider -o layout.wasm
+dx deps --wit --target provider --check-component layout.wasm
 wasmtime run -W gc=y,function-references=y,tail-call=y --invoke 'contains(-3,7,9,4,5,10)' layout.wasm
 ```
 
@@ -63,12 +65,17 @@ The right edge at x = 6 and the bottom edge at y = 11 are outside.
 A component client can import `dx:layout/geometry@0.1.0` from the package's `wit/` directory.
 In a dX client, add `(depend ui)` inside the target's `world` when `ui` names this dependency.
 
-Run `bash tools/test-component.sh` to check the boundary cases.
+Run [`bash tools/test-component.sh`](tools/test-component.sh) to check the boundary cases.
+The script builds a client that uses the dX module to arrange [three boxes](#a-row-of-three-boxes) and the Wasm interface to locate a point.
+The client returns a zero-based index or `-1` for a gap or a point outside the row.
+For example, `pick(13,5)` misses all three boxes and `pick(14,5)` selects the middle one.
+
+The script links the client with `dx compose client.wasm --with layout.wasm -o linked.wasm`.
 Add `--rust` to build an [independent implementation](tools/geometry.rs) and compare both component interfaces and results.
 This requires a Rust compiler supporting the 2024 edition with the `wasm32-unknown-unknown` target installed.
 
-The [contract generator](https://github.com/dialect-x/dx/blob/80b410f51bee8d00b0e9380c5652340aa0196a0c5bca05d5de4cbb399e2bb140/docs/guide/library.md) requires a newer dX checkout.
-Run `dx deps --wit --target provider --check-contract` there with this library as the working directory.
+Both providers satisfy the [same contract](https://github.com/dialect-x/dx/blob/v0.25.0/docs/guide/library.md) and run with identical client bytes.
+The contract check catches a stale signature and the calls check how each provider handles the edges.
 After editing the public signature in `wasm.dx`, use `--print-contract` to preview the change and `--write-contract` to publish the updated file locally.
 Regenerate the [bindings](adapter.dx) with `dx deps --wit --target provider --write-adapters wasm` and repeat the component tests.
 

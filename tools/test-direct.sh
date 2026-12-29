@@ -61,8 +61,8 @@ fi
 grep -Fq 'Wrong signature for exports_dx_layout_geometry_contains' wrong.log
 
 check_provider() {
-  wasm-tools compose --no-imports -d "$1.wasm" client.wasm -o "$1-linked.wasm" 2>"$1.log" ||
-    { cat "$1.log" >&2; exit 1; }
+  dx deps --wit --target provider --check-component "$work/$1.wasm" "$layout"
+  dx compose client.wasm --with "$1.wasm" -o "$1-linked.wasm"
   wasmtime run -W gc=y,function-references=y,tail-call=y "$1-linked.wasm"
 }
 (cd "$layout" && dx build --target provider -o "$work/layout.wasm") || exit 1

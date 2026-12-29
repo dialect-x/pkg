@@ -5,7 +5,7 @@ The host registers only the requested WIT interfaces alongside WASI.
 Native providers run with the process's permissions.
 Use trusted components and inputs.
 
-Use dX v0.24.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Use dX v0.25.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
 For SQLite, install development headers and a library at version 3.37 or later.
 The examples run on Apple Silicon macOS, Linux ARM64 and Linux amd64.
 
@@ -74,6 +74,7 @@ The example implements only the operations the command imports.
 The [Layout contract](../stable/graphics/layout/wit/lib.wit) exposes one point test with six signed coordinates and dimensions.
 The [client](example/point.dx.in) checks all 262,144 combinations of eight boundary values against an independent calculation.
 The [test script](test-direct.sh) builds this command once and runs it with each implementation.
+It uses [dX v0.25.0](https://github.com/dialect-x/dx/blob/v0.25.0/docs/spec/components.md#linking-component-files) to check each provider component against Layout's WIT and link the compiled client with `dx compose`.
 
 ```sh
 bash tools/test-direct.sh
