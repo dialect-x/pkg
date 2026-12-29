@@ -1,6 +1,6 @@
 # Measurements
 
-Use `sample` to report the median and 95th percentile of nonnegative measurements in a common unit.
+Use `sample` to report the 50th and 95th percentiles of nonnegative measurements in a common unit.
 For example, a test runner can summarize elapsed times in milliseconds.
 
 ```dx
@@ -28,11 +28,14 @@ The returned `Distribution` encodes as a JSON object with numeric fields `sample
 Both `sample/summarize` and `sample/round` take `:places`, defaulting to one decimal place.
 Use `:places 0` for whole units or `:places -1` for tens.
 Rounding multiplies by a power of ten, rounds to the nearest integer with ties toward positive infinity, then divides by the same factor.
-A tie is determined **after** scaling in binary floating point. Decimal fractions can lose precision.
+A tie is determined **after** scaling in binary floating point.
+Decimal fractions can lose precision.
 
-- `sample/summarize` returns `None` for empty input, negative or nonfinite measurements, an unrepresentable scale, or a nonfinite result when rounding either percentile.
-  Even a finite value can overflow during scaling. For example, `2.0` times `1e308` overflows.
-- `sample/round` rounds one value. If the scale or result cannot be represented, it returns the original value.
+- `sample/summarize` returns `None` for empty input, negative or nonfinite measurements, an unrepresentable scale or a nonfinite result when rounding either percentile.
+  Even a finite value can overflow during scaling.
+  For example, `2.0` times `1e308` overflows.
+- `sample/round` rounds one value.
+  If the scale or result cannot be represented, it returns the original value.
   Validate the input separately if it comes from an untrusted source.
 
 ## Try it

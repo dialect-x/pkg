@@ -5,7 +5,6 @@
 (import std/option)
 (import std/result)
 
-
 (fn/private matches [(result (option/T sample/Distribution)) (count i32/T) (p50 f64/T) (p95 f64/T)] bool/T
   (match result
     ((Some d) (and (= (get d samples) count) (f64/= (get d p50) p50) (f64/= (get d p95) p95)))
@@ -89,8 +88,7 @@
           (f64/from-i32 (i32// (+ (* n 50) 99) 100))
           (f64/from-i32 (i32// (+ (* n 95) 99) 100)))))))
 
-
-(test "round falls back to the original finite sample when scaling overflows"
+(test "rounding falls back to the original finite sample when scaling overflows"
   (let value (f64/literal 1.0e308)
     (and (f64/= (sample/round value) value)
       (missing (sample/summarize (array/literal _ value))))))
@@ -99,6 +97,11 @@
   (let value (f64/literal 2.0)
     (and (f64/= (sample/round value :places 308) value)
       (missing (sample/summarize (array/literal _ value) :places 308)))))
+
+(test "rounding up a large finite measurement can overflow on division"
+  (let value (f64/literal 1.7e308)
+    (and (f64/= (sample/round value :places -308) value)
+      (missing (sample/summarize (array/literal _ value) :places -308)))))
 
 (test "negative places round to multiples of ten and ties move up"
   (and (f64/= (sample/round (f64/literal 125.0) :places -1) (f64/literal 130.0))
