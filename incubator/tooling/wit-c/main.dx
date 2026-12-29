@@ -10,17 +10,23 @@
   (let source (try/result (cli/read-stdin-text) :map-error cli/format-stdin-error)
     (result/map-error (json/read source) (lambda [at] (text/format "Invalid WIT JSON at " at)))))
 
-(fn/private providers [(args (array/T text/T))] (result/T (map/T text/T text/T) text/T)
+(struct/private Bindings [(providers (map/T text/T text/T)) (direct (map/T text/T text/T))])
+
+(fn/private bindings [(args (array/T text/T))] (result/T Bindings text/T)
   (let/* [
-    (out ((map/create text/T text/T)))
+    (out (new Bindings ((map/create text/T text/T)) ((map/create text/T text/T))))
     (rest (array/init (- (array/length args) 2) (lambda [i] (array/get args (+ i 2)))))]
     (do
       (try/result (array/try-for-each rest (lambda [arg]
         (match (text/split arg "=")
-          ((:array id prefix)
-            (if (map/contains out id) (raise (text/format "Duplicate WIT resource owner " id))
-              (do (map/put out id prefix) (variant _ Ok ()))))
-          (_ (raise "Expected OWNER=PREFIX"))))))
+          ((:array id symbol)
+            (let/* [
+              (owner (text/contains id "/"))
+              (table (if owner (get out providers) (get out direct)))]
+              (if (map/contains table id)
+                (raise (text/format (if owner "Duplicate WIT resource owner " "Duplicate WIT function ") id))
+                (do (map/put table id symbol) (variant _ Ok ())))))
+          (_ (raise "Expected OWNER=PREFIX or FUNCTION=SYMBOL"))))))
       (variant _ Ok out))))
 
 (fn/private run [] (result/T text/T text/T)
@@ -30,9 +36,9 @@
         (lambda [names] (text/join (array/map names (lambda [s] (text/format s "\n"))) ""))))
     ((:array "--direct" id prefix) (binding/direct-header (try/result (document)) id prefix))
     ((:as (:array id prefix :rest) args) :when (! (text/starts-with id "--"))
-      (let sources (try/result (providers args))
-        (binding/header (try/result (document)) id prefix :providers sources)))
-    (_ (raise "Usage: wit-c INTERFACE PREFIX [OWNER=PREFIX ...] | wit-c --direct INTERFACE PREFIX | wit-c --functions INTERFACE"))))
+      (let sources (try/result (bindings args))
+        (binding/header (try/result (document)) id prefix :providers (get sources providers) :direct (get sources direct))))
+    (_ (raise "Usage: wit-c INTERFACE PREFIX [OWNER=PREFIX | FUNCTION=SYMBOL ...] | wit-c --direct INTERFACE PREFIX | wit-c --functions INTERFACE"))))
 
 ; Reads a resolved WIT document and writes a C header or an operation list.
 (fn main [] unit/T

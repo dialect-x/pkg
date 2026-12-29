@@ -152,9 +152,33 @@ Link the host with SQLite, Wasmtime and the two [runtime](native) source files.
 The compiler checks that `sqlite3_libversion_number` and `sqlite3_threadsafe` return a type compatible with `int32_t` on the target.
 The [thread safety function](https://www.sqlite.org/c3ref/threadsafe.html) reports the library's compile-time setting.
 
-Direct mode accepts functions with Boolean, integer, floating-point or character parameters and at most one such return value.
-The interface must have no type declarations.
-The ordinary provider mode handles strings, bytes, resource ownership and `result` values as in the [SQLite provider](../../vendor/sqlite).
+Direct mode accepts Boolean, integer, floating-point, character and string parameters and at most one such return value.
+The whole-interface `--direct` mode requires an interface with no type declarations.
+
+For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function that should call C directly.
+The remaining operations use the usual typed callbacks.
+The [host builder](../../../tools/build-host.sh) uses this command for SQLite.
+
+```sh
+wasm-tools component wit "$root/../../vendor/sqlite/wit" --json |
+  dx run "$root/main.dx" dx:sqlite/database@0.1.0 sql \
+    version=sqlite3_libversion version-number=sqlite3_libversion_number \
+    source-id=sqlite3_sourceid threadsafe=sqlite3_threadsafe error-string=sqlite3_errstr > sqlite.h
+```
+
+From dX, pass the same name pairs to `binding/header` as a map using `:direct`.
+Use each WIT function name exactly once and spell the C name as an ASCII identifier starting with a letter.
+The prefixes `wit_` and `wcb_` belong to the runtime and generator.
+The named function must have a visible declaration.
+Resource methods, byte lists, aggregates and `result` values still need typed callbacks.
+
+A direct `string` uses `const char *` in either direction.
+The binding copies the input to a NUL-terminated buffer for the call and traps on embedded NUL before invoking C.
+The result must be a borrowed, NUL-terminated UTF-8 string valid through the return conversion.
+It can point into the input.
+The binding copies the result before releasing the arguments and traps on a null return or invalid UTF-8.
+Use a typed callback for nullable results, memory that requires a release or text that can contain NUL.
+
 The [Layout example](../../../tools/README.md#use-the-same-c-function-on-the-host-and-in-wasm) uses a single C implementation with both generators.
 
 ## Construct a resource
@@ -212,6 +236,8 @@ Register all providers with the same host so their resource types stay distinct.
   A `wit_bytes` borrows a byte list with the same lifetime.
   A list borrows an array of typed elements for the same call.
   Copy inputs that must survive the callback, including any nested slices.
+  Use `wit_terminate` for a C string parameter and handle a null return for embedded NUL or allocation failure.
+  Use `wit_valid_text` to validate native UTF-8 before returning a WIT string.
 - Keep returned strings, lists and their elements valid until the binding copies them after the callback returns.
   Borrow stable native data, use `wit_copy` for a temporary string or allocate call storage with `wit_alloc`.
   A pointer to a local array expires too soon.

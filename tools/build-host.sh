@@ -36,24 +36,24 @@ for provider in "$@"; do
   case $provider in
     sqlite)
       package=$root/incubator/vendor/sqlite
-      interface=dx:sqlite/database@0.1.0
       header=sqlite.h
-      prefix=sql
+      binding=(dx:sqlite/database@0.1.0 sql
+        version=sqlite3_libversion version-number=sqlite3_libversion_number
+        source-id=sqlite3_sourceid threadsafe=sqlite3_threadsafe error-string=sqlite3_errstr)
       flags+=(-DHOST_SQLITE)
       links+=(-lsqlite3)
       ;;
     mmap)
       package=$root/incubator/io/mapped-file
-      interface=dx:mmap/mapping@0.1.0
       header=mapping.h
-      prefix=mm
+      binding=(dx:mmap/mapping@0.1.0 mm)
       flags+=(-DHOST_MMAP)
       ;;
     *) usage ;;
   esac
   if [[ -e $work/$header ]]; then usage; fi
   wasm-tools component wit "$package/wit" --json |
-    dx run "$runtime/main.dx" "$interface" "$prefix" > "$work/$header"
+    dx run "$runtime/main.dx" "${binding[@]}" > "$work/$header"
   sources+=("$package/native/provider.c")
 done
 

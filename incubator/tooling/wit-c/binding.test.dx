@@ -53,10 +53,51 @@
           (text/contains h "return wit_write_char(c, out);")))
       (_ false))))
 
+(test "direct strings use the C prototype and checked converters"
+  (let input (document "" ""
+    "'tail':{'kind':'freestanding','params':[{'name':'text','type':'string'}],'result':'string'}")
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "api")
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&api_tail, const char *(*)(const char *): 1,")
+          (text/contains h "const char *a0 = wit_read_c_string(c, &args[0]);")
+          (text/contains h "const char *out = (api_tail)(a0);")
+          (text/contains h "return wit_write_c_string(c, out);")))
+      (_ false))))
+
+(fn/private mapped [(source json/T) (name text/T) (symbol text/T)] (result/T text/T text/T)
+  (let direct ((map/create text/T text/T))
+    (do
+      (map/put direct name symbol)
+      (binding/header source "demo:sample/api@1.0.0" "api" :direct direct))))
+
+(test "a selected C name stays separate from its WIT and callback names"
+  (let source (document "{'name':'file','kind':'resource'}" "'file':0" (text/format
+    (read-call "'string'") "," "'check':{'kind':'freestanding','params':[{'name':'item','type':'string'}]}"))
+    (match (mapped source "read-all" "Lib_Version2")
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&Lib_Version2, const char *(*)(void)")
+          (text/contains h "(*const wcb_target_api_read_all)(void) = &Lib_Version2;")
+          (text/contains h "const char *out = (wcb_target_api_read_all)();")
+          (text/contains h "\"read-all\", 0, 1, wcb_call_api_read_all")
+          (text/contains h "static void api_check(wit_call *c, wit_string arg_item)")
+          (text/contains h "static void api_drop_file(api_file *value);")))
+      (_ false))))
+
+(test "direct C selections reject unknown functions, invalid names and non-scalar contracts"
+  (let source (document "" "" (read-call "'u32'"))
+    (and
+      (result/is-err (mapped source "missing" "bar"))
+      (array/all (array/literal _ "" "2abc" "read-all" "call()" "ns::get" "wit_fail" "wcb_call_api_check")
+        (lambda [symbol] (result/is-err (mapped source "read-all" symbol))))
+      (result/is-err (mapped (document "{'kind':{'list':'u8'}}" "" (read-call "0")) "read-all" "bytes"))
+      (result/is-err (mapped (document "{'kind':{'result':{'ok':'string'}}}" "" (read-call "0")) "read-all" "label"))
+      (result/is-err (mapped (document "{'name':'file','kind':'resource'}" "'file':0"
+        "'[static]file.size':{'kind':{'static':0},'params':[],'result':'u32'}") "[static]file.size" "size")))))
+
 (test "direct bindings leave ownership and error handling to providers"
   (array/all (array/literal _
-    (document "" "" (read-call "'string'"))
-    (document "" "" "'put':{'kind':'freestanding','params':[{'name':'value','type':'string'}]}")
     (document "{'kind':{'result':{'ok':null,'err':null}}}" "" (read-call "0"))
     (document "{'kind':{'list':'u8'}}" "" (read-call "0"))
     (document "{'name':'box','kind':'resource'}" "'box':0" ""))

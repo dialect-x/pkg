@@ -102,6 +102,12 @@ uint32_t wit_read_char(wit_call *, const wit_val *);
 // Rejects surrogates and values above U+10FFFF before returning a character to Wasmtime.
 wit_val wit_write_char(wit_call *, uint32_t);
 
+// Copies a WIT string to a C argument and traps on embedded NUL.
+const char *wit_read_c_string(wit_call *, const wit_val *);
+
+// Copies a borrowed C result and traps on NULL or malformed UTF-8.
+wit_val wit_write_c_string(wit_call *, const char *);
+
 // Declares conversions for scalars, borrowed strings and byte slices with their optional types.
 #define WIT_CONVERSIONS(name, type) \
   typedef struct { bool present; type value; } wit_option_##name; \

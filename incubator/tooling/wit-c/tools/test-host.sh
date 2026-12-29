@@ -44,6 +44,10 @@ reject_binding invalid 'Expected OWNER=PREFIX' demo:buffer/archive@1.0.0 arc buf
 reject_binding duplicate 'Duplicate WIT resource owner' demo:buffer/archive@1.0.0 arc \
   demo:buffer/buffer@1.0.0=buf demo:buffer/buffer@1.0.0=other
 
+reject_binding repeated 'Duplicate WIT function' demo:buffer/buffer@1.0.0 buf size=first size=second
+reject_binding mistyped 'Unknown WIT function' demo:buffer/buffer@1.0.0 buf typo=unknown
+reject_binding resource 'Direct C bindings require' demo:buffer/buffer@1.0.0 buf size=measure
+
 flags=(-O2)
 if [[ $# == 1 && $1 == --sanitize ]]; then
   flags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
@@ -76,4 +80,53 @@ for input in surrogate 'too large'; do
   if ./example test.wasm "$input" 2> "$input.err"; then exit 1; else test "$?" = 1; fi
   grep -Fq 'Invalid WIT character' "$input.err"
 done
+
+# Checks direct C strings through a real command with a handwritten sibling callback.
+mkdir -p strings/wit
+cd strings
+cp -R ../cli .
+cp "$root/tools/string-call.dx.in" app.dx
+cat >lib.dx <<'DX'
+; Builds the string conversion checks.
+(library "strings"
+  (target app (component "entry.dx")
+    (world "demo:strings/app@1.0.0" (depend (path "cli")))))
+DX
+cat >wit/app.wit <<'WIT'
+package demo:strings@1.0.0;
+interface path {
+  name: func(value: string) -> string;
+  length: func(value: string) -> u32;
+}
+world app {
+  import path;
+  import wasi:cli/environment@0.2.6;
+  export wasi:cli/run@0.2.6;
+}
+WIT
+dx fmt --check lib.dx app.dx
+dx deps --wit --target app --write-adapters app >/dev/null
+dx build --target app -o strings.wasm
+wasm-tools component wit strings.wasm --json > strings.json
+dx run "$root/main.dx" demo:strings/path@1.0.0 path name=out < strings.json > path.h
+build_host "$root/tools/string-call.c" "$root/native/wit-command.c" -o example
+./example strings.wasm success
+check_error() {
+  if ./example strings.wasm "$1" 2>"$1.err"; then exit 1; else test "$?" = 1; fi
+  grep -Fq "$2" "$1.err"
+}
+check_error nul 'Embedded NUL in C string'
+check_error missing 'Expected a non-null C string'
+check_error malformed 'Expected UTF-8 from C string'
+
+cat >wrong.c <<'C'
+const char *out(char *);
+#include "path.h"
+static uint32_t path_length(wit_call *c, wit_string v) { (void)c; return (uint32_t)v.size; }
+C
+if "${CC:-cc}" -std=c11 -fsyntax-only -I. -I"$root/native" -isystem "$sdk/include" wrong.c 2>wrong.log; then
+  echo 'Unexpectedly accepted a mutable string parameter' >&2
+  exit 1
+fi
+grep -Fq 'Wrong signature for out' wrong.log
 echo 'WIT C provider checks passed'
