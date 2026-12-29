@@ -119,7 +119,7 @@ You can delimit one document with `---` and `...` on their own lines.
 
 `config/read` rejects multiple documents.
 Both readers reject directives, tags, anchors, aliases and complex keys.
-Plain and quoted scalars must fit on one line.
+Keep plain scalars and all mapping keys on one line.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
 
 ## Flow collections
@@ -138,6 +138,31 @@ The brackets belong to the value of `ports`, so the closing bracket stays indent
 (test "read a port list with comments"
   (match (config/read "ports: [\n  80, # public\n  8080,\n  ]")
     ((Ok (Object (:array {key "ports" value (Array (:array (Number "80") (Number "8080")))}))) true)
+    (_ false)))
+```
+
+## Quoted values across lines
+
+Both kinds of quotes follow [YAML line folding](https://yaml.org/spec/1.2.2/#65-line-folding).
+An ordinary break becomes a space.
+One or more blank lines between two lines of text give one line feed per blank line instead.
+Folding removes the spaces and tabs around the break.
+An indented `#` inside the quotes remains part of the value.
+
+Indent continuations past the enclosing block key or dash, including a line with only the closing quote.
+At the document root you may continue in the first column.
+An unindented document marker cannot appear inside a quoted value.
+
+In double quotes a [backslash at the end of a line](https://yaml.org/spec/1.2.2/#731-double-quoted-style) suppresses the break and keeps any spaces before it.
+Blank lines still contribute line feeds.
+A backslash in single quotes is literal.
+
+```dx
+(import config)
+
+(test "fold a description and join a file name"
+  (match (config/read "['hot\n  tea', \"daily-\\\n  sales.csv\"]")
+    ((Ok (Array (:array (String "hot tea") (String "daily-sales.csv")))) true)
     (_ false)))
 ```
 
@@ -175,7 +200,7 @@ The limit of 64 nested collections counts block and inline collections together.
 
 ## Try it
 
-Run these checks from the collection root with dX v0.20.0.
+Run these checks from the collection root with dX v0.22.0.
 
 ```sh
 dx test --workspace . incubator/format/yaml
