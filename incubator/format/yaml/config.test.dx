@@ -1,5 +1,6 @@
 (import config)
 (import std/json)
+(import std/result)
 (import std/text)
 (import std/u16-array :as units)
 
@@ -234,6 +235,54 @@
   (and
     (reads "{a: [], \"b\":{}, 'c':1}" "{\"a\":[],\"b\":{},\"c\":1}")
     (rejects "{a:[]}") (rejects "{a:{b: 1}}")))
+
+(test "a pair in a flow sequence makes a separate mapping with a text key"
+  (and
+    (reads "[name: api, port: 8080, name: worker, true: false, 1: null]"
+      "[{\"name\":\"api\"},{\"port\":8080},{\"name\":\"worker\"},{\"true\":false},{\"1\":null}]")
+    (reads "['a:b':1,\"\":{}, \"\\u0078\": [active: true], at: 09:45, https://host, x:1,]"
+      "[{\"a:b\":1},{\"\":{}},{\"x\":[{\"active\":true}]},{\"at\":\"09:45\"},\"https://host\",\"x:1\"]")))
+
+(test "flow pairs allow comments and nested values under the outer block margin"
+  (and
+    (reads "jobs: [first: # next line\n  {retry: false},\n  'last' : [1,\n  2],\n  ]\nend: true"
+      "{\"jobs\":[{\"first\":{\"retry\":false}},{\"last\":[1,2]}],\"end\":true}")
+    (reads "[\nplain\n word, \"wrapped\n  text\", next:\n99\n]" "[\"plain word\",\"wrapped text\",{\"next\":99}]")
+    (match (config/read "jobs: [first:\n0]")
+      ((Err {line 2 column 1 kind (Indentation)}) true)
+      (_ false))))
+
+(test "a flow pair needs one simple key on one line and an explicit value"
+  (and
+    (rejects "[a: ]") (rejects "[a:, b]") (rejects "[a: b: c]") (rejects "[a:[]]")
+    (rejects "[plain\n key: 2]") (rejects "['two\n lines': 1]")
+    (rejects "[\"key\"\n: 1]") (rejects "[[a]: value]") (rejects "[{a: 0}: 1]")))
+
+(test "a flow pair consumes one mapping level at the position of its key"
+  (let/* [
+    (wrap (lambda [(n i32/T) (s text/T)] (text/format (text/repeat "[" n) s (text/repeat "]" n))))]
+    (and
+      (result/is-ok (config/read (wrap 63 "x: 0")))
+      (result/is-ok (config/read (wrap 64 "x:0")))
+      (match (config/read (wrap 64 "x: 0"))
+        ((Err {line 1 column 65 kind (DepthLimit)}) true)
+        (_ false))
+      (match (config/read (wrap 63 "x: []"))
+        ((Err {line 1 column 67 kind (DepthLimit)}) true)
+        (_ false)))))
+
+(test "the implicit key limit measures source characters through the space before the colon"
+  (let/* [
+    (long (text/repeat "x" 1024))
+    (quoted (text/format "\"" (text/repeat "🙂" 1022) "\""))]
+    (and
+      (result/is-ok (config/read (text/format "[" long ": 1, " quoted ": 2]")))
+      (result/is-ok (config/read (text/format long ": yes")))
+      (result/is-ok (config/read (text/format "[" long "x]")))
+      (rejects (text/format "[" long "x: 1]"))
+      (rejects (text/format "[" quoted " : 1]"))
+      (rejects (text/format "{" quoted " : 1}"))
+      (rejects (text/format long " : value")))))
 
 (test "flow collections reject misplaced separators and missing values"
   (and

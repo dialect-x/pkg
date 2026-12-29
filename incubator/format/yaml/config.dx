@@ -10,6 +10,7 @@
 (import std/result)
 (import std/set)
 (import std/text)
+(import std/utf16)
 (import std/vector)
 
 ; Distinguishes malformed input, indentation errors and unsupported features.
@@ -434,11 +435,24 @@
   (if (>= depth 64) (raise (error p at (variant _ DepthLimit)))
     (variant _ Ok (+ depth 1))))
 
+; Only a spelling longer than 1,024 code units can need a separate character count.
+(fn key-fits [(s text/T) (start i32/T) (stop i32/T)] bool/T
+  (let width (- stop start)
+    (or (<= width 1024)
+      (and (<= width 2048)
+        (match (utf16/scalar-count (ref/cast u16-array/T (text/slice-code-units s start stop)))
+          ((Ok size) (<= size 1024))
+          (_ false))))))
+
+(fn key-end [(p Reader) (at i32/T) (token Token) (flow bool/T)] bool/T
+  (and (= (peek p) 58)
+    (or (and flow (get token quoted)) (separated (get p s) (+ (get p at) 1)))
+    (key-fits (get p s) at (get p at))))
+
 (fn key [(p Reader) (seen (set/T text/T)) (at i32/T) (token Token) (flow bool/T)]
   (result/T text/T Error)
   (let name (get token value)
-    (if (or (!= (peek p) 58)
-      (and (! (and flow (get token quoted))) (! (separated (get p s) (+ (get p at) 1)))))
+    (if (! (key-end p at token flow))
       (raise (error p (get p at) (variant _ Syntax)))
       (if (! (set/insert seen name))
         (raise (error p at (variant _ DuplicateKey name)))
@@ -464,16 +478,34 @@
       (if (= c close) (variant _ Ok ())
         (raise (error p (get p at) (variant _ Syntax)))))))
 
+; A pair without braces still contributes a mapping level.
+(fn flow-pair [(p Reader) (depth i32/T) (minimum i32/T) (at i32/T) (name text/T)] (result/T json/T Error)
+  (let/* [
+    (child (try/result (enter p at depth)))
+    (_ (advance p))
+    (value (try/result (inline p child minimum)))]
+    (variant _ Ok (variant _ Object (array/literal _ (new json/Member name value))))))
+
 (fn flow-array [(p Reader) (depth i32/T) (minimum i32/T) (items (vector/T json/T))]
   (result/T json/T Error)
   (match (peek p)
     (93 (do (advance p) (variant _ Ok (variant _ Array (array/of-vector items)))))
     ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-array p depth minimum items)))
-    (_ (let value (try/result (inline p depth minimum))
-      (do
-        (vector/push items value)
-        (try/result (separator p minimum 93))
-        (flow-array p depth minimum items))))))
+    ((:as _ c)
+      (let value (if (or (= c 91) (= c 123))
+        (try/result (inline p depth minimum))
+        ; Only a sequence item can be a single mapping without braces.
+        (let/* [
+          (line (get p line))
+          (at (get p at))
+          (token (try/result (word p true minimum)))]
+          (if (and (= (get p line) line) (key-end p at token true))
+            (try/result (flow-pair p depth minimum at (get token value)))
+            (scalar token))))
+        (do
+          (vector/push items value)
+          (try/result (separator p minimum 93))
+          (flow-array p depth minimum items))))))
 
 (fn flow-map [(p Reader) (depth i32/T) (minimum i32/T)
   (items (vector/T json/Member)) (seen (set/T text/T))]
