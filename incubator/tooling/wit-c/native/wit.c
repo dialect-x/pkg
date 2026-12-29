@@ -256,6 +256,16 @@ wit_val wit_result(bool ok, wit_val value) {
   return out;
 }
 
+const wit_val *wit_option_value(wit_call *call, const wit_val *v) {
+  if (v && v->kind == WASMTIME_COMPONENT_OPTION) return v->of.option;
+  wit_fail(call, "Expected a WIT option");
+  return NULL;
+}
+
+wit_val wit_option(wit_val value) {
+  return (wit_val){.kind = WASMTIME_COMPONENT_OPTION, .of.option = payload(value)};
+}
+
 wit_val wit_variant(const char *name, wit_val value) {
   wit_val out = {.kind = WASMTIME_COMPONENT_VARIANT};
   out.of.variant.discriminant = name_of(name);
@@ -390,24 +400,3 @@ wit_val wit_write_bytes(wit_bytes bytes) {
   for (size_t i = 0; i < bytes.size; ++i) out.of.list.data[i] = wit_write_u8(bytes.data[i]);
   return out;
 }
-
-#define OPTION(name) \
-  wit_val wit_write_option_##name(wit_option_##name x) { \
-    wit_val out = {.kind = WASMTIME_COMPONENT_OPTION}; \
-    out.of.option = x.present ? payload(wit_write_##name(x.value)) : NULL; \
-    return out; \
-  }
-
-OPTION(bool)
-OPTION(s8)
-OPTION(u8)
-OPTION(s16)
-OPTION(u16)
-OPTION(s32)
-OPTION(u32)
-OPTION(s64)
-OPTION(u64)
-OPTION(f32)
-OPTION(f64)
-OPTION(string)
-OPTION(bytes)

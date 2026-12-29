@@ -57,10 +57,52 @@
     (match (header source)
       ((Ok h)
         (and
-          (text/contains h "wit_option_string *out, int32_t *error")
-          (text/contains h "wit_write_option_string(out)")
+          (text/contains h "typedef wit_option_string demo_option_string;")
+          (text/contains h "demo_option_string *out, int32_t *error")
+          (text/contains h "wcb_write_demo_option_string(c, out)")
           (text/contains h "wit_write_s32(error)")))
       (_ false))))
+
+(test "optional records use the same readers for parameters and nested lists"
+  (let source (document
+    (text/format "{'name':'span','kind':{'record':{'fields':[{'name':'start','type':'u32'}]}}},"
+      "{'kind':{'option':0}},{'kind':{'list':1}},{'kind':{'option':2}}")
+    "'span':0" "'choose':{'kind':'freestanding','params':[{'name':'area','type':1}],'result':3}")
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "typedef struct { bool present; demo_span value; } demo_option_span;")
+          (text/contains h "wcb_read_demo_span(c, item)")
+          (text/contains h "wcb_read_demo_option_span(c, &args[0])")
+          (text/contains h "wcb_read_demo_option_span(c, &v->of.list.data[i])")
+          (text/contains h "demo_option_list_option_span demo_choose(wit_call *c, demo_option_span arg_area);")
+          (text/contains h "v.present ? wcb_write_demo_list_option_span(c, v.value) : wit_unit()")))
+      (_ false))))
+
+(test "a named optional byte slice can itself be absent"
+  (let source (document
+    "{'kind':{'list':'u8'}},{'name':'block','kind':{'option':0}},{'kind':{'option':1}}"
+    "'block':1" "'keep':{'kind':'freestanding','params':[{'name':'data','type':2}],'result':2}")
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "typedef wit_option_bytes demo_block;")
+          (text/contains h "bool present; demo_block value; } demo_option_block;")
+          (text/contains h "wit_read_bytes(c, item)")
+          (text/contains h "wcb_write_demo_block(c, v.value)")))
+      (_ false))))
+
+(test "optional types reject cycles and handles before generating C"
+  (and
+    (rejected (document "{'kind':{'option':0}}" "" (read-call "0")) "Recursive WIT type")
+    (rejected
+      (document "{'name':'file','kind':'resource'},{'kind':{'handle':{'own':0}}},{'kind':{'option':1}}"
+        "'file':0" (read-call "2"))
+      "Unsupported WIT definition handle")
+    (rejected
+      (document "{'kind':{'option':'u32'}}" ""
+        "'option-u32':{'kind':'freestanding','params':[],'result':0}")
+      "Duplicate C name option_u32")))
 
 (test "the operation list preserves the owner of methods with the same name"
   (let source (document
@@ -178,9 +220,7 @@
 
 (test "malformed or recursive aggregates fail before emitting a header"
   (and
-    (rejected
-      (document "{'kind':{'list':'u32'}},{'kind':{'option':0}}" "" (read-call "1"))
-      "Expected an optional scalar")
+    (rejected (document "{'kind':{'option':null}}" "" (read-call "0")) "Expected a scalar")
     (rejected (document "{'kind':{'list':8}}" "" (read-call "0")) "Unknown WIT index 8")
     (rejected (document "{'kind':{'tuple':{'types':[]}}}" "" (read-call "0")) "Empty definition tuple")
     (rejected

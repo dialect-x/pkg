@@ -17,13 +17,19 @@ interface buffer {
   /// Identifies the end of a rejected range.
   enum fault { start, end }
 
+  /// Distinguishes an omitted label from an empty one.
+  type label = option<string>;
+
   /// Preserves the payload's storage type.
-  variant payload { text(string), bytes(list<u8>), labels(list<tuple<string, string>>), empty }
+  variant payload { text(string), bytes(list<u8>), labels(list<tuple<string, string>>), notes(list<label>), empty }
 
   /// Owns one snapshot of a byte list.
   resource snapshot {
     /// Reads an optional byte at a zero-based offset.
     at: func(index: u32) -> option<u8>;
+
+    /// Finds the first absolute byte offset in the given range or the full snapshot.
+    find: func(value: u8, within: option<span>) -> option<u32>;
 
     /// Reads a checked range from this snapshot.
     read: func(part: span) -> result<list<u8>, fault>;

@@ -18,6 +18,18 @@
       (array/for-each items t/drop--snapshot)
       (and ok (match (host/buffer--counts) ({created 24 dropped 24} true) (_ false))))))
 
+(fn/private search [(copy t/resource--snapshot)] bool/T
+  (and
+    (match (host/buffer--snapshot--find copy 255 (variant _ None))
+      ((Some 0) true) (_ false))
+    (match (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65535 2)))
+      ((Some 65536) true) (_ false))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65535 1))))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 0 0))))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span -1 1))))
+    (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65536 -1))))
+    (option/is-none (host/buffer--snapshot--find copy 42 (variant _ None)))))
+
 (fn/private ranges [] bool/T
   (let/* [
     (bytes (byte-array/repeat 255 65537))
@@ -25,6 +37,7 @@
     (copy (host/buffer--copy bytes))
     (_ (byte-array/set bytes 65535 12))
     (ok (and
+      (search copy)
       (match (host/buffer--snapshot--at copy 65535) ((Some 0) true) (_ false))
       (match (host/buffer--snapshot--read copy (new t/record--span 65536 2))
         ((Err (case-end)) true) (_ false))
@@ -41,6 +54,10 @@
       ((case-text "hi\u0000🍋") true) (_ false))
     (match (host/buffer--echo (variant _ case-bytes (byte-array/create 0)))
       ((case-bytes b) (= (byte-array/length b) 0)) (_ false))
+    (match (host/buffer--echo (variant _ case-notes
+      (array/literal _ (variant _ None) (variant _ Some "") (variant _ Some "a\u0000🍋"))))
+      ((case-notes (:array (None) (Some "") (Some "a\u0000🍋"))) true)
+      (_ false))
     (result/is-ok (host/buffer--check (byte-array/literal 0)))
     (result/is-err (host/buffer--check (byte-array/create 0)))
     (match (host/buffer--echo (variant _ case-empty)) ((case-empty) true) (_ false))))

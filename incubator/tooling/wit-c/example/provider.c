@@ -37,6 +37,16 @@ static wit_option_u8 buf_snapshot_at(wit_call *call, buf_snapshot *s, uint32_t i
   return (wit_option_u8){true, s->data[i]};
 }
 
+static buf_option_u32 buf_snapshot_find(wit_call *call, buf_snapshot *s, uint8_t value,
+                                        buf_option_span within) {
+  (void)call;
+  size_t start = within.present ? within.value.f_start : 0;
+  size_t size = within.present ? within.value.f_size : s->size;
+  if (start > s->size || size > s->size - start || !size) return (buf_option_u32){0};
+  const uint8_t *hit = memchr(s->data + start, value, size);
+  return (buf_option_u32){hit != NULL, hit ? (uint32_t)(hit - s->data) : 0};
+}
+
 static bool buf_snapshot_read(wit_call *call, buf_snapshot *s, buf_span part,
                               wit_bytes *out, buf_fault *error) {
   (void)call;
