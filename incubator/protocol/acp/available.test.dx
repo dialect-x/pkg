@@ -78,6 +78,12 @@
     ((Err _) true)
     ((Ok _) false)))
 
+(test "a command input object must include its hint"
+  (match ((json/decode available/Command)
+    (json/of (new InputFixture "read" "Read a file" (variant _ Object (array/literal _)))))
+    ((Err _) true)
+    ((Ok _) false)))
+
 (test "a missing required description is rejected"
   (match ((json/decode available/Command)
     (json/of (new MissingDescriptionFixture "read")))

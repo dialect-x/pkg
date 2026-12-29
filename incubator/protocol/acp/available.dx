@@ -27,7 +27,7 @@
     (try/result (json/decode-field-or-else v "input"
       (json/decode-nullable json/decode) (lambda [] (variant _ None)))))))
 
-; Both missing and null input mean that there is no hint.
+; Decodes missing or null input as a command without a hint.
 (impl json/Decode Command (decode command))
 
 ; Carries the complete menu after routing by sessionUpdate.
@@ -36,6 +36,7 @@
     (availableCommands (array/T Command))]
   :derive [json/Encode json/Decode])
 
-; Advertises commands in caller order. An empty list clears the menu.
+; Advertises commands in caller order.
+; An empty list clears the menu.
 (fn notify [(session text/T) (items (array/T Command))] jsonrpc/Request
   (turn/update session (new Update "available_commands_update" items)))
