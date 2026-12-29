@@ -1,0 +1,13 @@
+package wasi:cli@0.2.6;
+
+/// Declares the argument operation used by the example.
+interface environment {
+  /// Reads the command name and arguments.
+  get-arguments: func() -> list<string>;
+}
+
+/// Declares the WASI command entry point.
+interface run {
+  /// Runs the command and reports success or failure.
+  run: func() -> result;
+}

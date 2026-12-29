@@ -1,0 +1,21 @@
+(import binding)
+(import std/cli)
+(import std/json)
+(import std/result)
+(import std/text)
+
+(fn/private run [] (result/T text/T text/T)
+  (match (cli/args)
+    ((:array id prefix)
+      (let/* [
+        (source (try/result (cli/read-stdin-text) :map-error cli/format-stdin-error))
+        (document (try/result (json/read source)
+          :map-error (lambda [at] (text/format "Invalid WIT JSON at " at))))]
+        (binding/header document id prefix)))
+    (_ (raise "Usage: wit-c NAMESPACE:PACKAGE/INTERFACE@VERSION PREFIX < wit.json"))))
+
+; Reads a resolved WIT document and writes a C header to standard output.
+(fn main [] unit/T
+  (match (run)
+    ((Ok output) (cli/print output))
+    ((Err message) (do (cli/eprintln message) (cli/exit 1)))))

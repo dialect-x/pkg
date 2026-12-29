@@ -1,0 +1,380 @@
+#include "wit-binding.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct binding binding;
+typedef struct slot {
+  void *value;
+  const wit_resource *type;
+  uint32_t next;
+} slot;
+
+struct wit_host {
+  binding *interfaces;
+  uint32_t types;
+  slot *slots;
+  uint32_t size, free;
+};
+
+// Wasmtime can invoke a resource destructor after the importing function returns.
+typedef struct {
+  binding *owner;
+  size_t index;
+} callback;
+
+struct binding {
+  wit_host *host;
+  binding *next;
+  const wit_interface *api;
+  uint32_t base;
+  void *data;
+  callback entries[];
+};
+
+typedef struct temp {
+  struct temp *next;
+  max_align_t data[];
+} temp;
+
+struct wit_call {
+  binding *owner;
+  wasmtime_context_t *context;
+  wasmtime_error_t *error;
+  temp *allocations;
+};
+
+void *wit_data(wit_call *call) { return call->owner->data; }
+
+bool wit_valid(wit_call *call) { return !call->error; }
+
+void wit_fail(wit_call *call, const char *message) {
+  if (!call->error) call->error = wasmtime_error_new(message);
+}
+
+void *wit_alloc(wit_call *call, size_t size) {
+  temp *block = size <= SIZE_MAX - sizeof(temp) ? malloc(sizeof(temp) + size) : NULL;
+  if (!block) {
+    wit_fail(call, "Cannot allocate WIT call storage");
+    return NULL;
+  }
+  block->next = call->allocations;
+  call->allocations = block;
+  return block->data;
+}
+
+wit_string wit_text(const char *s) { return (wit_string){s, strlen(s)}; }
+
+wit_string wit_copy(wit_call *call, wit_string s) {
+  if (!s.size) return wit_text("");
+  char *data = wit_alloc(call, s.size);
+  if (!data) return wit_text("");
+  memcpy(data, s.data, s.size);
+  return (wit_string){data, s.size};
+}
+
+wit_host *wit_host_new(void) { return calloc(1, sizeof(wit_host)); }
+
+void wit_host_delete(wit_host *host) {
+  if (!host) return;
+  for (uint32_t i = 0; i < host->size; ++i) {
+    slot *s = &host->slots[i];
+    if (s->value) s->type->drop(s->value);
+  }
+  free(host->slots);
+  while (host->interfaces) {
+    binding *item = host->interfaces;
+    host->interfaces = item->next;
+    free(item);
+  }
+  free(host);
+}
+
+// Zero denotes an empty free list, so slot numbers start at one.
+static uint32_t reserve(wit_host *host) {
+  if (!host->free) {
+    uint32_t old = host->size, n = old ? old * 2 : 8;
+    if (n <= old || SIZE_MAX / n < sizeof(slot)) return 0;
+    slot *slots = realloc(host->slots, (size_t)n * sizeof(slot));
+    if (!slots) return 0;
+    for (uint32_t i = old; i < n; ++i)
+      slots[i] = (slot){.next = i + 1 < n ? i + 2 : 0};
+    host->slots = slots;
+    host->size = n;
+    host->free = old + 1;
+  }
+  uint32_t rep = host->free;
+  host->free = host->slots[rep - 1].next;
+  return rep;
+}
+
+static slot *lookup(binding *owner, size_t index, uint32_t rep) {
+  if (!rep || rep > owner->host->size) return NULL;
+  slot *s = &owner->host->slots[rep - 1];
+  return s->value && s->type == &owner->api->resources[index] ? s : NULL;
+}
+
+static void release(wit_host *host, uint32_t rep) {
+  slot *s = &host->slots[rep - 1];
+  s->type->drop(s->value);
+  *s = (slot){.next = host->free};
+  host->free = rep;
+}
+
+static wasmtime_error_t *drop(void *data, wasmtime_context_t *context, uint32_t rep) {
+  (void)context;
+  callback *cb = data;
+  if (!lookup(cb->owner, cb->index, rep)) return wasmtime_error_new("Invalid WIT resource");
+  release(cb->owner->host, rep);
+  return NULL;
+}
+
+wit_val wit_own(wit_call *call, size_t index, void *value) {
+  binding *owner = call->owner;
+  const wit_resource *type = &owner->api->resources[index];
+  if (!value) {
+    wit_fail(call, "Missing WIT resource");
+    return wit_unit();
+  }
+  uint32_t rep = wit_valid(call) ? reserve(owner->host) : 0;
+  if (!rep) {
+    type->drop(value);
+    wit_fail(call, "Cannot reserve WIT resource");
+    return wit_unit();
+  }
+  owner->host->slots[rep - 1] = (slot){value, type, 0};
+  wasmtime_component_resource_host_t *resource =
+    wasmtime_component_resource_host_new(true, rep, owner->base + (uint32_t)index);
+  wit_val out = {.kind = WASMTIME_COMPONENT_RESOURCE};
+  call->error = wasmtime_component_resource_host_to_any(call->context, resource, &out.of.resource);
+  wasmtime_component_resource_host_delete(resource);
+  if (!call->error) return out;
+  release(owner->host, rep);
+  return wit_unit();
+}
+
+void *wit_borrow(wit_call *call, const wit_val *arg, size_t index) {
+  if (!wit_valid(call)) return NULL;
+  if (arg && arg->kind == WASMTIME_COMPONENT_RESOURCE) {
+    wasmtime_component_resource_host_t *resource;
+    call->error = wasmtime_component_resource_any_to_host(call->context, arg->of.resource, &resource);
+    if (call->error) return NULL;
+    bool matches = !wasmtime_component_resource_host_owned(resource) &&
+      wasmtime_component_resource_host_type(resource) == call->owner->base + index;
+    uint32_t rep = wasmtime_component_resource_host_rep(resource);
+    wasmtime_component_resource_host_delete(resource);
+    slot *s = matches ? lookup(call->owner, index, rep) : NULL;
+    if (s) return s->value;
+  }
+  wit_fail(call, "Expected a borrowed WIT resource of the declared type");
+  return NULL;
+}
+
+static wasmtime_error_t *invoke(void *data, wasmtime_context_t *context,
+    const wasmtime_component_func_type_t *type, wit_val *args, size_t nargs,
+    wit_val *results, size_t nresults) {
+  (void)type;
+  callback *cb = data;
+  const wit_function *f = &cb->owner->api->functions[cb->index];
+  if (nargs != f->nargs || nresults != f->nresults)
+    return wasmtime_error_new("Unexpected WIT argument or result count");
+  wit_call call = {.owner = cb->owner, .context = context};
+  wit_val value = f->invoke(&call, args);
+  if (nresults && !call.error) *results = value;
+  else if (value.kind != UINT8_MAX) wasmtime_component_val_delete(&value);
+  while (call.allocations) {
+    temp *block = call.allocations;
+    call.allocations = block->next;
+    free(block);
+  }
+  return call.error;
+}
+
+wasmtime_error_t *wit_host_add(wit_host *host, wasmtime_component_linker_t *linker,
+                                const wit_interface *api, void *data) {
+  size_t limit = (SIZE_MAX - sizeof(binding)) / sizeof(callback);
+  if (api->nresources > UINT32_MAX - host->types ||
+      api->nresources > limit || api->nfunctions > limit - api->nresources)
+    return wasmtime_error_new("Too many WIT definitions");
+  size_t n = api->nresources + api->nfunctions;
+  binding *b = malloc(sizeof *b + n * sizeof(callback));
+  if (!b) return wasmtime_error_new("Cannot allocate WIT interface");
+  *b = (binding){host, host->interfaces, api, host->types, data};
+  host->interfaces = b;
+  host->types += (uint32_t)api->nresources;
+  wasmtime_component_linker_instance_t *root = wasmtime_component_linker_root(linker), *instance = NULL;
+  wasmtime_error_t *error = wasmtime_component_linker_instance_add_instance(
+    root, api->name, strlen(api->name), &instance);
+  for (size_t i = 0; !error && i < api->nresources; ++i) {
+    const char *name = api->resources[i].name;
+    callback *cb = &b->entries[i];
+    *cb = (callback){b, i};
+    wasmtime_component_resource_type_t *type =
+      wasmtime_component_resource_type_new_host(b->base + (uint32_t)i);
+    error = wasmtime_component_linker_instance_add_resource(
+      instance, name, strlen(name), type, drop, cb, NULL);
+    wasmtime_component_resource_type_delete(type);
+  }
+  for (size_t i = 0; !error && i < api->nfunctions; ++i) {
+    const char *name = api->functions[i].name;
+    callback *cb = &b->entries[i + api->nresources];
+    *cb = (callback){b, i};
+    error = wasmtime_component_linker_instance_add_func(instance, name, strlen(name), invoke, cb, NULL);
+  }
+  if (instance) wasmtime_component_linker_instance_delete(instance);
+  wasmtime_component_linker_instance_delete(root);
+  return error;
+}
+
+static wasm_name_t name_of(const char *s) {
+  wasm_name_t name;
+  wasm_name_new(&name, strlen(s), s);
+  return name;
+}
+
+static bool matches(const wasm_name_t *name, const char *s) {
+  return name->size == strlen(s) && !memcmp(name->data, s, name->size);
+}
+
+// The sentinel is consumed locally before values enter Wasmtime.
+wit_val wit_unit(void) { return (wit_val){.kind = UINT8_MAX}; }
+
+static wit_val *payload(wit_val value) {
+  return value.kind == UINT8_MAX ? NULL : wasmtime_component_val_new(&value);
+}
+
+wit_val wit_result(bool ok, wit_val value) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_RESULT};
+  out.of.result.is_ok = ok;
+  out.of.result.val = payload(value);
+  return out;
+}
+
+wit_val wit_variant(const char *name, wit_val value) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_VARIANT};
+  out.of.variant.discriminant = name_of(name);
+  out.of.variant.val = payload(value);
+  return out;
+}
+
+wit_val wit_enum(const char *name) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_ENUM};
+  out.of.enumeration = name_of(name);
+  return out;
+}
+
+wit_val wit_record(const char *const *names, wit_val *values, size_t n) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_RECORD};
+  wasmtime_component_valrecord_new_uninit(&out.of.record, n);
+  for (size_t i = 0; i < n; ++i) {
+    out.of.record.data[i].name = name_of(names[i]);
+    out.of.record.data[i].val = values[i];
+  }
+  return out;
+}
+
+size_t wit_case(wit_call *call, const wit_val *v, bool variant,
+                const char *const *names, size_t n) {
+  if (v && v->kind == (variant ? WASMTIME_COMPONENT_VARIANT : WASMTIME_COMPONENT_ENUM)) {
+    const wasm_name_t *name = variant ? &v->of.variant.discriminant : &v->of.enumeration;
+    for (size_t i = 0; i < n; i++) if (matches(name, names[i])) return i;
+  }
+  wit_fail(call, "Unexpected WIT case");
+  return n;
+}
+
+const wit_val *wit_payload(wit_call *call, const wit_val *v, bool present) {
+  if (!v || v->kind != WASMTIME_COMPONENT_VARIANT || (v->of.variant.val != NULL) != present) {
+    wit_fail(call, "Unexpected WIT variant payload");
+    return NULL;
+  }
+  return v->of.variant.val;
+}
+
+bool wit_fields(wit_call *call, const wit_val *v, const char *const *names, size_t n) {
+  if (v && v->kind == WASMTIME_COMPONENT_RECORD && v->of.record.size == n) {
+    size_t i = 0;
+    while (i < n && matches(&v->of.record.data[i].name, names[i])) ++i;
+    if (i == n) return true;
+  }
+  wit_fail(call, "Unexpected WIT record fields");
+  return false;
+}
+
+#define SCALAR(name, type, tag, field) \
+  type wit_read_##name(wit_call *call, const wit_val *v) { \
+    if (v && v->kind == WASMTIME_COMPONENT_##tag) return v->of.field; \
+    wit_fail(call, "Expected WIT " #name); \
+    return 0; \
+  } \
+  wit_val wit_write_##name(type x) { \
+    return (wit_val){.kind = WASMTIME_COMPONENT_##tag, .of.field = x}; \
+  }
+
+SCALAR(bool, bool, BOOL, boolean)
+SCALAR(s8, int8_t, S8, s8)
+SCALAR(u8, uint8_t, U8, u8)
+SCALAR(s16, int16_t, S16, s16)
+SCALAR(u16, uint16_t, U16, u16)
+SCALAR(s32, int32_t, S32, s32)
+SCALAR(u32, uint32_t, U32, u32)
+SCALAR(s64, int64_t, S64, s64)
+SCALAR(u64, uint64_t, U64, u64)
+SCALAR(f32, float, F32, f32)
+SCALAR(f64, double, F64, f64)
+
+wit_string wit_read_string(wit_call *call, const wit_val *v) {
+  if (v && v->kind == WASMTIME_COMPONENT_STRING)
+    return (wit_string){v->of.string.data, v->of.string.size};
+  wit_fail(call, "Expected WIT string");
+  return wit_text("");
+}
+
+wit_val wit_write_string(wit_string s) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_STRING};
+  wasm_name_new(&out.of.string, s.size, s.data ? s.data : "");
+  return out;
+}
+
+wit_bytes wit_read_bytes(wit_call *call, const wit_val *v) {
+  if (!v || v->kind != WASMTIME_COMPONENT_LIST) {
+    wit_fail(call, "Expected WIT byte list");
+    return (wit_bytes){0};
+  }
+  size_t n = v->of.list.size;
+  uint8_t *data = wit_alloc(call, n ? n : 1);
+  if (!data) return (wit_bytes){0};
+  for (size_t i = 0; i < n; ++i) {
+    data[i] = wit_read_u8(call, &v->of.list.data[i]);
+    if (!wit_valid(call)) return (wit_bytes){0};
+  }
+  return (wit_bytes){data, n};
+}
+
+wit_val wit_write_bytes(wit_bytes bytes) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_LIST};
+  wasmtime_component_vallist_new_uninit(&out.of.list, bytes.size);
+  for (size_t i = 0; i < bytes.size; ++i) out.of.list.data[i] = wit_write_u8(bytes.data[i]);
+  return out;
+}
+
+#define OPTION(name) \
+  wit_val wit_write_option_##name(wit_option_##name x) { \
+    wit_val out = {.kind = WASMTIME_COMPONENT_OPTION}; \
+    out.of.option = x.present ? payload(wit_write_##name(x.value)) : NULL; \
+    return out; \
+  }
+
+OPTION(bool)
+OPTION(s8)
+OPTION(u8)
+OPTION(s16)
+OPTION(u16)
+OPTION(s32)
+OPTION(u32)
+OPTION(s64)
+OPTION(u64)
+OPTION(f32)
+OPTION(f64)
+OPTION(string)
+OPTION(bytes)

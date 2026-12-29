@@ -1,0 +1,2 @@
+; Generates native Wasmtime bindings from a resolved WIT interface.
+(library "wit-c" (expose binding))

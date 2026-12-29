@@ -1,0 +1,177 @@
+(import definition :as def)
+(import std/array)
+(import std/json)
+(import std/option)
+(import std/result)
+(import std/text)
+
+(fn/private native [(p text/T) (t def/Type)] text/T
+  (match t
+    ((Unit) "void")
+    ((Scalar _ c) c)
+    ((Named name) (text/format p "_" name))
+    ((Optional name) (text/format "wit_option_" name))
+    ((Resource name _) (text/format p "_" name " *"))))
+
+(fn/private read [(p text/T) (t def/Type) (v text/T)] text/T
+  (match t
+    ((Scalar name _) (text/format "wit_read_" name "(c, " v ")"))
+    ((Named name) (text/format "wcb_read_" p "_" name "(c, " v ")"))
+    ((Resource _ i) (text/format "wit_borrow(c, " v ", " i ")"))
+    (_ (trap))))
+
+(fn/private write [(p text/T) (t def/Type) (v text/T)] text/T
+  (match t
+    ((Unit) "wit_unit()")
+    ((Scalar name _) (text/format "wit_write_" name "(" v ")"))
+    ((Named name) (text/format "wcb_write_" p "_" name "(c, " v ")"))
+    ((Optional name) (text/format "wit_write_option_" name "(" v ")"))
+    ((Resource _ i) (text/format "wit_own(c, " i ", " v ")"))))
+
+(fn/private field [(p text/T) (part def/Part)] text/T
+  (text/format (native p (get part item)) " f_" (def/ident (get part name)) ";"))
+
+(fn/private names [(name text/T) (parts (array/T def/Part))] text/T
+  (text/format "static const char *const wcb_names_" name "[] = {"
+    (text/join (array/map parts (lambda [part] (text/format "\"" (get part name) "\""))) ", ") "};\n"))
+
+(fn/private record [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
+  (let/* [
+    (n (array/length parts))
+    (fields (text/join (array/map parts (lambda [part] (field p part))) " "))
+    (reads (array/map-indexed parts (lambda [i part]
+      (read p (get part item) (text/format "&v->of.record.data[" i "].val")))))
+    (writes (array/map parts (lambda [part]
+      (write p (get part item) (text/format "v.f_" (def/ident (get part name)))))))]
+    (text/format "typedef struct { " fields " } " name ";\n"
+      (names name parts)
+      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
+      "  if (!wit_fields(c, v, wcb_names_" name ", " n ")) return (" name "){0};\n"
+      "  return (" name "){" (text/join reads ", ") "};\n}\n"
+      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
+      "  (void)c;\n  wit_val fields[] = {" (text/join writes ", ") "};\n"
+      "  return wit_record(wcb_names_" name ", fields, " n ");\n}\n")))
+
+(fn/private has-value [(t def/Type)] bool/T
+  (match t ((Unit) false) (_ true)))
+
+(fn/private enumeration [(name text/T) (parts (array/T def/Part))] text/T
+  (let/* [
+    (tags (array/map parts (lambda [part] (text/format name "_" (def/ident (get part name))))))
+    (n (array/length parts))]
+    (text/format "typedef enum { " (text/join tags ", ") " } " name ";\n"
+      (names name parts)
+      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
+      "  return (" name ")wit_case(c, v, false, wcb_names_" name ", " n ");\n}\n"
+      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
+      "  if ((size_t)v < " n ") return wit_enum(wcb_names_" name "[v]);\n"
+      "  wit_fail(c, \"Invalid " name "\");\n  return wit_unit();\n}\n")))
+
+(fn/private variant-type [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
+  (let/* [
+    (n (array/length parts))
+    (tags (array/map parts (lambda [part] (text/format name "_" (def/ident (get part name))))))
+    (fields (array/filter parts (lambda [part] (has-value (get part item)))))
+    (members (text/join (array/map fields (lambda [part] (field p part))) " "))
+    (union (if (= (array/length fields) 0) "" (text/format " union { " members " } of;")))
+    (reads (array/map-indexed parts (lambda [i part]
+      (let t (get part item)
+        (text/format "    case " i ": out.tag = " (array/get tags i) "; "
+          (if (has-value t)
+            (text/format "out.of.f_" (def/ident (get part name)) " = "
+              (read p t "wit_payload(c, v, true)") ";")
+            "(void)wit_payload(c, v, false);")
+          " break;\n")))))
+    (writes (array/map-indexed parts (lambda [i part]
+      (text/format "    case " (array/get tags i) ": return wit_variant(wcb_names_" name "[" i "], "
+        (write p (get part item) (text/format "v.of.f_" (def/ident (get part name)))) ");\n"))))]
+    (text/format "typedef struct { enum { " (text/join tags ", ") " } tag;" union " } " name ";\n"
+      (names name parts)
+      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
+      "  " name " out = {0};\n  switch (wit_case(c, v, true, wcb_names_" name ", " n ")) {\n"
+      (text/join reads "") "  }\n  return out;\n}\n"
+      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
+      "  switch (v.tag) {\n" (text/join writes "") "  }\n"
+      "  wit_fail(c, \"Invalid " name "\");\n  return wit_unit();\n}\n")))
+
+(fn/private definition [(p text/T) (d def/Definition)] text/T
+  (let/* [
+    (name (def/ident (get d name)))
+    (t (text/format p "_" name))
+    (parts (get d parts))]
+    (match (get d kind)
+      ("resource"
+        (text/format "typedef struct " t " " t ";\n"
+          "static void " p "_drop_" name "(" t " *value);\n"
+          "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))
+      ("record" (record p t parts))
+      ("enum" (enumeration t parts))
+      (_ (variant-type p t parts)))))
+
+(fn/private output-param [(p text/T) (t def/Type) (name text/T)] text/T
+  (if (has-value t) (text/format ", " (native p t) " *" name) ""))
+
+(fn/private local [(p text/T) (t def/Type) (name text/T)] text/T
+  (if (has-value t) (text/format "  " (native p t) " " name " = {0};\n") ""))
+
+(fn/private call [(p text/T) (f def/Function)] text/T
+  (let/* [
+    (symbol (text/format p "_" (get f symbol)))
+    (params (get f params))
+    (ok (get f ok))
+    (err (get f error))
+    (fallible (get f fallible))
+    (head (if fallible "bool" (native p ok)))
+    (args (array/map params (lambda [arg]
+      (text/format ", " (native p (get arg item)) " arg_" (def/ident (get arg name))))))
+    (outputs (if fallible (text/format (output-param p ok "out") (output-param p err "error")) ""))
+    (reads (array/map-indexed params (lambda [i part]
+      (let t (get part item)
+        (text/format "  " (native p t) " a" i " = " (read p t (text/format "&args[" i "]")) ";\n")))))
+    (actual (text/join (array/map-indexed params (lambda [i _] (text/format ", a" i))) ""))
+    (start (text/format symbol "(c" actual))
+    (invoke (if fallible
+      (text/format (local p ok "out") (local p err "error")
+        "  if (" start (if (has-value ok) ", &out" "") (if (has-value err) ", &error" "") "))\n"
+        "    return wit_result(true, " (write p ok "out") ");\n"
+        "  return wit_result(false, " (write p err "error") ");\n")
+      (if (has-value ok)
+        (text/format "  " (native p ok) " out = " start ");\n  return " (write p ok "out") ";\n")
+        (text/format "  " start ");\n  return wit_unit();\n"))))]
+    (text/format "static " head " " symbol "(wit_call *c" (text/join args "") outputs ");\n"
+      "static wit_val wcb_call_" symbol "(wit_call *c, const wit_val *args) {\n"
+      (if (= (array/length params) 0) "  (void)args;\n"
+        (text/format (text/join reads "") "  if (!wit_valid(c)) return wit_unit();\n"))
+      invoke "}\n")))
+
+(fn/private registry [(kind text/T) (p text/T) (entries (array/T text/T))] text/T
+  (if (= (array/length entries) 0) ""
+    (text/format "static const wit_" kind " wcb_" p "_" kind "s[] = {\n"
+      (text/join entries "") "};\n")))
+
+(fn/private slice [(kind text/T) (p text/T) (n i32/T)] text/T
+  (if (= n 0) "NULL, 0" (text/format "wcb_" p "_" kind "s, " n)))
+
+(fn/private emit [(api def/Interface)] text/T
+  (let/* [
+    (p (get api prefix))
+    (functions (array/map (get api functions) (lambda [f]
+      (text/format "  {\"" (get f name) "\", " (array/length (get f params)) ", "
+        (if (or (get f fallible) (has-value (get f ok))) 1 0)
+        ", wcb_call_" p "_" (get f symbol) "},\n"))))
+    (resources (array/map (get api resources) (lambda [d]
+      (text/format "  {\"" (get d name) "\", wcb_drop_" p "_" (def/ident (get d name)) "},\n"))))]
+    (text/format "// Generated for " (get api name) " by wit-c.\n#include \"wit-binding.h\"\n\n"
+      (text/join (array/map (get api types) (lambda [d] (definition p d))) "\n") "\n"
+      (text/join (array/map (get api functions) (lambda [f] (call p f))) "\n") "\n"
+      (registry "resource" p resources)
+      (registry "function" p functions)
+      "\n// Registers " (get api name) " with a Wasmtime component linker.\n"
+      "const wit_interface " p "_interface = {\n  \"" (get api name) "\",\n  "
+      (slice "resource" p (array/length resources)) ",\n  "
+      (slice "function" p (array/length functions)) "\n};\n")))
+
+; Generates one typed C provider header from the JSON output of wasm-tools component wit.
+; Selects a versioned interface such as example:store/data@1.0.0 and prefixes its native symbols.
+(fn header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
+  (result/map (def/parse document id prefix) emit))

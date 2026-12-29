@@ -1,0 +1,86 @@
+#ifndef DX_WIT_BINDING_H
+#define DX_WIT_BINDING_H
+
+#include "wit.h"
+
+// Shares the component value representation with generated bindings.
+typedef wasmtime_component_val_t wit_val;
+
+// Describes a method or function in the generated interface.
+typedef struct {
+  const char *name;
+  size_t nargs, nresults;
+  wit_val (*invoke)(wit_call *, const wit_val *);
+} wit_function;
+
+// Pairs a resource name with its native destructor.
+typedef struct {
+  const char *name;
+  void (*drop)(void *);
+} wit_resource;
+
+// Lists resources and functions in their generated order.
+struct wit_interface {
+  const char *name;
+  const wit_resource *resources;
+  size_t nresources;
+  const wit_function *functions;
+  size_t nfunctions;
+};
+
+// Checks whether all arguments decoded successfully.
+bool wit_valid(wit_call *);
+
+// Converts a borrowed component resource to its typed native pointer.
+void *wit_borrow(wit_call *, const wit_val *, size_t);
+
+// Transfers a native resource to the component instance.
+wit_val wit_own(wit_call *, size_t, void *);
+
+// Marks a case without a payload or a function without a return value.
+wit_val wit_unit(void);
+
+// Constructs a WIT result with an optional payload.
+wit_val wit_result(bool, wit_val);
+
+// Constructs a named WIT variant with an optional payload.
+wit_val wit_variant(const char *, wit_val);
+
+// Constructs a WIT enum case.
+wit_val wit_enum(const char *);
+
+// Moves values in declaration order into a WIT record.
+wit_val wit_record(const char *const *, wit_val *, size_t);
+
+// Finds a declared enum or variant case by its exact WIT name.
+size_t wit_case(wit_call *, const wit_val *, bool, const char *const *, size_t);
+
+// Checks whether a variant has the expected payload.
+const wit_val *wit_payload(wit_call *, const wit_val *, bool);
+
+// Checks the order and names of the fields in a WIT record.
+bool wit_fields(wit_call *, const wit_val *, const char *const *, size_t);
+
+// Declares conversions for scalars, borrowed strings, byte slices and optional results.
+#define WIT_CONVERSIONS(name, type) \
+  typedef struct { bool present; type value; } wit_option_##name; \
+  type wit_read_##name(wit_call *, const wit_val *); \
+  wit_val wit_write_##name(type); \
+  wit_val wit_write_option_##name(wit_option_##name)
+
+WIT_CONVERSIONS(bool, bool);
+WIT_CONVERSIONS(s8, int8_t);
+WIT_CONVERSIONS(u8, uint8_t);
+WIT_CONVERSIONS(s16, int16_t);
+WIT_CONVERSIONS(u16, uint16_t);
+WIT_CONVERSIONS(s32, int32_t);
+WIT_CONVERSIONS(u32, uint32_t);
+WIT_CONVERSIONS(s64, int64_t);
+WIT_CONVERSIONS(u64, uint64_t);
+WIT_CONVERSIONS(f32, float);
+WIT_CONVERSIONS(f64, double);
+WIT_CONVERSIONS(string, wit_string);
+WIT_CONVERSIONS(bytes, wit_bytes);
+#undef WIT_CONVERSIONS
+
+#endif

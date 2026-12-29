@@ -1,0 +1,55 @@
+(import incoming :as host)
+(import wit-type :as t)
+(import std/array)
+(import std/byte-array)
+(import std/equal)
+(import std/option)
+(import std/result)
+
+(fn/private snapshots [] bool/T
+  (let/* [
+    (items (array/init 24 (lambda [i] (host/buffer--copy (byte-array/literal i)))))
+    (ok (and
+      (match (host/buffer--counts) ({created 24 dropped 0} true) (_ false))
+      (match (host/buffer--snapshot--at (array/get items 7) 0) ((Some 7) true) (_ false))
+      (match (host/buffer--snapshot--at (array/get items 20) 1) ((None) true) (_ false))))]
+    (do
+      (array/for-each items t/drop--snapshot)
+      (and ok (match (host/buffer--counts) ({created 24 dropped 24} true) (_ false))))))
+
+(fn/private ranges [] bool/T
+  (let/* [
+    (bytes (byte-array/repeat 255 65537))
+    (_ (byte-array/set bytes 65535 0))
+    (copy (host/buffer--copy bytes))
+    (_ (byte-array/set bytes 65535 12))
+    (ok (and
+      (match (host/buffer--snapshot--at copy 65535) ((Some 0) true) (_ false))
+      (match (host/buffer--snapshot--read copy (new t/record--span 65536 2))
+        ((Err (case-end)) true) (_ false))
+      (match (host/buffer--snapshot--read copy (new t/record--span -1 0))
+        ((Err (case-start)) true) (_ false))))
+    (part (host/buffer--snapshot--read copy (new t/record--span 65534 3)))]
+    (do
+      (t/drop--snapshot copy)
+      (and ok (match part ((Ok b) (equal/same b (byte-array/literal 255 0 255))) (_ false))))))
+
+(fn/private values [] bool/T
+  (and
+    (match (host/buffer--echo (variant _ case-text "hi\u0000🍋"))
+      ((case-text "hi\u0000🍋") true) (_ false))
+    (match (host/buffer--echo (variant _ case-bytes (byte-array/create 0)))
+      ((case-bytes b) (= (byte-array/length b) 0)) (_ false))
+    (result/is-ok (host/buffer--check (byte-array/literal 0)))
+    (result/is-err (host/buffer--check (byte-array/create 0)))
+    (match (host/buffer--echo (variant _ case-empty)) ((case-empty) true) (_ false))))
+
+; Checks host calls and leaves one owned snapshot for store teardown.
+(fn run--run [] (result/T unit/T unit/T)
+  (match (host/environment--get-arguments)
+    ((:array _ "round trip")
+      (if (and (snapshots) (ranges) (values))
+        (do (host/buffer--copy (byte-array/create 0)) (variant _ Ok ()))
+        (raise ())))
+    ((:array _ "trap") (do (host/buffer--copy (byte-array/create 0)) (trap)))
+    (_ (raise ()))))

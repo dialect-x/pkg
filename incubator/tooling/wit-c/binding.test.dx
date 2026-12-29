@@ -1,0 +1,113 @@
+(import binding)
+(import std/array)
+(import std/json)
+(import std/result)
+(import std/text)
+
+(fn/private document [(types text/T) (names text/T) (functions text/T)] json/T
+  (let input (text/format
+    "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0}}],"
+    "'interfaces':[{'name':'api','package':0,'types':{" names "},'functions':{" functions "}}],"
+    "'types':[" types "]}")
+    (match (json/read (text/replace input "'" "\""))
+      ((Ok value) value)
+      (_ (trap)))))
+
+(fn/private header [(input json/T)] (result/T text/T text/T)
+  (binding/header input "demo:sample/api@1.0.0" "demo"))
+
+(fn/private read-call [(output text/T)] text/T
+  (text/format "'read-all':{'name':'read-all','kind':'freestanding','params':[], 'result':" output "}"))
+
+(fn/private rejected [(input json/T) (reason text/T)] bool/T
+  (match (header input)
+    ((Err e) (text/contains e reason))
+    (_ false)))
+
+(test "the linker name stays versioned and the C symbol uses underscores"
+  (let source (document "" "" (read-call "'s64'"))
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "static int64_t demo_read_all(wit_call *c);")
+          (text/contains h "\"read-all\", 0, 1, wcb_call_demo_read_all")
+          (text/contains h "\"demo:sample/api@1.0.0\"")
+          (result/is-err (binding/header source "demo:sample/api@1.0.1" "demo"))
+          (result/is-err (binding/header source "demo:sample/absent@1.0.0" "demo"))))
+      (_ false))))
+
+(test "a void return differs from a result with two empty arms"
+  (let/* [
+    (ping "'ping':{'kind':'freestanding','params':[]},")
+    (source (document "{'kind':{'result':{'ok':null,'err':null}}}" "" (text/format ping (read-call "0"))))]
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "\"ping\", 0, 0,")
+          (text/contains h "static void demo_ping(")
+          (text/contains h "\"read-all\", 0, 1,")
+          (text/contains h "static bool demo_read_all(wit_call *c);")
+          (text/contains h "wit_result(true, wit_unit())")
+          (text/contains h "wit_result(false, wit_unit())")))
+      (_ false))))
+
+(test "an optional result keeps its absence separate from an empty string"
+  (let source (document
+    "{'kind':{'option':'string'}},{'kind':{'result':{'ok':0,'err':'s32'}}}" "" (read-call "1"))
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "wit_option_string *out, int32_t *error")
+          (text/contains h "wit_write_option_string(out)")
+          (text/contains h "wit_write_s32(error)")))
+      (_ false))))
+
+(test "the generator rejects a method on the wrong resource"
+  (rejected
+    (document
+      "{'name':'row','kind':'resource'},{'name':'table','kind':'resource'},{'kind':{'handle':{'borrow':1}}}"
+      "'row':0,'table':1"
+      "'[method]row.get':{'kind':{'method':0},'params':[{'name':'self','type':2}]}")
+    "Mismatched WIT method owner"))
+
+(test "a matching method spelling still needs the right owner index"
+  (rejected
+    (document
+      "{'name':'row','kind':'resource'},{'name':'table','kind':'resource'},{'kind':{'handle':{'borrow':0}}}"
+      "'row':0,'table':1"
+      "'[method]row.get':{'kind':{'method':1},'params':[{'name':'self','type':2}]}")
+    "Mismatched WIT method owner"))
+
+(test "a method and a free function cannot occupy the same C symbol"
+  (rejected
+    (document
+      "{'name':'row','kind':'resource'},{'kind':{'handle':{'borrow':0}}}"
+      "'row':0"
+      (text/format
+        "'[method]row.get':{'kind':{'method':0},'params':[{'name':'self','type':1}]},"
+        "'row-get':{'kind':'freestanding','params':[]}"))
+    "Duplicate C name row_get"))
+
+(test "resource borrows cannot be published as owned results"
+  (rejected
+    (document "{'name':'row','kind':'resource'},{'kind':{'handle':{'borrow':0}}}" "'row':0" (read-call "1"))
+    "Expected own resource"))
+
+(test "only byte lists cross the supported list boundary"
+  (let source (document "{'kind':{'list':'u8'}}" "" (read-call "0"))
+    (and
+      (match (header source) ((Ok h) (text/contains h "wit_bytes demo_read_all")) (_ false))
+      (rejected (document "{'kind':{'list':'u32'}}" "" (read-call "0")) "list<u8>"))))
+
+(test "unknown type indices and unsupported functions are errors"
+  (and
+    (rejected (document "" "" (read-call "42")) "Unknown WIT index 42")
+    (rejected (document "" "" "'later':{'kind':'async-freestanding','params':[]}") "Unsupported WIT function")
+    (rejected (document "" "" (read-call "'char'")) "Unsupported WIT type char")))
+
+(test "C symbols require supported prefixes and WIT names"
+  (let input (document "" "" (read-call "'bool'"))
+    (and
+      (array/all (array/literal _ "" "2d" "two-parts" "wit" "wcb" "upperCase" "bad\nprefix")
+        (lambda [p] (result/is-err (binding/header input "demo:sample/api@1.0.0" p))))
+      (rejected (document "" "" "'bad name':{'kind':'freestanding','params':[]}") "identifier"))))
