@@ -71,6 +71,32 @@
       (map/put direct name symbol)
       (binding/header source "demo:sample/api@1.0.0" "api" :direct direct))))
 
+(test "direct byte lists expand in place without changing the number of WIT arguments"
+  (let input (document "{'kind':{'list':'u8'}}" "" (text/format
+    "'matches':{'kind':'freestanding','params':[{'name':'data','type':0},"
+    "{'name':'offset','type':'u32'},{'name':'part','type':0}],'result':'bool'}"))
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "api")
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&api_matches, bool (*)(const uint8_t *, size_t, uint32_t, const uint8_t *, size_t): 1,")
+          (text/contains h "wit_bytes a2 = wit_read_bytes(c, &args[2]);")
+          (text/contains h "(api_matches)(a0.data, a0.size, a1, a2.data, a2.size);")
+          (text/contains h "\"matches\", 3, 1, wcb_call_api_matches")))
+      (_ false))))
+
+(test "a named byte list expands only at the selected C function"
+  (let input (document "{'name':'octets','kind':{'list':'u8'}}" "'octets':0" (text/format
+    "'put':{'kind':'freestanding','params':[{'name':'data','type':0}]},"
+    "'save':{'kind':'freestanding','params':[{'name':'data','type':0}]}"))
+    (match (mapped input "put" "accept_bytes")
+      ((Ok h)
+        (and
+          (text/contains h "(*const wcb_target_api_put)(const uint8_t *, size_t) = &accept_bytes;")
+          (text/contains h "(wcb_target_api_put)(a0.data, a0.size);")
+          (text/contains h "static void api_save(wit_call *c, wit_bytes arg_data);")
+          (text/contains h "api_save(c, a0);")))
+      (_ false))))
+
 (test "a selected C name stays separate from its WIT and callback names"
   (let source (document "{'name':'file','kind':'resource'}" "'file':0" (text/format
     (read-call "'string'") "," "'check':{'kind':'freestanding','params':[{'name':'item','type':'string'}]}"))
@@ -85,13 +111,15 @@
           (text/contains h "static void api_drop_file(api_file *value);")))
       (_ false))))
 
-(test "direct C selections reject unknown functions, invalid names and non-scalar contracts"
+(test "direct C selections reject unknown functions, invalid names and unsupported contracts"
   (let source (document "" "" (read-call "'u32'"))
     (and
       (result/is-err (mapped source "missing" "bar"))
       (array/all (array/literal _ "" "2abc" "read-all" "call()" "ns::get" "wit_fail" "wcb_call_api_check")
         (lambda [symbol] (result/is-err (mapped source "read-all" symbol))))
       (result/is-err (mapped (document "{'kind':{'list':'u8'}}" "" (read-call "0")) "read-all" "bytes"))
+      (result/is-err (mapped (document "{'kind':{'list':'u16'}}" ""
+        "'put':{'kind':'freestanding','params':[{'name':'words','type':0}]}") "put" "put_words"))
       (result/is-err (mapped (document "{'kind':{'result':{'ok':'string'}}}" "" (read-call "0")) "read-all" "label"))
       (result/is-err (mapped (document "{'name':'file','kind':'resource'}" "'file':0"
         "'[static]file.size':{'kind':{'static':0},'params':[],'result':'u32'}") "[static]file.size" "size")))))

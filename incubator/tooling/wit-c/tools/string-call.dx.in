@@ -4,7 +4,7 @@
 (import std/result)
 (import std/text)
 
-; Checks direct C strings and length-delimited provider inputs and results.
+; Checks direct C strings, byte spans and length-delimited provider inputs and results.
 (fn run--run [] (result/T unit/T unit/T)
   (match (host/environment--get-arguments)
     ((:array _ "success")
@@ -12,6 +12,12 @@
         (text/= (host/path--name "root/notes/🍋.txt") "🍋.txt")
         (text/= (host/path--name "dir/") "")
         (text/= (host/path--name "") "")
+        (host/path--matches (byte-array/literal 42 0 255 128) 1 (byte-array/literal 0 255))
+        (! (host/path--matches (byte-array/literal 42 0 255) 1 (byte-array/literal 0 128)))
+        (! (host/path--matches (byte-array/literal 42 0) 1 (byte-array/literal 0 255)))
+        (host/path--matches (byte-array/literal) 0 (byte-array/literal))
+        (host/path--matches (byte-array/literal 42) 1 (byte-array/literal))
+        (! (host/path--matches (byte-array/literal) 1 (byte-array/literal)))
         (= (host/path--length "a\u0000🍋") 6)
         (match (host/path--piece 0) ((Ok "a\u0000b") true) (_ false))
         (match (host/path--piece 1) ((Err b) (equal/same b (byte-array/literal 0 255 128))) (_ false))
