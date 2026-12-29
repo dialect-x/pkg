@@ -39,6 +39,16 @@
       (match (config/read source) ((Err {line 2 column 1 kind (Unsupported)}) true) (_ false))
       (match (config/read "a\n...\nb") ((Err {line 3 column 1 kind (Indentation)}) true) (_ false)))))
 
+(test "flow documents leave the next marker for the stream and stop on an incomplete value"
+  (let docs (config/documents "[1,\n2]\n---\n{\n name: 'a'\n}\n...\n[\n---\n]\n---\nunused")
+    (and
+      (item docs "[1,2]")
+      (item docs "{\"name\":\"a\"}")
+      (match (iter/next docs)
+        ((Some (Err {line 9 column 1 kind (Syntax)})) true)
+        (_ false))
+      (done docs))))
+
 (test "marker text in block content and a longer plain word remain data"
   (let docs (config/documents "message: |+\r\n  ---\n  ...\n\n---\n---x\n---\n>-\n  one\n  two")
     (and
