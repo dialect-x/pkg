@@ -5,18 +5,18 @@
 (import std/result)
 (import std/text)
 
+(fn/private document [] (result/T json/T text/T)
+  (let source (try/result (cli/read-stdin-text) :map-error cli/format-stdin-error)
+    (result/map-error (json/read source) (lambda [at] (text/format "Invalid WIT JSON at " at)))))
+
 (fn/private run [] (result/T text/T text/T)
   (match (cli/args)
-    ((:array first second)
-      (let/* [
-        (source (try/result (cli/read-stdin-text) :map-error cli/format-stdin-error))
-        (document (try/result (json/read source)
-          :map-error (lambda [at] (text/format "Invalid WIT JSON at " at))))]
-        (if (text/= first "--functions")
-          (result/map (binding/functions document second)
-            (lambda [names] (text/join (array/map names (lambda [s] (text/format s "\n"))) "")))
-          (binding/header document first second))))
-    (_ (raise "Usage: wit-c INTERFACE PREFIX | wit-c --functions INTERFACE"))))
+    ((:array "--functions" id)
+      (result/map (binding/functions (try/result (document)) id)
+        (lambda [names] (text/join (array/map names (lambda [s] (text/format s "\n"))) ""))))
+    ((:array "--direct" id prefix) (binding/direct-header (try/result (document)) id prefix))
+    ((:array id prefix) :when (! (text/starts-with id "--")) (binding/header (try/result (document)) id prefix))
+    (_ (raise "Usage: wit-c [--direct] INTERFACE PREFIX | wit-c --functions INTERFACE"))))
 
 ; Reads a resolved WIT document and writes a C header or an operation list.
 (fn main [] unit/T

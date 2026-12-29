@@ -101,6 +101,53 @@ wasm-tools component wit "$root/example/buffer.wit" --json |
   dx run "$root/main.dx" --functions demo:buffer/buffer@1.0.0
 ```
 
+## Call existing C functions directly
+
+Use `--direct` when each function in an interface already has a matching C prototype.
+The generated callbacks check each declaration with C11 `_Generic` and call the function without a `wit_call *` argument.
+Use `binding/direct-header` for the same operation from dX.
+
+For example, this interface selects two functions from the [SQLite C API](https://www.sqlite.org/c3ref/funclist.html).
+
+```wit
+package demo:sqlite@1.0.0;
+
+interface build {
+  libversion-number: func() -> s32;
+  threadsafe: func() -> s32;
+}
+```
+
+Save it as `build.wit` in a fresh build directory.
+With `root` set to the absolute path of this package, run the following command there.
+
+```sh
+wasm-tools component wit build.wit --json |
+  dx run "$root/main.dx" --direct demo:sqlite/build@1.0.0 sqlite3 > build.h
+```
+
+Include the library header before the generated bindings.
+
+```c
+#include <sqlite3.h>
+#include "build.h"
+#include "wit-command.h"
+
+int main(int argc, char **argv) {
+  const wit_provider provider = {&sqlite3_interface, NULL};
+  return wit_command(argc, argv, &provider, 1);
+}
+```
+
+Link the host with SQLite, Wasmtime and the two [runtime](native) source files.
+The compiler checks that `sqlite3_libversion_number` and `sqlite3_threadsafe` return a type compatible with `int32_t` on the target.
+The [thread safety function](https://www.sqlite.org/c3ref/threadsafe.html) reports the library's compile-time setting.
+
+Direct mode accepts functions with Boolean, integer or floating-point parameters and at most one such return value.
+The interface must have no type declarations.
+The ordinary provider mode handles strings, bytes, resource ownership and `result` values as in the [SQLite provider](../../vendor/sqlite).
+The [Layout example](../../../tools/README.md#use-the-same-c-function-on-the-host-and-in-wasm) uses a single C implementation with both generators.
+
 ## Construct a resource
 
 In a [WIT resource](https://component-model.bytecodealliance.org/design/wit.html#resources), a constructor returns an owned handle.
@@ -195,8 +242,9 @@ Pass `--features clocks-timezone` to `wasm-tools component wit` when resolving t
 ## Supported interfaces
 
 The generator accepts synchronous functions, constructors, methods and static functions in one versioned interface.
-Use lowercase ASCII names with digits and hyphens and a single lowercase word for the prefix.
-The prefixes `wit` and `wcb` are reserved.
+Use lowercase ASCII names with digits and hyphens for WIT.
+The C prefix consists of lowercase words separated by underscores, with digits allowed after the first letter of each word.
+The first word cannot be `wit` or `wcb`.
 The generator rejects collisions after converting hyphens to underscores.
 
 | WIT | C |
