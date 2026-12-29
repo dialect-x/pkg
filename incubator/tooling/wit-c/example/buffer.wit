@@ -33,6 +33,12 @@ interface buffer {
 
   /// Owns one snapshot of a byte list.
   resource snapshot {
+    /// Captures the UTF-8 bytes of a string.
+    constructor(text: string);
+
+    /// Counts creations and drops across all snapshots.
+    counts: static func() -> stats;
+
     /// Reads an optional byte at a zero-based offset.
     at: func(index: u32) -> option<u8>;
 
@@ -51,9 +57,6 @@ interface buffer {
 
   /// Reports an error for an empty list.
   check: func(bytes: list<u8>) -> result;
-
-  /// Counts creations and drops.
-  counts: func() -> stats;
 }
 
 /// Shares counters independently of the snapshot operations.
