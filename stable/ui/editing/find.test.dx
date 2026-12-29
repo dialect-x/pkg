@@ -2,7 +2,7 @@
 (import std/option)
 (import std/text)
 
-(fn/private span [(s find/T) (a i32/T) (b i32/T)] bool/T
+(fn span [(s find/T) (a i32/T) (b i32/T)] bool/T
   (match (find/current s)
     ((Some r) (and (= (get r start) a) (= (get r end) b)))
     (_ false)))

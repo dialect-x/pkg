@@ -1,6 +1,6 @@
 (import std/text)
 
-(fn/private copy [(s text/T) (start i32/T) (at i32/T) (out text/Builder)] unit/T :effects []
+(fn copy [(s text/T) (start i32/T) (at i32/T) (out text/Builder)] unit/T :effects []
   (if (= at (text/code-unit-length s))
     (text/append out (text/slice s start at))
     (let/* [
@@ -16,6 +16,6 @@
           (copy s (+ at 1) (+ at 1) out))))))
 
 ; Encodes plain Unicode as XML 1.0 character data for an SVG title.
-(fn title [(s text/T)] text/T :effects []
+(export/fn title [(s text/T)] text/T :effects []
   (let out (text/builder)
     (do (copy s 0 0 out) (text/of-builder out))))

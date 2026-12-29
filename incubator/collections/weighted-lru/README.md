@@ -9,7 +9,7 @@ Keys need equality and must keep the same identity while stored.
 (import std/equal)
 (import std/text)
 
-(struct/private Document [(path text/T) (revision i32/T)] :derive [equal/Eq])
+(struct Document [(path text/T) (revision i32/T)] :derive [equal/Eq])
 
 (test "a recent document survives when the next one needs space"
   (let/* [

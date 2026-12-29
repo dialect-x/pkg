@@ -7,13 +7,13 @@
 (import std/result)
 (import std/text)
 
-(fn/private document [(kind text/T :default "WIT")] (result/T json/T text/T)
+(fn document [(kind text/T :default "WIT")] (result/T json/T text/T)
   (let source (try/result (cli/read-stdin-text) :map-error cli/format-stdin-error)
     (result/map-error (json/read source) (lambda [at] (text/format "Invalid " kind " JSON at " at)))))
 
-(struct/private Bindings [(providers (map/T text/T text/T)) (direct (map/T text/T text/T))])
+(struct Bindings [(providers (map/T text/T text/T)) (direct (map/T text/T text/T))])
 
-(fn/private bindings [(rest (array/T text/T))] (result/T Bindings text/T)
+(fn bindings [(rest (array/T text/T))] (result/T Bindings text/T)
   (let out (new Bindings ((map/create text/T text/T)) ((map/create text/T text/T)))
     (do
       (try/result (array/try-for-each rest (lambda [arg]
@@ -28,12 +28,12 @@
           (_ (raise "Expected OWNER=PREFIX or FUNCTION=SYMBOL"))))))
       (variant _ Ok out))))
 
-(fn/private position [(s text/T)] (result/T i32/T text/T)
+(fn position [(s text/T)] (result/T i32/T text/T)
   (match (text/parse-i32 s)
     ((Some i) :when (and (>= i 0) (text/= s (text/of-i32 i))) (variant _ Ok i))
     (_ (raise (text/format "Invalid C output position " s)))))
 
-(fn/private run [(args (array/T text/T)) (structs (map/T text/T text/T)) (integers (map/T text/T text/T))
+(fn run [(args (array/T text/T)) (structs (map/T text/T text/T)) (integers (map/T text/T text/T))
   (outputs (map/T text/T (array/T i32/T)))]
   (result/T text/T text/T)
   (match args

@@ -10,18 +10,18 @@
 (import std/utf8)
 
 ; Distinguishes framing failures from errors returned by the consumer.
-(enum (Error E) (TooLong) (InvalidUtf8) (Unterminated) (Closed) (Consumer E))
+(export/enum (Error E) (TooLong) (InvalidUtf8) (Unterminated) (Closed) (Consumer E))
 
 ; Retains an unfinished line and calls the consumer synchronously.
-(struct/opaque (T E) [(limit i32/T) (mut data byte-array/T) (mut used i32/T) (mut last i32/T) (mut open bool/T)
+(export/struct/opaque (T E) [(limit i32/T) (mut data byte-array/T) (mut used i32/T) (mut last i32/T) (mut open bool/T)
   (consume (-> text/T (result/T unit/T E)))])
 
 ; Creates a reader with a byte limit per line, excluding LF.
 ; A negative limit creates a closed reader.
-(fn (create E) [(limit i32/T) (consume (-> text/T (result/T unit/T E)))] (T E)
+(export/fn (create E) [(limit i32/T) (consume (-> text/T (result/T unit/T E)))] (T E)
   (new (T E) limit (byte-array/create 0) 0 0 (>= limit 0) consume))
 
-(fn/private (emit E) [(s (T E)) (source byte-array/T) (start i32/T) (end i32/T)] (result/T unit/T (Error E))
+(fn (emit E) [(s (T E)) (source byte-array/T) (start i32/T) (end i32/T)] (result/T unit/T (Error E))
   (match (utf8/decode-range source start end)
     ((Err _) (do (set s used (- end start)) (raise (variant _ InvalidUtf8))))
     ((Ok line)
@@ -30,19 +30,19 @@
         (set s used 0)
         (result/map-error (apply (get s consume) line) (lambda [e] (variant _ Consumer e)))))))
 
-(fn/private scan-end [(chunk byte-array/T) (at i32/T) (stop i32/T)] i32/T
+(fn scan-end [(chunk byte-array/T) (at i32/T) (stop i32/T)] i32/T
   (if (or (= at stop) (= (byte-array/get chunk at) 10)) at
     (scan-end chunk (+ at 1) stop)))
 
 ; Calculates the next buffer capacity for a partial line.
 ; Keeps the buffer within the caller's byte limit.
-(fn/private capacity [(size i32/T) (need i32/T) (limit i32/T)] i32/T
+(fn capacity [(size i32/T) (need i32/T) (limit i32/T)] i32/T
   (let/* [
     (step (if (< size 256) 256 size))
     (larger (if (> step (- limit size)) limit (+ size step)))]
     (if (< larger need) need larger)))
 
-(fn/private (append E) [(s (T E)) (chunk byte-array/T) (start i32/T) (end i32/T)] unit/T
+(fn (append E) [(s (T E)) (chunk byte-array/T) (start i32/T) (end i32/T)] unit/T
   (let/* [
     (old (get s data))
     (size (byte-array/length old))
@@ -57,7 +57,7 @@
       (set s used need))))
 
 ; Borrows the input for a complete line and copies partial lines into the reader's buffer.
-(fn/private (line E) [(s (T E)) (chunk byte-array/T) (start i32/T) (end i32/T)] (result/T unit/T (Error E))
+(fn (line E) [(s (T E)) (chunk byte-array/T) (start i32/T) (end i32/T)] (result/T unit/T (Error E))
   (if (= (get s used) 0) (emit s chunk start end)
     (do
       (append s chunk start end)
@@ -65,7 +65,7 @@
 
 ; Scans through the first possible excess byte because LF is still valid there.
 ; Preserves the counters when a framing error closes the reader.
-(fn/private (scan E) [(s (T E)) (chunk byte-array/T) (start i32/T)] (result/T unit/T (Error E))
+(fn (scan E) [(s (T E)) (chunk byte-array/T) (start i32/T)] (result/T unit/T (Error E))
   (let length (byte-array/length chunk)
     (if (= start length) (variant _ Ok ())
       (let/* [
@@ -83,7 +83,7 @@
 
 ; Delivers complete lines in order and keeps an incomplete suffix.
 ; An error closes the reader and stops delivery within the chunk.
-(fn (feed E) [(s (T E)) (chunk byte-array/T)] (result/T unit/T (Error E))
+(export/fn (feed E) [(s (T E)) (chunk byte-array/T)] (result/T unit/T (Error E))
   (if (! (get s open)) (raise (variant _ Closed))
     (do
       (set s open false)
@@ -92,7 +92,7 @@
       (variant _ Ok ()))))
 
 ; Ends the stream and optionally delivers a final line without LF.
-(fn (finish E) [(s (T E)) (allow-final bool/T :default false)] (result/T unit/T (Error E))
+(export/fn (finish E) [(s (T E)) (allow-final bool/T :default false)] (result/T unit/T (Error E))
   (if (! (get s open)) (raise (variant _ Closed))
     (do
       (set s open false)
@@ -101,20 +101,20 @@
 
 ; Reports the logical byte count of the incomplete or rejected frame.
 ; Caps the count at the limit on overflow and clears it before delivery.
-(fn (buffered E) [(s (T E))] i32/T (get s used))
+(export/fn (buffered E) [(s (T E))] i32/T (get s used))
 
 ; Reports the byte count at the last callback, including CR and excluding LF.
 ; Counts the line even if the callback returned an error.
-(fn (last-size E) [(s (T E))] i32/T (get s last))
+(export/fn (last-size E) [(s (T E))] i32/T (get s last))
 
 ; Distinguishes raw delimiters, length violations and malformed input text.
 ; InvalidText carries the zero-based UTF-16 offset of the first unpaired surrogate.
-(enum EncodeError (LineBreak) (TooLong) (InvalidText i32/T))
+(export/enum EncodeError (LineBreak) (TooLong) (InvalidText i32/T))
 
 ; Returns one UTF-8 line including LF.
 ; The byte limit excludes LF.
 ; Rejects negative limits and checks the length before allocating a frame.
-(fn encode [(line text/T) (limit i32/T)] (result/T byte-array/T EncodeError)
+(export/fn encode [(line text/T) (limit i32/T)] (result/T byte-array/T EncodeError)
   (let units (text/code-unit-length line)
     (match limit
       (_ :when (> units limit) (raise (variant _ TooLong)))

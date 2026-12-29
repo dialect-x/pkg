@@ -42,7 +42,7 @@ cat >"$work/client/logic.dx" <<'DX'
 (import ui/layout :as l)
 
 ; Returns the zero-based index of the box at this point or -1 outside the boxes.
-(fn root--pick [(x i32/T) (y i32/T)] i32/T
+(export/fn root--pick [(x i32/T) (y i32/T)] i32/T
   (let/* [
     (bounds (new l/Box 6 4 31 3))
     (tracks (array/literal _ (l/share 1) (l/share 2) (l/share 1)))

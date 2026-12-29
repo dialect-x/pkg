@@ -7,31 +7,31 @@
 (import std/text)
 
 ; Carries the requested URI without applying a URI policy.
-(struct Read [(uri text/T)] :derive [json/Encode json/Decode])
+(export/struct Read [(uri text/T)] :derive [json/Encode json/Decode])
 
 ; Preserves the URI and body without interpreting MIME metadata.
-(struct Text [(uri text/T) (text text/T)] :derive [json/Decode])
+(export/struct Text [(uri text/T) (text text/T)] :derive [json/Decode])
 
 ; Distinguishes the wrong result shape, a blob field and malformed text.
-(enum TextError (ExpectedOne) (Binary) (InvalidText))
+(export/enum TextError (ExpectedOne) (Binary) (InvalidText))
 
-(struct/private TextContent
+(struct TextContent
   [(uri text/T) (mimeType text/T) (text text/T)]
   :derive [json/Encode])
 
-(struct/private TextEnvelope
+(struct TextEnvelope
   [(contents (array/T TextContent))]
   :derive [json/Encode])
 
 ; Builds one item with an explicit MIME type, before revision metadata.
-(fn text-result [(uri text/T) (mime-type text/T) (body text/T)] json/T
+(export/fn text-result [(uri text/T) (mime-type text/T) (body text/T)] json/T
   (json/of
     (new TextEnvelope
       (array/literal _ (new TextContent uri mime-type body)))))
 
 ; Reads exactly one text item and rejects any blob field, including null.
 ; Inspect the result type first and check the returned URI before using the text.
-(fn single-text [(payload json/T)] (result/T Text TextError)
+(export/fn single-text [(payload json/T)] (result/T Text TextError)
   (match (json/field payload "contents")
     ((Some (Array (:array item)))
       (match (json/field item "blob")

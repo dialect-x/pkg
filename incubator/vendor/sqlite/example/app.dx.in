@@ -6,14 +6,14 @@
 (import std/text)
 (import std/utf8)
 
-(fn/private bind [(s t/resource--statement) (args (array/T text/T))] (result/T unit/T t/record--error)
+(fn bind [(s t/resource--statement) (args (array/T text/T))] (result/T unit/T t/record--error)
   (do
     (try/result (db/database--statement--bind-named s ":key" (variant _ case-text (array/get args 2))))
     (if (= (array/length args) 4)
       (db/database--statement--bind-named s ":value" (variant _ case-text (array/get args 3)))
       (variant _ Ok ()))))
 
-(fn/private execute [(s t/resource--statement) (args (array/T text/T))] (result/T text/T t/record--error)
+(fn execute [(s t/resource--statement) (args (array/T text/T))] (result/T text/T t/record--error)
   (do
     (try/result (bind s args))
     (match (try/result (db/database--statement--step s))
@@ -24,7 +24,7 @@
             ((case-done) (match item ((case-text value) (variant _ Ok value)) (_ (trap))))
             (_ (trap))))))))
 
-(fn/private query [(conn t/resource--connection) (args (array/T text/T))] (result/T text/T t/record--error)
+(fn query [(conn t/resource--connection) (args (array/T text/T))] (result/T text/T t/record--error)
   (let/* [
     (sql (if (= (array/length args) 4)
       (do
@@ -35,10 +35,10 @@
     (answer (execute s args))]
     (do (t/drop--statement s) answer)))
 
-(fn/private diagnostic [(e t/record--error)] text/T
+(fn diagnostic [(e t/record--error)] text/T
   (text/format "SQLite " (get e extended) " " (get e message)))
 
-(fn/private run [(args (array/T text/T))] (result/T text/T text/T)
+(fn run [(args (array/T text/T))] (result/T text/T text/T)
   (let/* [
     (mode (match (array/length args)
       (3 (variant t/enum--mode case-read-only))
@@ -50,7 +50,7 @@
       (t/drop--connection conn)
       (result/map-error answer diagnostic))))
 
-(fn/private write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
+(fn write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
   (let answer (match (utf8/encode (text/format message "\n"))
     ((Ok bytes)
       (match (chunk/write-all bytes 4096 (lambda [part]
@@ -62,7 +62,7 @@
     (do (t/drop--output-stream out) answer)))
 
 ; Reads one key or upserts a value and prints the stored text.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (match (run (db/environment--get-arguments))
     ((Ok value) (write (db/stdout--get-stdout) value))
     ((Err message) (do (write (db/stderr--get-stderr) message) (raise ())))))

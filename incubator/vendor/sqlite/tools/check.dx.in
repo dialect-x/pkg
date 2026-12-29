@@ -9,7 +9,7 @@
 (import std/text)
 (import std/utf8)
 
-(fn/private report [(label text/T)] unit/T
+(fn report [(label text/T)] unit/T
   (let/* [
     (out (db/stderr--get-stderr))
     (bytes (match (utf8/encode (text/format label "\n")) ((Ok bytes) bytes) (_ (trap))))]
@@ -21,15 +21,15 @@
         (_ ()))
       (t/drop--output-stream out))))
 
-(fn/private check [(label text/T) (holds bool/T)] unit/T
+(fn check [(label text/T) (holds bool/T)] unit/T
   (if holds () (do (report label) (trap))))
 
-(fn/private (must A) [(answer (result/T A t/record--error))] A
+(fn (must A) [(answer (result/T A t/record--error))] A
   (match answer
     ((Ok value) value)
     ((Err e) (do (report (text/format (get e extended) " " (get e message))) (trap)))))
 
-(fn/private (fails A) [(answer (result/T A t/record--error)) (code i32/T)] unit/T
+(fn (fails A) [(answer (result/T A t/record--error)) (code i32/T)] unit/T
   (match answer
     ((Err e)
       (do
@@ -37,7 +37,7 @@
         (check "Missing diagnostic" (> (text/code-unit-length (get e message)) 0))))
     (_ (do (report (text/format "Missing SQLite error " code)) (trap)))))
 
-(fn/private unavailable [(c t/resource--connection) (code i32/T)] unit/T
+(fn unavailable [(c t/resource--connection) (code i32/T)] unit/T
   (do
     (fails (db/database--connection--changes c) code)
     (fails (db/database--connection--total-changes c) code)
@@ -46,16 +46,16 @@
     (fails (db/database--connection--error-code c) code)
     (fails (db/database--connection--extended-error-code c) code)))
 
-(fn/private row [(s t/resource--statement)] unit/T
+(fn row [(s t/resource--statement)] unit/T
   (check "Expected a row" (match (must (db/database--statement--step s)) ((case-row) true) (_ false))))
 
-(fn/private done [(s t/resource--statement)] unit/T
+(fn done [(s t/resource--statement)] unit/T
   (check "Expected completion" (match (must (db/database--statement--step s)) ((case-done) true) (_ false))))
 
-(fn/private column [(s t/resource--statement) (index i32/T)] t/variant--value
+(fn column [(s t/resource--statement) (index i32/T)] t/variant--value
   (must (db/database--statement--column s index)))
 
-(fn/private metadata [(c t/resource--connection)] unit/T
+(fn metadata [(c t/resource--connection)] unit/T
   (let/* [
     (query "SELECT :who AS 名, :who, ?4, ?")
     (s (must (db/database--connection--prepare c query)))]
@@ -107,7 +107,7 @@
       (fails (db/database--statement--finalize s) 21)
       (t/drop--statement s))))
 
-(fn/private storage [(c t/resource--connection)] unit/T
+(fn storage [(c t/resource--connection)] unit/T
   (let/* [
     (s (must (db/database--connection--prepare c "SELECT ?,?,?,?,?,?,?,?,CAST(X'80' AS TEXT)")))
     (min (i64/literal "-9223372036854775808"))
@@ -146,7 +146,7 @@
       (done s)
       (t/drop--statement s))))
 
-(fn/private rows [(c t/resource--connection)] unit/T
+(fn rows [(c t/resource--connection)] unit/T
   (let/* [
     (query (text/format
       "SELECT 9007199254740993,-0.125,'a'||char(0)||'🍋',X'0001ff',NULL "
@@ -178,7 +178,7 @@
               (equal/same bytes (byte-array/literal 0 1 255))))
           (_ false))))))
 
-(fn/private batches [(c t/resource--connection)] unit/T
+(fn batches [(c t/resource--connection)] unit/T
   (let/* [
     (query (text/format "SELECT 9007199254740993,-0.125,'a'||char(0)||'🍋',X'0001ff',NULL "
       "UNION ALL SELECT -1,1.5,'',X'',NULL UNION ALL SELECT 3,4.0,'tail',X'77',NULL"))
@@ -214,7 +214,7 @@
               (i64/= j (i64/from-i32 -1)) (f64/= x (f64/literal 1.5)) (= (byte-array/length empty) 0)))
           (_ false))))))
 
-(fn/private computed-batches [(c t/resource--connection)] unit/T
+(fn computed-batches [(c t/resource--connection)] unit/T
   (let/* [
     (s (must (db/database--connection--prepare c (text/format
       "WITH seq(n) AS (VALUES(1),(2),(3)) "
@@ -230,7 +230,7 @@
               (equal/same d (byte-array/literal 98 51))))
           (_ false))))))
 
-(fn/private batch-limits [(c t/resource--connection)] unit/T
+(fn batch-limits [(c t/resource--connection)] unit/T
   (let/* [
     (s (must (db/database--connection--prepare c
       "SELECT 'x',zeroblob(4096) UNION ALL SELECT 'next',X'01'")))
@@ -269,7 +269,7 @@
                 (_ false)))
             (t/drop--statement q)))))))
 
-(fn/private batch-width [(c t/resource--connection)] unit/T
+(fn batch-width [(c t/resource--connection)] unit/T
   (let/* [
     (s (must (db/database--connection--prepare c (text/format
       "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 342) "
@@ -291,7 +291,7 @@
         (and (at b 0 1024) (at b 1 1025) (at b 2 1026)))
       (t/drop--statement s))))
 
-(fn/private batch-columns [(c t/resource--connection)] unit/T
+(fn batch-columns [(c t/resource--connection)] unit/T
   (let/* [
     (_ (must (db/database--connection--exec c "CREATE TABLE grow(i); INSERT INTO grow VALUES(7)")))
     (s (must (db/database--connection--prepare c "SELECT * FROM grow")))
@@ -321,7 +321,7 @@
             (t/drop--statement q)))
         ()))))
 
-(fn/private batch-errors [(c t/resource--connection)] unit/T
+(fn batch-errors [(c t/resource--connection)] unit/T
   (let/* [
     (bad (must (db/database--connection--prepare c "SELECT 'ok' UNION ALL SELECT CAST(X'80' AS TEXT)")))
     (overflow (must (db/database--connection--prepare c "SELECT 1 UNION ALL SELECT abs(-9223372036854775808)")))]
@@ -335,7 +335,7 @@
       (t/drop--statement overflow))))
 
 ; Incremental vacuum can yield rows with zero columns before completion.
-(fn/private empty-rows [] unit/T
+(fn empty-rows [] unit/T
   (let/* [
     (c (must (db/database--open ":memory:" (variant _ case-create))))
     (_ (must (db/database--connection--exec c (text/format
@@ -355,7 +355,7 @@
       (t/drop--statement s)
       (t/drop--connection c))))
 
-(fn/private resets [(c t/resource--connection)] unit/T
+(fn resets [(c t/resource--connection)] unit/T
   (let/* [
     (_ (must (db/database--connection--exec c "CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);INSERT INTO t VALUES(1,'old')")))
     (s (must (db/database--connection--prepare c "INSERT INTO t VALUES(?1,?2)")))]
@@ -385,7 +385,7 @@
           (done verify)
           (t/drop--statement verify))))))
 
-(fn/private blobs [(c t/resource--connection)] unit/T
+(fn blobs [(c t/resource--connection)] unit/T
   (let/* [
     (one (i64/from-i32 1))
     (two (i64/from-i32 2))
@@ -420,7 +420,7 @@
           (fails (db/database--blob-handle--read read 0 1) 4)
           (t/drop--blob-handle read))))))
 
-(fn/private state [(c t/resource--connection)] unit/T
+(fn state [(c t/resource--connection)] unit/T
   (let/* [
     (saved (must (db/database--connection--limit c (variant _ case-variable-number) 4)))
     (wide (i64/literal "4294967297"))]
@@ -450,7 +450,7 @@
         ((case-unknown) true) (_ false)))
       (fails (db/database--connection--prepare c "SELECT * FROM n") 1))))
 
-(fn/private lifetime [] unit/T
+(fn lifetime [] unit/T
   (let/* [
     (c (must (db/database--open ":memory:" (variant _ case-create))))
     (_ (must (db/database--connection--exec c "CREATE TABLE t(b);INSERT INTO t VALUES(X'FF')")))
@@ -468,21 +468,21 @@
       (check "Retained blob" (equal/same (byte-array/literal 255) (must (db/database--blob-handle--read b 0 1))))
       (t/drop--blob-handle b))))
 
-(fn/private backup [(destination t/resource--connection) (source t/resource--connection)] t/resource--backup
+(fn backup [(destination t/resource--connection) (source t/resource--connection)] t/resource--backup
   (must (db/database--connection--backup-init destination "snapshot" source "live")))
 
-(fn/private one-page [(b t/resource--backup)] unit/T
+(fn one-page [(b t/resource--backup)] unit/T
   (do
     (check "Partial copy" (match (must (db/database--backup--step b 1)) ((case-more) true) (_ false)))
     (let count (must (db/database--backup--page-count b))
       (check "One page copied" (and (> count 1) (= (- count 1) (must (db/database--backup--remaining b))))))))
 
-(fn/private copy-all [(b t/resource--backup)] unit/T
+(fn copy-all [(b t/resource--backup)] unit/T
   (do
     (check "Complete copy" (match (must (db/database--backup--step b -1)) ((case-done) true) (_ false)))
     (check "No pages left" (= 0 (must (db/database--backup--remaining b))))))
 
-(fn/private backup-locks [(dst t/resource--connection) (src t/resource--connection)] unit/T
+(fn backup-locks [(dst t/resource--connection) (src t/resource--connection)] unit/T
   (let/* [
     (s (must (db/database--connection--prepare dst "SELECT 1")))
     (_ (fails (db/database--connection--backup-init dst "snapshot" src "live") 5))
@@ -517,7 +517,7 @@
       (t/drop--statement s)
       (t/drop--blob-handle b))))
 
-(fn/private backups [(closed t/resource--connection)] unit/T
+(fn backups [(closed t/resource--connection)] unit/T
   (let/* [
     (src (must (db/database--open ":memory:" (variant _ case-create))))
     (dst (must (db/database--open ":memory:" (variant _ case-create))))]
@@ -569,7 +569,7 @@
           (copy-all copy)
           (t/drop--backup copy))))))
 
-(fn/private read-only-backup [(dst t/resource--connection)] unit/T
+(fn read-only-backup [(dst t/resource--connection)] unit/T
   (let/* [
     (src (must (db/database--open ":memory:" (variant _ case-create))))
     (_ (must (db/database--connection--exec src "CREATE TABLE other(i)")))
@@ -582,7 +582,7 @@
       (t/drop--backup copy)
       (t/drop--connection src))))
 
-(fn/private files [(path text/T)] unit/T
+(fn files [(path text/T)] unit/T
   (let/* [
     (_ (fails (db/database--open path (variant _ case-read-write)) 14))
     (c (must (db/database--open path (variant _ case-create))))
@@ -614,7 +614,7 @@
           (read-only-backup r)
           (t/drop--connection r))))))
 
-(fn/private trap-with-owners [(path text/T)] unit/T
+(fn trap-with-owners [(path text/T)] unit/T
   (let c (must (db/database--open path (variant _ case-read-write)))
     (do
       (must (db/database--connection--exec c "BEGIN IMMEDIATE;INSERT INTO x VALUES(3)"))
@@ -622,7 +622,7 @@
       (report "Open transaction")
       (trap))))
 
-(fn/private trap-with-backup [(path text/T)] unit/T
+(fn trap-with-backup [(path text/T)] unit/T
   (let/* [
     (src (must (db/database--open ":memory:" (variant _ case-create))))
     (dst (must (db/database--open path (variant _ case-read-write))))
@@ -633,7 +633,7 @@
       (report "Open backup")
       (trap))))
 
-(fn/private recovered [(path text/T)] unit/T
+(fn recovered [(path text/T)] unit/T
   (let/* [
     (c (must (db/database--open path (variant _ case-read-write))))
     (s (must (db/database--connection--prepare c "SELECT sum(i) FROM x")))]
@@ -644,7 +644,7 @@
       (must (db/database--connection--exec c "BEGIN IMMEDIATE;ROLLBACK"))
       (t/drop--connection c))))
 
-(fn/private library [(c t/resource--connection)] unit/T
+(fn library [(c t/resource--connection)] unit/T
   (let s (must (db/database--connection--prepare c "SELECT sqlite_version(), sqlite_source_id()"))
     (do
       (row s)
@@ -658,12 +658,12 @@
       (check "Incomplete" (bool/= false (must (db/database--complete "SELECT 1"))))
       (fails (db/database--open "db\u0000suffix" (variant _ case-create)) 21))))
 
-(fn/private next-sql [(c t/resource--connection) (sql text/T)] t/record--prepared
+(fn next-sql [(c t/resource--connection) (sql text/T)] t/record--prepared
   (match (must (db/database--connection--prepare-next c sql (t/singleton--prepare-flags (variant _ flag-persistent))))
     ((Some next) next)
     (_ (do (report "Expected a prepared statement") (trap)))))
 
-(fn/private trigger-tail [(c t/resource--connection)] unit/T
+(fn trigger-tail [(c t/resource--connection)] unit/T
   (let/* [
     (_ (must (db/database--connection--exec c "CREATE TEMP TABLE src(q)")))
     (_ (must (db/database--connection--exec c "CREATE TEMP TABLE dest(v)")))
@@ -689,7 +689,7 @@
       (done s3)
       (t/drop--statement s3))))
 
-(fn/private scripts [] unit/T
+(fn scripts [] unit/T
   (let/* [
     (c (must (db/database--open ":memory:" (variant _ case-create))))
     (none (t/empty--prepare-flags))
@@ -723,7 +723,7 @@
           (done s)
           (t/drop--statement s))))))
 
-(fn/private verify [] unit/T
+(fn verify [] unit/T
   (let c (must (db/database--open ":memory:" (variant _ case-create)))
     (do
       (library c)
@@ -749,7 +749,7 @@
       (t/drop--connection c))))
 
 ; Exercises the native database interface.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (match (db/environment--get-arguments)
     ((:array _ "verify" path) (do (verify) (files path) (variant _ Ok ())))
     ((:array _ "trap" path) (do (trap-with-owners path) (raise ())))

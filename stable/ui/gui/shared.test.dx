@@ -4,19 +4,19 @@
 (import std/equal)
 
 ; Independent wide-coordinate reference for the two box operations.
-(fn/private high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
+(fn high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
 
-(fn/private distance [(end i32/T) (start i32/T)] i64/T
+(fn distance [(end i32/T) (start i32/T)] i64/T
   (i64/- (i64/from-i32 end) (i64/from-i32 start)))
 
-(fn/private inside [(p i32/T) (origin i32/T) (length i32/T)] bool/T
+(fn inside [(p i32/T) (origin i32/T) (length i32/T)] bool/T
   (and (>= p origin) (i64/< (distance p origin) (i64/from-i32 length))))
 
 ; Compare distances so the far edge can lie past the largest signed coordinate.
-(fn/private contains [(r base/Rect) (x i32/T) (y i32/T)] bool/T :effects []
+(fn contains [(r base/Rect) (x i32/T) (y i32/T)] bool/T :effects []
   (and (inside x (get r x) (get r width)) (inside y (get r y) (get r height))))
 
-(fn/private overlap [(a i32/T) (b i32/T) (aw i32/T) (bw i32/T)] i32/T
+(fn overlap [(a i32/T) (b i32/T) (aw i32/T) (bw i32/T)] i32/T
   (let/* [
     (origin (high a b))
     (left (i64/- (i64/from-i32 aw) (distance origin a)))
@@ -25,15 +25,15 @@
     (if (i64/> length (i64/from-i32 0)) (i64/low-bits length) 0)))
 
 ; Return the common area with nonnegative extents.
-(fn/private intersect [(a base/Rect) (b base/Rect)] base/Rect :effects []
+(fn intersect [(a base/Rect) (b base/Rect)] base/Rect :effects []
   (new base/Rect (high (get a x) (get b x)) (high (get a y) (get b y))
     (overlap (get a x) (get b x) (get a width) (get b width))
     (overlap (get a y) (get b y) (get a height) (get b height))))
 
-(fn/private same [(r base/Rect) (across bool/T) (gap i32/T) (sizes (array/T base/Size))] bool/T
+(fn same [(r base/Rect) (across bool/T) (gap i32/T) (sizes (array/T base/Size))] bool/T
   (equal/same (base/stack r across sizes gap) (linked/stack r across sizes gap)))
 
-(fn/private check [(index i32/T)] bool/T
+(fn check [(index i32/T)] bool/T
   (let/* [
     (x (- (i32/% index 31) 15))
     (r (new base/Rect x 1 (i32/% index 701) (i32/% index 127)))

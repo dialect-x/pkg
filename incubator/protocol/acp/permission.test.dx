@@ -3,15 +3,15 @@
 (import std/json)
 (import std/jsonrpc)
 
-(struct/private IncomingOption
+(struct IncomingOption
   [(optionId text/T) (name text/T) (kind text/T) (extra text/T)]
   :derive [json/Encode])
 
-(struct/private IncomingTool [(toolCallId text/T) (title text/T)] :derive [json/Encode])
-(struct/private Incoming [(sessionId text/T) (toolCall json/T) (options (array/T IncomingOption)) (extra text/T)]
+(struct IncomingTool [(toolCallId text/T) (title text/T)] :derive [json/Encode])
+(struct Incoming [(sessionId text/T) (toolCall json/T) (options (array/T IncomingOption)) (extra text/T)]
   :derive [json/Encode])
 
-(fn/private params [(tool json/T)] json/T
+(fn params [(tool json/T)] json/T
   (json/of (new Incoming "session-1" tool
     (array/literal _
       (new IncomingOption "a" "Allow" "allow_once" "first")
@@ -26,7 +26,7 @@
       true)
     (_ false)))
 
-(struct/private MissingId [(title text/T)] :derive [json/Encode])
+(struct MissingId [(title text/T)] :derive [json/Encode])
 
 (test "a missing tool call identifier fails decoding"
   (match ((json/decode permission/Request) (params (json/of (new MissingId "Only a title"))))
@@ -38,7 +38,7 @@
     ((Err _) true)
     (_ false)))
 
-(fn/private selected [(value json/T)] bool/T
+(fn selected [(value json/T)] bool/T
   (and
     (match (json/field value "outcome") ((Some (String "selected")) true) (_ false))
     (match (json/field value "optionId") ((Some (String "id \"β\"")) true) (_ false))))

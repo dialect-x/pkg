@@ -11,12 +11,12 @@
           (match (view/find-byte part 1) ((Some i) (i64/= i (i64/from-i32 2))) (_ false))))
       (_ false))))
 
-(fn/private i [(n i32/T)] i64/T (i64/from-i32 n))
+(fn i [(n i32/T)] i64/T (i64/from-i32 n))
 
-(fn/private borrowed [] view/T
+(fn borrowed [] view/T
   (view/of-bytes (byte-array/literal 0 255 11 12 13 255 0)))
 
-(fn/private missing [(v view/T) (x i32/T)] bool/T
+(fn missing [(v view/T) (x i32/T)] bool/T
   (match (view/find-byte v x) ((None) true) (_ false)))
 
 (test "nested slices exclude matching bytes on either side"
@@ -52,7 +52,7 @@
         (match (view/read end (i 0) 1) ((None) true) (_ false))))
     (_ false)))
 
-(fn/private invalid-slice [(v view/T) (start i64/T) (end i64/T)] bool/T
+(fn invalid-slice [(v view/T) (start i64/T) (end i64/T)] bool/T
   (match (view/slice v start end) ((None) true) (_ false)))
 
 (test "slicing rejects negative reversed and overlong ranges"
@@ -63,7 +63,7 @@
       (invalid-slice v (i 0) (i 8))
       (invalid-slice v (i64/literal "4294967296") (i64/literal "4294967300")))))
 
-(fn/private no-read [(v view/T) (offset i64/T) (count i32/T)] bool/T
+(fn no-read [(v view/T) (offset i64/T) (count i32/T)] bool/T
   (match (view/read v offset count) ((None) true) (_ false)))
 
 (test "invalid reads fail before allocation even at integer limits"
@@ -162,12 +162,12 @@
       ((Some part) (and (missing part 1) (missing part 2)))
       (_ false))))
 
-(fn/private matches [(record view/T) (expected byte-array/T)] bool/T
+(fn matches [(record view/T) (expected byte-array/T)] bool/T
   (let n (byte-array/length expected)
     (and (i64/= (view/length record) (i n))
       (match (view/read record (i 0) n) ((Some b) (equal/same b expected)) (_ false)))))
 
-(fn/private take [(records (iter/T view/T)) (expected byte-array/T)] bool/T
+(fn take [(records (iter/T view/T)) (expected byte-array/T)] bool/T
   (match (iter/next records) ((Some record) (matches record expected)) (_ false)))
 
 (test "a record excludes the terminator and preserves empty records and CR"

@@ -2,9 +2,9 @@
 (import std/array)
 (import std/option)
 
-(enum Msg (Start) (Reply i32/T))
+(export/enum Msg (Start) (Reply i32/T))
 
-(fn update [(msg Msg) (model i32/T)] (r/Step i32/T Msg) :effects []
+(export/fn update [(msg Msg) (model i32/T)] (r/Step i32/T Msg) :effects []
   (match msg
     ((Start) (new r/Step 1
       (array/literal _
@@ -19,7 +19,7 @@
     (after (r/send state (variant Msg Start)))]
     (= (get after model) 123)))
 
-(fn/private timers [(model i32/T)] (array/T (r/Sub i32/T)) :effects []
+(fn timers [(model i32/T)] (array/T (r/Sub i32/T)) :effects []
   (if (= model 12) (array/literal _)
     (array/literal _ (new r/Sub 7 5 1) (new r/Sub 8 5 2) (new r/Sub 9 5 3))))
 
@@ -43,10 +43,10 @@
     (and (= (get first model) 2) (= (get later model) 4)
       (= (get (r/advance state 4) model) 0))))
 
-(fn/private request [(n i32/T)] (r/Cmd i32/T) :effects []
+(fn request [(n i32/T)] (r/Cmd i32/T) :effects []
   (r/request n (lambda [reply] reply)))
 
-(fn/private append-digit [(digit i32/T) (model i32/T)] (r/Step i32/T i32/T) :effects []
+(fn append-digit [(digit i32/T) (model i32/T)] (r/Step i32/T i32/T) :effects []
   (new r/Step (+ (* 10 model) digit)
     (if (= digit 1) (array/literal _ (request 2)) (array/literal _))))
 

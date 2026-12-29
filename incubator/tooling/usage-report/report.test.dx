@@ -9,17 +9,17 @@
 (import std/utf8)
 (import std/vector)
 
-(fn/private message [(id text/T) (used text/T) (extra text/T)] text/T
+(fn message [(id text/T) (used text/T) (extra text/T)] text/T
   (text/format "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":" (json/quote id)
     ",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":" used ",\"size\":18446744073709551615" extra "}}}"))
 
-(fn/private cost [] text/T
+(fn cost [] text/T
   ",\"cost\":{\"amount\":-0.0012300e+4,\"currency\":\"U,S\"}")
 
-(fn/private bytes [(s text/T)] byte-array/T
+(fn bytes [(s text/T)] byte-array/T
   (match (utf8/encode s) ((Ok value) value) (_ (trap))))
 
-(fn/private open-report [(lines (vector/T text/T)) (latest bool/T) (limit i32/T :default 1024)] report/Stream
+(fn open-report [(lines (vector/T text/T)) (latest bool/T) (limit i32/T :default 1024)] report/Stream
   (match (report/create (lambda [s] (vector/push lines s)) :limit limit :latest latest)
     ((Ok value) value)
     (_ (trap))))
@@ -58,7 +58,7 @@
         ((:array "session,used,size,amount,currency" "a,0,18446744073709551615,," "z,8,18446744073709551615,,") true)
         (_ false)))))
 
-(fn/private split [(data byte-array/T) (i i32/T)] bool/T
+(fn split [(data byte-array/T) (i i32/T)] bool/T
   (let/* [
     (lines ((vector/create text/T)))
     (n (byte-array/length data))

@@ -5,15 +5,15 @@
 (import std/option)
 (import std/text)
 
-(enum Msg (List i32/T lb/Change))
+(export/enum Msg (List i32/T lb/Change))
 
-(fn/private item [(i i32/T)] lb/Item :effects []
+(fn item [(i i32/T)] lb/Item :effects []
   (new lb/Item {key (+ i 10) label (text/format "Sensor " i)}))
 
-(fn/private guarded [(i i32/T)] lb/Item :effects []
+(fn guarded [(i i32/T)] lb/Item :effects []
   (if (or (< i 60000) (> i 60002)) (trap) (item i)))
 
-(fn/private scene [(count i32/T) (pitch i32/T) (selected i32/T) (offset i32/T)
+(fn scene [(count i32/T) (pitch i32/T) (selected i32/T) (offset i32/T)
   (row (-> i32/T lb/Item :effects [])) (disabled bool/T :default false)] (v/Frame Msg)
   (let control (v/listbox 21 "Readings" count pitch (new lb/Cursor selected offset)
     row (lambda [change] change) :disabled disabled)
@@ -21,11 +21,11 @@
       (new l/Rect 4 5 112 39))
       ((Ok frame) frame) (_ (trap)))))
 
-(fn/private info [(frame (v/Frame Msg))] lb/View
+(fn info [(frame (v/Frame Msg))] lb/View
   (match (get (get (array/get (get frame nodes) 0) info) listing)
     ((Some data) data) (_ (trap))))
 
-(fn/private route [(frame (v/Frame Msg)) (action lb/Event)] (option/T lb/Change)
+(fn route [(frame (v/Frame Msg)) (action lb/Event)] (option/T lb/Change)
   (match (v/dispatch frame 21 (variant v/Event Browse action))
     ((Some (List 37 change)) (variant option/T Some change))
     (_ (variant option/T None))))
@@ -81,7 +81,7 @@
       (option/is-none (route empty (variant lb/Event Down)))
       (option/is-none (route locked (variant lb/Event End))))))
 
-(fn/private invalid [(n i32/T) (pitch i32/T) (make (-> i32/T lb/Item :effects []))] bool/T
+(fn invalid [(n i32/T) (pitch i32/T) (make (-> i32/T lb/Item :effects []))] bool/T
   (match (v/arrange (v/listbox 1 "List" n pitch (new lb/Cursor 0 0) make (lambda [s] s))
     (new l/Rect 0 0 200 70))
     ((Err (InvalidList 1)) true) (_ false)))

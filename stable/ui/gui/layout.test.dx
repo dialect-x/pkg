@@ -13,10 +13,10 @@
       (new l/Rect 0 0 2147483647 2147483646))
     (equal/same (l/contain 96 64 0 2) (new l/Rect 0 0 0 0))))
 
-(fn/private button [(id i32/T)] (l/Tree i32/T)
+(fn button [(id i32/T)] (l/Tree i32/T)
   (variant l/Tree Button id id))
 
-(fn/private inspector [(offset i32/T)] (array/T (l/Box i32/T))
+(fn inspector [(offset i32/T)] (array/T (l/Box i32/T))
   (let tree (variant l/Tree Split (variant l/Axis Horizontal) 3 2 3
     (button 1) (variant l/Tree Rows 100000 10 offset (lambda [index] (button (+ 2 index)))))
     (l/arrange tree (new l/Rect 7 11 103 20))))
@@ -38,7 +38,7 @@
       (= (l/hit rows 50 10) -1) (= (l/hit rows 50 11) 4)
       (= (l/hit rows 50 30) 6) (= (l/hit rows 50 31) -1))))
 
-(fn/private pair [(a i32/T) (b i32/T)] (array/T (l/Box i32/T))
+(fn pair [(a i32/T) (b i32/T)] (array/T (l/Box i32/T))
   (l/arrange (variant l/Tree Split (variant l/Axis Vertical) 0 1 1 (button a) (button b))
     (new l/Rect 0 0 20 40)))
 
@@ -83,7 +83,7 @@
       (equal/same (l/intersect r (new l/Rect 2147483645 4 5 2)) (new l/Rect 2147483645 5 5 1))
       (equal/same (l/intersect r (new l/Rect -100 5 100 2)) (new l/Rect 2147483640 5 0 2)))))
 
-(fn/private hidden [(_ i32/T) (_ i32/T)] (l/Tree i32/T) :effects [] (trap))
+(fn hidden [(_ i32/T) (_ i32/T)] (l/Tree i32/T) :effects [] (trap))
 
 (test "fit builds at clipped size and skips hidden children"
   (let/* [

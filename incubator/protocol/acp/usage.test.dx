@@ -4,19 +4,19 @@
 (import std/jsonrpc)
 (import std/text)
 
-(struct/private Frame [(sessionUpdate text/T) (used json/T) (size json/T) (cost json/T)] :derive [json/Encode])
-(struct/private Missing [(sessionUpdate text/T) (size i32/T)] :derive [json/Encode])
-(struct/private MissingSize [(sessionUpdate text/T) (used i32/T)] :derive [json/Encode])
-(struct/private RawCost [(amount json/T) (currency json/T)] :derive [json/Encode])
-(struct/private AmountOnly [(amount json/T)] :derive [json/Encode])
-(struct/private CurrencyOnly [(currency json/T)] :derive [json/Encode])
+(struct Frame [(sessionUpdate text/T) (used json/T) (size json/T) (cost json/T)] :derive [json/Encode])
+(struct Missing [(sessionUpdate text/T) (size i32/T)] :derive [json/Encode])
+(struct MissingSize [(sessionUpdate text/T) (used i32/T)] :derive [json/Encode])
+(struct RawCost [(amount json/T) (currency json/T)] :derive [json/Encode])
+(struct AmountOnly [(amount json/T)] :derive [json/Encode])
+(struct CurrencyOnly [(currency json/T)] :derive [json/Encode])
 
-(fn/private params [(req jsonrpc/Request)] json/T
+(fn params [(req jsonrpc/Request)] json/T
   (match (get req params)
     ((Some (Named fields)) (variant _ Object fields))
     (_ (variant _ Null))))
 
-(fn/private maximum [(update json/T)] bool/T
+(fn maximum [(update json/T)] bool/T
   (and
     (match (json/field update "used")
       ((Some (Number n)) (text/= n "18446744073709551615")) (_ false))
@@ -29,7 +29,7 @@
         (and (i64/= u (i64/literal "-1")) (i64/= s (i64/from-i32 0))))
       (_ false))))
 
-(fn/private notification [(value json/T)] bool/T
+(fn notification [(value json/T)] bool/T
   (and
     (match (json/field value "jsonrpc") ((Some (String "2.0")) true) (_ false))
     (match (json/field value "id") ((None) true) (_ false))
@@ -72,9 +72,9 @@
           (_ false)))
       (_ false))))
 
-(fn/private number [(s text/T)] json/T (variant _ Number s))
+(fn number [(s text/T)] json/T (variant _ Number s))
 
-(fn/private accepted [(value json/T)] bool/T
+(fn accepted [(value json/T)] bool/T
   (match ((json/decode usage/Snapshot) value)
     ((Ok {used {bits a} size {bits b} cost (None)})
       (and (i64/= a (i64/literal "9007199254740993")) (i64/= b (i64/literal "12"))))
@@ -88,7 +88,7 @@
       (match (json/field (params req) "update") ((Some data) (accepted data)) (_ false))
       (accepted (json/of (new Frame "usage_update" (number "9007199254740993.0") (number "1.2e1") (variant _ Null)))))))
 
-(fn/private rejects [(value json/T)] bool/T
+(fn rejects [(value json/T)] bool/T
   (match ((json/decode usage/Snapshot) value) ((Err _) true) (_ false)))
 
 (test "one malformed field invalidates the snapshot"

@@ -5,15 +5,15 @@
 (import std/option)
 (import std/result)
 
-(fn/private matches [(result (option/T sample/Distribution)) (count i32/T) (p50 f64/T) (p95 f64/T)] bool/T
+(fn matches [(result (option/T sample/Distribution)) (count i32/T) (p50 f64/T) (p95 f64/T)] bool/T
   (match result
     ((Some d) (and (= (get d samples) count) (f64/= (get d p50) p50) (f64/= (get d p95) p95)))
     (_ false)))
 
-(fn/private missing [(result (option/T sample/Distribution))] bool/T
+(fn missing [(result (option/T sample/Distribution))] bool/T
   (match result ((None) true) (_ false)))
 
-(fn/private descending [(count i32/T)] (array/T f64/T)
+(fn descending [(count i32/T)] (array/T f64/T)
   (array/init count (lambda [i] (f64/from-i32 (- count i)))))
 
 (test "single, even and odd samples use nearest ranks"
@@ -63,7 +63,7 @@
     (missing (sample/summarize (array/literal _ (f64/literal 1.0)) :places -324))
     (f64/= (sample/round (f64/literal 1.0) :places 309) (f64/literal 1.0))))
 
-(struct/private Report [(samples i32/T) (p50 f64/T) (p95 f64/T)] :derive [json/Decode])
+(struct Report [(samples i32/T) (p50 f64/T) (p95 f64/T)] :derive [json/Decode])
 
 (test "the distribution encodes three numeric fields"
   (match (sample/summarize (array/literal _ (f64/literal 10.24) (f64/literal 2.46)

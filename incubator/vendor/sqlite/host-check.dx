@@ -7,12 +7,12 @@
 (import std/text)
 (import std/vector)
 
-(fn/private command [(sql text/T)] bool/T
+(fn command [(sql text/T)] bool/T
   (match (db/run sql)
     ((Ok table) (and (= (array/length (get table columns)) 0) (= (array/length (get table rows)) 0)))
     (_ false)))
 
-(fn/private integer [(sql text/T) (expected i32/T)] bool/T
+(fn integer [(sql text/T) (expected i32/T)] bool/T
   (match (db/run sql)
     ((Ok table)
       (match (get table rows)
@@ -21,7 +21,7 @@
     (_ false)))
 
 ; Checks full-width numbers and separate snapshots for text, blobs and nulls.
-(fn storage [] bool/T
+(export/fn storage [] bool/T
   (let/* [
     (min (i64/literal "-9223372036854775808"))
     (max (i64/literal "9223372036854775807"))
@@ -41,7 +41,7 @@
       (_ false))))
 
 ; Checks repeated names, explicit parameter indices and duplicate result labels.
-(fn slots [] bool/T
+(export/fn slots [] bool/T
   (and
     (match (db/run "SELECT ?3" (array/literal db/Value (variant _ Null)))
       ((Err (ParameterCount 3 1)) true) (_ false))
@@ -58,7 +58,7 @@
       (_ false))))
 
 ; Checks empty results, row order and names after command execution.
-(fn tables [] bool/T
+(export/fn tables [] bool/T
   (and
     (command "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)")
     (match (db/run "SELECT id, label FROM items")
@@ -75,7 +75,7 @@
       (_ false))))
 
 ; Rejects extra SQL before stepping and proves failure paths release their statements.
-(fn failures [] bool/T
+(export/fn failures [] bool/T
   (let/* [
     (zero (ref/cast text/T (u16-array/literal 0)))
     (bad (ref/cast text/T (u16-array/literal 55296)))]
@@ -101,10 +101,10 @@
         ((Err (Sqlite 1 message)) (> (text/code-unit-length message) 0)) (_ false))
       (integer "SELECT count(*) FROM counts" 1))))
 
-(fn/private cancel-insert [] (result/T i32/T text/T)
+(fn cancel-insert [] (result/T i32/T text/T)
   (if (command "INSERT INTO ledger VALUES (2)") (raise "cancelled") (trap)))
 
-(fn/private outer [] (result/T i32/T db/Error)
+(fn outer [] (result/T i32/T db/Error)
   (do
     (try/result (db/run "INSERT INTO ledger VALUES (1)"))
     (match (db/transaction cancel-insert)
@@ -113,7 +113,7 @@
     (try/result (db/run "INSERT INTO ledger VALUES (3)"))
     (variant _ Ok 42)))
 
-(fn/private nested [] bool/T
+(fn nested [] bool/T
   (and
     (command "CREATE TABLE ledger (id INTEGER PRIMARY KEY)")
     (match (db/transaction outer) ((Ok 42) true) (_ false))
@@ -129,7 +129,7 @@
     (integer "SELECT sum(id) FROM ledger" 4)))
 
 ; A deferred constraint fails when the outermost savepoint is released.
-(fn/private deferred [] bool/T
+(fn deferred [] bool/T
   (and
     (command "PRAGMA foreign_keys = ON")
     (command "CREATE TABLE parent (id PRIMARY KEY)")
@@ -142,7 +142,7 @@
     (command "ROLLBACK")))
 
 ; Checks transaction scopes and distinguishes decoding failures from a rolled back write.
-(fn returning [] bool/T
+(export/fn returning [] bool/T
   (let sql "INSERT INTO events VALUES (1) RETURNING CAST(X'80' AS TEXT)"
     (and
       (nested)
@@ -162,7 +162,7 @@
       (integer "SELECT sum(id) FROM events" 3))))
 
 ; Grows the transfer buffer on a column read and again while binding larger values.
-(fn large [] bool/T
+(export/fn large [] bool/T
   (and
     (match (db/run "SELECT zeroblob(65529), 'after'")
       ((Ok table)
@@ -184,10 +184,10 @@
             (_ false)))
         (_ false)))))
 
-(fn/private unexpected [] (result/T unit/T db/Error) (trap))
+(fn unexpected [] (result/T unit/T db/Error) (trap))
 
 ; Checks the visitor's column order, row ownership and access to the active connection.
-(fn visiting [] bool/T
+(export/fn visiting [] bool/T
   (let/* [
     (out ((vector/create (array/T db/Value))))
     (names (array/literal _ "x" "x"))
@@ -209,10 +209,10 @@
         ((Ok (:array "absent")) true) (_ false))
       (integer "SELECT 42" 42))))
 
-(struct/private Counter [(mut count i32/T)])
+(struct Counter [(mut count i32/T)])
 
 ; Proves that stopping skips a later SQL error and that a later decode error leaves earlier calls visible.
-(fn stopping [] bool/T
+(export/fn stopping [] bool/T
   (let/* [
     (seen (new Counter 0))
     (sql "SELECT 1 AS n UNION ALL SELECT abs(-9223372036854775808)")
@@ -232,7 +232,7 @@
       (integer "SELECT count(*) FROM saved" 2))))
 
 ; Checks storage classes when a large blob, empty values and NULL share slots.
-(fn rebinding [] bool/T
+(export/fn rebinding [] bool/T
   (let/* [
     (large (byte-array/repeat 213 65537))
     (empty (byte-array/literal))
@@ -256,12 +256,12 @@
             (_ false)))
         (_ false)))))
 
-(fn/private ids [(start i32/T) (end i32/T)] (iter/T (array/T db/Value))
+(fn ids [(start i32/T) (end i32/T)] (iter/T (array/T db/Value))
   (iter/map (iter/range start end) (lambda [n]
     (array/literal db/Value (variant _ Integer (i64/from-i32 n))))))
 
 ; Checks that the statement stays active during input and counts skipped writes.
-(fn batches [] bool/T
+(export/fn batches [] bool/T
   (let/* [
     (sql "INSERT OR IGNORE INTO bulk VALUES (?1), (?1) RETURNING CAST(X'80' AS TEXT)")
     (inputs (iter/map (ids 1 4) (lambda [row]
@@ -283,7 +283,7 @@
       (integer "SELECT 42" 42))))
 
 ; Checks the first failed input, the remaining stream and caller-controlled rollback.
-(fn batch-errors [] bool/T
+(export/fn batch-errors [] bool/T
   (let/* [
     (sql "INSERT INTO taken VALUES (?)")
     (inputs (ids 1 5))
@@ -322,7 +322,7 @@
       (integer "SELECT sum(id) FROM taken" 12))))
 
 ; Checks a host veto on finalization and preserves an earlier decoding error.
-(fn veto [] bool/T
+(export/fn veto [] bool/T
   (let seen (new Counter 0)
     (and
       (match (db/transaction (lambda [] (db/run "INSERT INTO denied VALUES (6)")))

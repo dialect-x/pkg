@@ -4,19 +4,19 @@
 (import std/text)
 (import std/u16-array :as units)
 
-(fn/private same [(a json/T) (b json/T)] bool/T
+(fn same [(a json/T) (b json/T)] bool/T
   (match (json/write a)
     ((Ok before) (match (json/write b) ((Ok after) (text/= before after)) (_ false)))
     (_ false)))
 
-(fn/private renders [(value json/T) (expected text/T)] bool/T
+(fn renders [(value json/T) (expected text/T)] bool/T
   (match (config/write value)
     ((Ok source)
       (and (text/= source expected)
         (match (config/read source) ((Ok parsed) (same value parsed)) (_ false))))
     (_ false)))
 
-(fn/private formats [(source text/T) (expected text/T)] bool/T
+(fn formats [(source text/T) (expected text/T)] bool/T
   (match (json/read source)
     ((Ok value) (renders value expected))
     (_ false)))
@@ -60,7 +60,7 @@
     (s (text/format "🙂" (ref/cast text/T controls) "\"\\/🙂"))]
     (renders (variant _ String s) (text/format (json/quote s) "\n"))))
 
-(fn/private field [(key text/T)] json/T
+(fn field [(key text/T)] json/T
   (variant _ Object (array/literal _ (new json/Member key (variant _ Null)))))
 
 (test "the implicit key budget counts Unicode scalars including quotes and escapes"
@@ -120,7 +120,7 @@
       (units/copy data 1023 (units/literal 133 55357 56898 9 55296 65) 0 6)
       (match (config/write (field (ref/cast text/T data))) ((Err (InvalidText 1027)) true) (_ false)))))
 
-(fn/private invalid-number [(s text/T) (offset i32/T)] bool/T
+(fn invalid-number [(s text/T) (offset i32/T)] bool/T
   (match (config/write (variant json/T Number s))
     ((Err (InvalidNumber i)) (= i offset))
     (_ false)))

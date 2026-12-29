@@ -6,10 +6,10 @@
 (import std/option)
 (import std/text)
 
-(enum Change (Name text/T) (Save) (Discard) (Flag))
-(enum Msg (Child i32/T Change) (Close))
+(export/enum Change (Name text/T) (Save) (Discard) (Flag))
+(export/enum Msg (Child i32/T Change) (Close))
 
-(fn/private form [(locked bool/T)] (v/T Change)
+(fn form [(locked bool/T)] (v/T Change)
   (v/column (array/literal _
     (v/fixed 24 (v/label 1 "Profile" :tone (variant v/Tone Heading)))
     (v/fixed 40 (v/field 2 "Name" "Amal" (lambda [s] (variant Change Name s))
@@ -18,12 +18,12 @@
     (v/fill (v/button 4 "Save" (variant Change Save) :disabled locked)))
     :gap 8))
 
-(fn/private page [(locked bool/T)] (v/T Msg)
+(fn page [(locked bool/T)] (v/T Msg)
   (v/row (array/literal _
     (v/fill (v/map (form locked) (lambda [child] (variant Msg Child 17 child))))
     (v/fixed 96 (v/button 5 "Close" (variant Msg Close)))) :gap 12))
 
-(fn/private frame [(locked bool/T)] (v/Frame Msg)
+(fn frame [(locked bool/T)] (v/Frame Msg)
   (match (v/arrange (page locked) (new l/Rect 8 4 340 164))
     ((Ok scene) scene)
     ((Err _) (trap))))
@@ -81,7 +81,7 @@
       (match (v/arrange (v/button -1 "No" (variant Msg Close)) box)
         ((Err (Negative -1)) true) (_ false)))))
 
-(fn/private child [(i i32/T)] (v/T Change)
+(fn child [(i i32/T)] (v/T Change)
   (if (or (< i 60000) (> i 60002)) (trap)
     (v/button i "Pin" (variant Change Flag))))
 
@@ -100,7 +100,7 @@
               ((Some (Child 8 (Flag))) true) (_ false)))))
       (_ false))))
 
-(fn/private mixed [] (v/T Msg)
+(fn mixed [] (v/T Msg)
   (v/row (array/literal _
     (v/fixed 22 (v/button 1 "A" (variant Msg Close)))
     (v/fill (v/meter 2 "Done" 103) :weight 2)
@@ -185,7 +185,7 @@
             (option/is-none (v/dispatch f 4 (variant v/Event Activate))))))
       (_ false))))
 
-(fn/private files [(locked bool/T)] (v/T Change)
+(fn files [(locked bool/T)] (v/T Change)
   (v/column (array/literal _
     (v/fixed 20 (v/sample 3 "#336699" 3368601))
     (v/fixed 40 (v/download 4 "Export" (variant v/Format Css)
@@ -222,7 +222,7 @@
       (match (v/dispatch frame 18 bad) ((Some (Child 7 (Discard))) true) (_ false))
       (match (v/dispatch frame 18 large) ((Some (Child 7 (Discard))) true) (_ false)))))
 
-(fn/private writing [(locked bool/T)] (v/Frame Msg)
+(fn writing [(locked bool/T)] (v/Frame Msg)
   (let body (v/editor 8 "Message" "First\r\nLast\r" (lambda [s] (variant Change Name s))
     :escape (variant Change Discard) :focus true :disabled locked :label-key 7 :error-key 9)
     (match (v/arrange (v/map body (lambda [child] (variant Msg Child 83 child))) (new l/Rect 4 5 300 128))
@@ -249,7 +249,7 @@
       (option/is-none (v/dispatch (writing true) 8 event))
       (text/= before "First\nLast\n"))))
 
-(fn/private requested [(start i32/T) (end i32/T) (disabled bool/T)] v/Info
+(fn requested [(start i32/T) (end i32/T) (disabled bool/T)] v/Info
   (let control (v/editor 1 "Draft" "X\r\n🌏!" (lambda [s] (variant Change Name s))
     :focus-id 7 :selection (variant option/T Some (new prose/Range start end)) :disabled disabled)
     (match (v/arrange (v/map control (lambda [msg] (variant Msg Child 8 msg))) (new l/Rect 0 0 80 128))

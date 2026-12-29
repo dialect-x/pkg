@@ -3,7 +3,7 @@
 (import std/text)
 
 ; Reserves room for the ellipsis without splitting a pair or leaving a trailing space.
-(fn/private shorten [(out text/Builder) (limit i32/T)] text/T
+(fn shorten [(out text/Builder) (limit i32/T)] text/T
   (let/* [
     (prefix (text/builder-prefix out (- limit 1)))
     (size (text/code-unit-length prefix))
@@ -12,7 +12,7 @@
 
 ; Reads only enough of the current word to prove that it needs an ellipsis.
 ; Whitespace between words costs one unit, trailing whitespace costs nothing.
-(fn/private collect [(s text/T) (out text/Builder) (limit i32/T) (start i32/T) (at i32/T)] text/T
+(fn collect [(s text/T) (out text/Builder) (limit i32/T) (start i32/T) (at i32/T)] text/T
   (let end (= at (text/code-unit-length s))
     (if (or end (ascii/is-whitespace (text/code-unit-at s at)))
       (do
@@ -31,43 +31,43 @@
             (collect s out limit start (+ at 1))))))))
 
 ; Fits a whitespace-collapsed preview in the given UTF-16 budget.
-(fn preview [(body text/T) (limit i32/T)] text/T :effects []
+(export/fn preview [(body text/T) (limit i32/T)] text/T :effects []
   (if (<= limit 0) "" (collect body (text/builder) limit 0 0)))
 
-(fn/private count [(s text/T) (at i32/T) (gap bool/T) (n i32/T)] i32/T
+(fn count [(s text/T) (at i32/T) (gap bool/T) (n i32/T)] i32/T
   (if (= at (text/code-unit-length s)) n
     (let space (ascii/is-whitespace (text/code-unit-at s at))
       (count s (+ at 1) space (if (and gap (! space)) (+ n 1) n)))))
 
 ; Counts the same runs as text/words without allocating a slice per word.
 ; The ASCII separators are single units and cannot split a surrogate pair.
-(fn word-count [(s text/T)] i32/T :effects [] (count s 0 true 0))
+(export/fn word-count [(s text/T)] i32/T :effects [] (count s 0 true 0))
 
 ; Marks a half-open range in one text using UTF-16 code units.
-(struct Range [(start i32/T) (end i32/T)])
+(export/struct Range [(start i32/T) (end i32/T)])
 
-(fn/private boundary [(s text/T) (at i32/T)] bool/T
+(fn boundary [(s text/T) (at i32/T)] bool/T
   (or (= at (text/code-unit-length s)) (option/is-some (text/scalar-at s at))))
 
 ; Checks both endpoints against the text.
 ; An empty range denotes a caret.
 ; Neither endpoint may split a supplementary character.
-(fn valid [(s text/T) (r Range)] bool/T :effects []
+(export/fn valid [(s text/T) (r Range)] bool/T :effects []
   (and (>= (get r start) 0) (<= (get r start) (get r end)) (<= (get r end) (text/code-unit-length s))
     (boundary s (get r start)) (boundary s (get r end))))
 
-(fn/private prefix [(a text/T) (b text/T) (at i32/T)] i32/T
+(fn prefix [(a text/T) (b text/T) (at i32/T)] i32/T
   (if (and (< at (text/code-unit-length a)) (< at (text/code-unit-length b))
     (= (text/code-unit-at a at) (text/code-unit-at b at)))
     (prefix a b (+ at 1)) at))
 
-(fn/private suffix [(a text/T) (b text/T) (start i32/T) (i i32/T) (j i32/T)] i32/T
+(fn suffix [(a text/T) (b text/T) (start i32/T) (i i32/T) (j i32/T)] i32/T
   (if (and (> i start) (> j start) (= (text/code-unit-at a (- i 1)) (text/code-unit-at b (- j 1))))
     (suffix a b start (- i 1) (- j 1)) j))
 
 ; Covers every change since a checkpoint with one selection in the new text.
 ; Drop any matching half of a surrogate pair from the common prefix or suffix.
-(fn changes [(before text/T) (after text/T)] (option/T Range) :effects []
+(export/fn changes [(before text/T) (after text/T)] (option/T Range) :effects []
   (let/* [
     (a (text/code-unit-length before))
     (b (text/code-unit-length after))

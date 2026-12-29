@@ -15,9 +15,9 @@
 (import std/vector)
 
 ; Describes a section by title, heading level, zero-based row offset, row count and UTF-8 byte count.
-(struct Section [(title text/T) (level i32/T) (offset i32/T) (rows i32/T) (bytes i64/T)] :derive [equal/Eq])
+(export/struct Section [(title text/T) (level i32/T) (offset i32/T) (rows i32/T) (bytes i64/T)] :derive [equal/Eq])
 
-(struct/private Cursor [
+(struct Cursor [
   (out (vector/T Section))
   (mut state fence/State)
   (mut title block/Heading)
@@ -26,11 +26,11 @@
   (mut size i64/T)])
 
 ; Skips an initial header when its closing delimiter appears within 24 more lines.
-(fn/private end-header [(lines (array/T text/T)) (i i32/T)] i32/T
+(fn end-header [(lines (array/T text/T)) (i i32/T)] i32/T
   (if (or (> i 24) (>= i (array/length lines))) 0
     (if (text/= (array/get lines i) "---") (+ i 1) (end-header lines (+ i 1)))))
 
-(fn/private flush [(p Cursor)] unit/T
+(fn flush [(p Cursor)] unit/T
   (let n (- (get p next) (get p start))
     (if (> n 0)
       (let h (get p title)
@@ -38,7 +38,7 @@
       ())))
 
 ; Counts the UTF-8 bytes in a line and one LF between rows in the same section.
-(fn/private consume [(p Cursor) (body i32/T) (line text/T)] (result/T unit/T text/T)
+(fn consume [(p Cursor) (body i32/T) (line text/T)] (result/T unit/T text/T)
   (let length (try/result (utf8/encoded-length line) :map-error (lambda [_] "invalid UTF-8"))
     (do
       (if (>= (get p next) body)
@@ -59,7 +59,7 @@
 
 ; Indexes each heading and the rows until the next heading at any level.
 ; Counts one LF between rows in the same section.
-(fn index [(lines (array/T text/T))] (result/T (array/T Section) text/T)
+(export/fn index [(lines (array/T text/T))] (result/T (array/T Section) text/T)
   (let/* [
     (body (if (and (> (array/length lines) 0) (text/= (array/get lines 0) "---"))
       (end-header lines 1) 0))
@@ -70,7 +70,7 @@
       (variant _ Ok (array/of-vector (get p out))))))
 
 ; Returns the original rows at a section start or an error for an unknown offset or insufficient byte limit.
-(fn select-at [(lines (array/T text/T)) (offset i32/T) (limit i32/T)] (result/T (array/T text/T) text/T)
+(export/fn select-at [(lines (array/T text/T)) (offset i32/T) (limit i32/T)] (result/T (array/T text/T) text/T)
   (let/* [
     (spans (try/result (index lines)))
     (item (try/option (array/find spans (lambda [e] (= (get e offset) offset)))

@@ -1,7 +1,7 @@
 (import canvas :as c)
 (import std/array)
 
-(fn/private covered [(units i32/T) (extent i32/T) (pixel i32/T)] bool/T
+(fn covered [(units i32/T) (extent i32/T) (pixel i32/T)] bool/T
   (if (= pixel extent) true
     (let cell (c/cell pixel extent units)
       (and (>= cell 0) (< cell units)

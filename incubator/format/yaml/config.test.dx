@@ -3,7 +3,7 @@
 (import std/text)
 (import std/u16-array :as units)
 
-(fn/private reads [(source text/T) (expected text/T)] bool/T
+(fn reads [(source text/T) (expected text/T)] bool/T
   (match (config/read source)
     ((Ok value)
       (match (json/write value)
@@ -101,7 +101,7 @@
 (test "double quotes decode surrogate pairs while single quotes keep escapes literal"
   (reads "[\"\\uD83D\\uDE42\", '\\n', '', \"\"]" "[\"🙂\",\"\\\\n\",\"\",\"\"]"))
 
-(fn/private string-is [(s text/T) (expected text/T)] bool/T
+(fn string-is [(s text/T) (expected text/T)] bool/T
   (match (config/read (text/format "\"" s "\""))
     ((Ok (String value)) (text/= value expected))
     (_ false)))
@@ -139,7 +139,7 @@
       ((Err {line 1 column 19 kind (DuplicateKey "🍋")}) true)
       (_ false))))
 
-(fn/private bad-escape [(s text/T) (column i32/T)] bool/T
+(fn bad-escape [(s text/T) (column i32/T)] bool/T
   (match (config/read (text/format "k: 1\r\np: \"" s "\""))
     ((Err {line 2 column c kind (Syntax)}) (= c column))
     (_ false)))
@@ -188,7 +188,7 @@
     ((Err {line 1 column 14 kind (DuplicateKey "🙂")}) true)
     (_ false)))
 
-(fn/private rejects [(source text/T)] bool/T
+(fn rejects [(source text/T)] bool/T
   (match (config/read source) ((Err _) true) (_ false)))
 
 (test "a tab cannot indent a child"

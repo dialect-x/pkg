@@ -6,16 +6,16 @@
 (import std/text)
 (import std/utf8)
 
-(fn/private write [(db t/resource--connection)] (result/T unit/T t/record--error)
+(fn write [(db t/resource--connection)] (result/T unit/T t/record--error)
   (api/database--connection--exec db "CREATE TABLE t(x);INSERT INTO t VALUES(42)"))
 
-(fn/private create-db [(path text/T)] (result/T unit/T t/record--error)
+(fn create-db [(path text/T)] (result/T unit/T t/record--error)
   (let/* [
     (db (try/result (api/database--open path (variant _ case-create))))
     (answer (write db))]
     (do (t/drop--connection db) answer)))
 
-(fn/private read [(path text/T)] (result/T byte-array/T t/record--system-error)
+(fn read [(path text/T)] (result/T byte-array/T t/record--system-error)
   (let/* [
     (file (try/result (api/mapping--open path (variant _ case-read-only))))
     (mapped (api/mapping--file--map file (i64/from-i32 0) (i64/from-i32 16) (variant _ case-private) (variant _ case-read)))
@@ -24,7 +24,7 @@
     (header (api/mapping--region--read r (i64/from-i32 0) 16))]
     (do (t/drop--region r) header)))
 
-(fn/private verify [(path text/T)] (result/T unit/T unit/T)
+(fn verify [(path text/T)] (result/T unit/T unit/T)
   (let/* [
     (_ (try/result (create-db path) :map-error (lambda [_] ())))
     (bytes (try/result (read path) :map-error (lambda [_] ())))
@@ -32,7 +32,7 @@
     (if (equal/same bytes expected) (variant _ Ok ()) (raise ()))))
 
 ; Checks a SQLite header after closing the writer.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (match (api/environment--get-arguments)
     ((:array _ path) (verify path))
     (_ (raise ()))))

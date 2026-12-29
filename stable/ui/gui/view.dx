@@ -15,32 +15,32 @@
 (import std/text)
 
 ; Identifies a control's meaning consistently across hosts.
-(enum Role (Label) (Button) (Toggle) (Field) (Meter) (Listbox) (Sample) (Download) (Slider) (Scene)
+(export/enum Role (Label) (Button) (Toggle) (Field) (Meter) (Listbox) (Sample) (Download) (Slider) (Scene)
   (Tabs) (Separator) (Upload) (Editor) (Grid))
 
 ; The top header is one row high. The gutter holds row labels under the corner heading.
 ; Sorted is a column key, or -1 for no column order.
-(struct Grid [(data g/View) (gutter i32/T) (heading text/T) (sorted i32/T) (descending bool/T)])
+(export/struct Grid [(data g/View) (gutter i32/T) (heading text/T) (sorted i32/T) (descending bool/T)])
 
 ; Describes file contents while leaving the filename and destination to the host.
 ; The program can only supply text.
-(enum Format (Css) (Csv) (Json) (Svg) (Plain))
+(export/enum Format (Css) (Csv) (Json) (Svg) (Plain))
 
 ; Holds a snapshot created by a direct user action.
-(struct File [(format Format) (contents text/T)])
+(export/struct File [(format Format) (contents text/T)])
 
 ; Suggests an appearance independently of behavior.
-(enum Tone (Normal) (Muted) (Heading) (Subheading) (Caption) (Readout)
+(export/enum Tone (Normal) (Muted) (Heading) (Subheading) (Caption) (Readout)
   (Accent) (Quiet) (Danger) (Selected) (Status) (Completed) (Stacked))
 
 ; Describes feedback in either color scheme.
 ; Always include a text explanation.
-(enum Feedback (Neutral) (Success) (Attention) (Error))
+(export/enum Feedback (Neutral) (Success) (Attention) (Error))
 
 ; Describes properties visible to the host.
 ; Text is plain Unicode, never markup.
 ; With focus true, change the nonnegative focus-id to repeat a request on a retained control.
-(struct Info [(role Role) (tone Tone) (name text/T) (text text/T)
+(export/struct Info [(role Role) (tone Tone) (name text/T) (text text/T)
   (hint text/T :default "") (disabled bool/T :default false) (focus bool/T :default false) (focus-id i32/T :default 0)
   (selectable bool/T :default false) (checked bool/T :default false) (percent i32/T :default 0)
   (feedback Feedback :default (variant _ Neutral))
@@ -56,7 +56,7 @@
   (accept Format :default (variant _ Plain))])
 
 ; Keeps control callbacks inside the dX program.
-(enum (Binding A)
+(export/enum (Binding A)
   (None)
   (Press A)
   (Export (-> File :effects []))
@@ -71,51 +71,51 @@
   (Change (-> text/T A :effects []) (option/T A) (option/T A)))
 
 ; Couples a presentation with its typed messages.
-(struct (Control A) [(info Info) (binding (Binding A))])
+(export/struct (Control A) [(info Info) (binding (Binding A))])
 
 ; Represents a complete view or a subtree.
-(type/alias (T A) (l/Tree (Control A)))
+(export/type (T A) (l/Tree (Control A)))
 
 ; Assigns a child a size along the stacking axis.
-(type/alias (Slot A) (l/Slot (Control A)))
+(export/type (Slot A) (l/Slot (Control A)))
 
 ; Retains both allocated and visible bounds for a host control.
-(struct Node [(key i32/T) (bounds l/Rect) (clip l/Rect) (info Info)])
+(export/struct Node [(key i32/T) (bounds l/Rect) (clip l/Rect) (info Info)])
 
 ; Defines one modal scope.
 ; Supply a visible Escape button within its own bounds.
-(struct (Dialog A) [(key i32/T) (title text/T) (width i32/T) (height i32/T) (body (T A))])
+(export/struct (Dialog A) [(key i32/T) (title text/T) (width i32/T) (height i32/T) (body (T A))])
 
 ; Lets the host show the page behind a dialog without receiving the page's bindings.
-(struct Window [(key i32/T) (title text/T) (width i32/T) (height i32/T)
+(export/struct Window [(key i32/T) (title text/T) (width i32/T) (height i32/T)
   (dismiss i32/T) (background (array/T Node))])
 
 ; Supplies the focus order and hit map for the active scope.
-(struct (Frame A) [(nodes (array/T Node)) (targets (array/T (l/Box (Binding A))))
+(export/struct (Frame A) [(nodes (array/T Node)) (targets (array/T (l/Box (Binding A))))
   (dialog (option/T Window) :default (variant _ None))])
 
 ; Reports problems such as duplicate or negative control keys.
-(enum Error (Negative i32/T) (Duplicate i32/T) (InvalidList i32/T) (InvalidSlider i32/T)
+(export/enum Error (Negative i32/T) (Duplicate i32/T) (InvalidList i32/T) (InvalidSlider i32/T)
   (InvalidShortcut i32/T) (InvalidDialog i32/T) (InvalidScene i32/T) (InvalidTabs i32/T) (InvalidGrid i32/T))
 
 ; Describes input that can produce a message when the target accepts it.
-(enum Event (Activate) (Invoke text/T) (Edit text/T) (Submit) (Escape) (Browse lb/Event) (Slide d/Event)
+(export/enum Event (Activate) (Invoke text/T) (Edit text/T) (Submit) (Escape) (Browse lb/Event) (Slide d/Event)
   (Inspect i32/T i32/T) (Pointer c/Event) (Select tab/Event) (Load (option/T text/T)) (Cell g/Event))
 
-(fn/private (leaf A) [(key i32/T) (info Info) (binding (Binding A))] (T A) :effects []
+(fn (leaf A) [(key i32/T) (info Info) (binding (Binding A))] (T A) :effects []
   (variant l/Tree Button key (new Control info binding)))
 
 ; Presents read-only text.
-(fn (label A) [(key i32/T) (value text/T) (tone Tone :default (variant _ Normal))] (T A) :effects []
+(export/fn (label A) [(key i32/T) (value text/T) (tone Tone :default (variant _ Normal))] (T A) :effects []
   (leaf key (new Info {role (variant Role Label) tone tone name value text value}) (variant Binding None)))
 
 ; Shows a solid RGB color with a readable text equivalent.
-(fn (sample A) [(key i32/T) (value text/T) (rgb i32/T)] (T A) :effects []
+(export/fn (sample A) [(key i32/T) (value text/T) (rgb i32/T)] (T A) :effects []
   (leaf key (new Info {role (variant Role Sample) tone (variant Tone Normal)
     name value text value rgb (i32/& rgb 16777215)}) (variant Binding None)))
 
 ; Offers a snapshot without granting filesystem or network access to the application.
-(fn (download A) [(key i32/T) (label text/T) (format Format) (render (-> text/T :effects []))
+(export/fn (download A) [(key i32/T) (label text/T) (format Format) (render (-> text/T :effects []))
   (disabled bool/T :default false)] (T A) :effects []
   (leaf key (new Info {role (variant Role Download) tone (variant Tone Normal)
     name label text label disabled disabled})
@@ -125,25 +125,25 @@
 ; None means a read failure.
 ; Dismissing the chooser produces no event.
 ; The suffix is a hint.
-(fn (upload A) [(key i32/T) (label text/T) (accept Format)
+(export/fn (upload A) [(key i32/T) (label text/T) (accept Format)
   (receive (-> (option/T text/T) A :effects [])) (disabled bool/T :default false)
   (tone Tone :default (variant _ Normal))] (T A) :effects []
   (leaf key (new Info {role (variant Role Upload) tone tone
     name label text label disabled disabled accept accept}) (variant Binding Import receive)))
 
 ; Presents short messages in a persistent live region, including validation and save results.
-(fn (status A) [(key i32/T) (value text/T) (feedback Feedback :default (variant _ Neutral))] (T A) :effects []
+(export/fn (status A) [(key i32/T) (value text/T) (feedback Feedback :default (variant _ Neutral))] (T A) :effects []
   (leaf key (new Info {role (variant Role Label) tone (variant Tone Status)
     name value text value feedback feedback}) (variant Binding None)))
 
 ; Provides inline feedback for the field that references its key.
 ; It is not a live region.
-(fn (validation A) [(key i32/T) (value text/T)] (T A) :effects []
+(export/fn (validation A) [(key i32/T) (value text/T)] (T A) :effects []
   (leaf key (new Info {role (variant Role Label) tone (variant Tone Normal)
     name value text value feedback (variant Feedback Error)}) (variant Binding None)))
 
 ; Creates a labeled button with an optional longer accessible name.
-(fn (button A) [(key i32/T) (value text/T) (msg A) (tone Tone :default (variant _ Normal))
+(export/fn (button A) [(key i32/T) (value text/T) (msg A) (tone Tone :default (variant _ Normal))
   (disabled bool/T :default false) (name (option/T text/T) :optional) (pressed (option/T bool/T) :optional)
   (shortcut text/T :default "") (focus bool/T :default false) (focus-id i32/T :default 0)] (T A) :effects []
   (leaf key (new Info {role (variant Role Button) tone tone name (option/value-or name value)
@@ -152,27 +152,27 @@
     (variant Binding Press msg)))
 
 ; Renders a named command with a single enabled state for click and shortcut.
-(fn (action A) [(cmd (k/T A)) (tone Tone :default (variant _ Normal))
+(export/fn (action A) [(cmd (k/T A)) (tone Tone :default (variant _ Normal))
   (focus bool/T :default false) (focus-id i32/T :default 0)] (T A) :effects []
   (button (get cmd key) (get cmd label) (get cmd msg) :tone tone :disabled (get cmd disabled)
     :shortcut (get cmd shortcut) :focus focus :focus-id focus-id))
 
 ; Shows the same selection visually and through assistive technology.
-(fn (choice A) [(key i32/T) (value text/T) (msg A) (selected bool/T)
+(export/fn (choice A) [(key i32/T) (value text/T) (msg A) (selected bool/T)
   (disabled bool/T :default false)] (T A) :effects []
   (button key value msg :pressed selected :disabled disabled
     :tone (if selected (variant Tone Selected) (variant Tone Normal))))
 
 ; Displays a checkable preference with a persistent label.
 ; Task lists may opt into the Completed tone.
-(fn (toggle A) [(key i32/T) (value text/T) (checked bool/T) (msg A)
+(export/fn (toggle A) [(key i32/T) (value text/T) (checked bool/T) (msg A)
   (disabled bool/T :default false) (tone Tone :default (variant _ Normal))] (T A) :effects []
   (leaf key (new Info {role (variant Role Toggle) tone tone name value text value
     checked checked disabled disabled}) (variant Binding Press msg)))
 
 ; Publishes the complete value of a single-line editor after composition.
 ; A nonnegative label-key or error-key refers to a visible label on this surface.
-(fn (field A) [(key i32/T) (name text/T) (value text/T) (edit (-> text/T A :effects []))
+(export/fn (field A) [(key i32/T) (name text/T) (value text/T) (edit (-> text/T A :effects []))
   (hint text/T :default "") (disabled bool/T :default false) (focus bool/T :default false) (focus-id i32/T :default 0)
   (submit (option/T A) :optional) (escape (option/T A) :optional)
   (label-key i32/T :default -1) (error-key i32/T :default -1)] (T A) :effects []
@@ -182,10 +182,10 @@
     hint hint disabled disabled focus focus focus-id focus-id}) (variant Binding Change edit submit escape)))
 
 ; Translates CRLF and bare CR to LF without changing tabs or a final newline.
-(fn normalize-lines [(value text/T)] text/T :effects []
+(export/fn normalize-lines [(value text/T)] text/T :effects []
   (if (text/contains value "\r") (text/replace (text/replace value "\r\n" "\n") "\r" "\n") value))
 
-(fn/private (multiline A) [(key i32/T) (name text/T) (value text/T) (binding (Binding A))
+(fn (multiline A) [(key i32/T) (name text/T) (value text/T) (binding (Binding A))
   (disabled bool/T) (focus bool/T) (focus-id i32/T) (selection (option/T prose/Range))
   (label-key i32/T) (error-key i32/T)] (T A) :effects []
   (let/* [
@@ -202,7 +202,7 @@
 ; Displays selectable plain text with native scrolling and copying.
 ; Uses the same newline normalization and focus requests as editor.
 ; Declines edits at dispatch, including events sent directly by a host.
-(fn (reader A) [(key i32/T) (name text/T) (value text/T)
+(export/fn (reader A) [(key i32/T) (name text/T) (value text/T)
   (focus bool/T :default false) (focus-id i32/T :default 0) (escape (option/T A) :optional)
   (selection (option/T prose/Range) :default (variant _ None)) (label-key i32/T :default -1)] (T A) :effects []
   (multiline key name value (variant Binding Read escape) false focus focus-id selection label-key -1))
@@ -213,7 +213,7 @@
 ; An optional range in the normalized text requests focus and selection.
 ; Change focus-id to repeat it.
 ; Invalid ranges leave the native selection unchanged.
-(fn (editor A) [(key i32/T) (name text/T) (value text/T) (edit (-> text/T A :effects []))
+(export/fn (editor A) [(key i32/T) (name text/T) (value text/T) (edit (-> text/T A :effects []))
   (disabled bool/T :default false) (focus bool/T :default false) (focus-id i32/T :default 0) (escape (option/T A) :optional)
   (selection (option/T prose/Range) :default (variant _ None))
   (label-key i32/T :default -1) (error-key i32/T :default -1)] (T A) :effects []
@@ -222,39 +222,39 @@
     disabled focus focus-id selection label-key error-key))
 
 ; Shows progress as an integer percentage.
-(fn (meter A) [(key i32/T) (name text/T) (percent i32/T)] (T A) :effects []
+(export/fn (meter A) [(key i32/T) (name text/T) (percent i32/T)] (T A) :effects []
   (leaf key (new Info {role (variant Role Meter) tone (variant Tone Normal) name name text ""
     percent (if (< percent 0) 0 (if (> percent 100) 100 percent))}) (variant Binding None)))
 
 ; Creates a labeled integer slider.
 ; Retain the pointer owner across preview messages.
-(fn (slider A) [(key i32/T) (name text/T) (scale d/Info) (change (-> d/Change A :effects []))
+(export/fn (slider A) [(key i32/T) (name text/T) (scale d/Info) (change (-> d/Change A :effects []))
   (disabled bool/T :default false)] (T A) :effects []
   (leaf key (new Info {role (variant Role Slider) tone (variant Tone Normal)
     name name text "" disabled disabled scale (variant option/T Some scale)})
     (variant Binding Slide (lambda [event] (option/map (d/respond scale event) change)))))
 
 ; Reserves empty space without mounting any interaction.
-(fn (space A) [] (T A) :effects [] (variant l/Tree Space))
+(export/fn (space A) [] (T A) :effects [] (variant l/Tree Space))
 
 ; Adapts after arranging the parent.
 ; The builder receives the visible width and height.
 ; Hidden subtrees incur no construction or dispatch work.
-(fn (fit A) [(make (-> i32/T i32/T (T A) :effects []))] (T A) :effects []
+(export/fn (fit A) [(make (-> i32/T i32/T (T A) :effects []))] (T A) :effects []
   (variant l/Tree Fit make))
 
 ; Enables canvas editing.
 ; An explicit activation lets a blank canvas offer a keyboard action, such as inserting a shape at a default position.
-(struct (Editing A) [(grid c/Info) (change (-> c/Change A :effects []))
+(export/struct (Editing A) [(grid c/Info) (change (-> c/Change A :effects []))
   (activate (option/T A) :default (variant _ None))])
 
-(fn/private (inspect A) [(f sc/View) (pick (-> i32/T A :effects [])) (event Event)] (option/T A)
+(fn (inspect A) [(f sc/View) (pick (-> i32/T A :effects [])) (event Event)] (option/T A)
   (let id (match event ((Activate) (sc/next f)) ((Inspect x y) (sc/hit f x y)) (_ -1))
     (if (< id 0) (variant option/T None) (variant option/T Some (pick id)))))
 
 ; Samples a scene in visible logical pixels.
 ; A keyboard hint stays separate from the changing accessible name so a movement can announce the result on its own.
-(fn (scene A) [(key i32/T) (name text/T) (selected i32/T)
+(export/fn (scene A) [(key i32/T) (name text/T) (selected i32/T)
   (render (-> i32/T i32/T (array/T sc/Rect) :effects [])) (pick (-> i32/T A :effects []))
   (disabled bool/T :default false) (checker bool/T :default false) (hint text/T :default "")
   (editing (option/T (Editing A)) :optional)] (T A) :effects []
@@ -284,7 +284,7 @@
 ; Reserve a taller pitch for stacked details.
 ; A pick can open the selected item immediately while arrow keys continue to browse without leaving the list.
 ; Enable reselect to confirm a provisional selection when the user picks the highlighted row.
-(fn (listbox A) [(key i32/T) (name text/T) (count i32/T) (pitch i32/T)
+(export/fn (listbox A) [(key i32/T) (name text/T) (count i32/T) (pitch i32/T)
   (cursor lb/Cursor) (make (-> i32/T lb/Item :effects [])) (change (-> lb/Change A :effects []))
   (disabled bool/T :default false) (focus bool/T :default false) (focus-id i32/T :default 0)
   (stacked bool/T :default false) (open-on-pick bool/T :default false) (follow bool/T :default false)
@@ -298,11 +298,11 @@
             (option/map (lb/respond view make event :open-on-pick open-on-pick :reselect reselect) change))))
           (_ (variant Binding None))))))))
 
-(fn/private remaining [(space i32/T) (used i32/T)] i32/T
+(fn remaining [(space i32/T) (used i32/T)] i32/T
   (if (<= space used) 0 (- space used)))
 
 ; Reserve the same scrollbar strips on both hosts. One scrollbar may force the other.
-(fn/private rectangle [(source g/Source) (pitch i32/T) (span i32/T) (w i32/T) (h i32/T)
+(fn rectangle [(source g/Source) (pitch i32/T) (span i32/T) (w i32/T) (h i32/T)
   (gutter i32/T) (point g/Cursor) (follow bool/T)] (option/T g/View)
   (if (or (<= gutter 0) (! (lb/valid (get source rows) pitch)) (! (lb/valid (get source columns) span))
     (= (get source rows) 2147483647) (= (get source columns) 2147483647))
@@ -318,7 +318,7 @@
 
 ; Presents a read-only grid with fixed row and column headers and one keyboard stop.
 ; Use the returned absolute indices for navigation and the stable keys for application data.
-(fn (grid A) [(key i32/T) (name text/T) (source g/Source) (row-height i32/T) (column-width i32/T)
+(export/fn (grid A) [(key i32/T) (name text/T) (source g/Source) (row-height i32/T) (column-width i32/T)
   (point g/Cursor) (change (-> g/Change A :effects []))
   (heading text/T :default "Row") (gutter i32/T :default 60)
   (sorted i32/T :default -1) (descending bool/T :default false)
@@ -335,24 +335,24 @@
           (_ (variant Binding None))))))))
 
 ; Reserves a fixed number of logical pixels on the main axis.
-(fn (fixed A) [(pixels i32/T) (child (T A))] (Slot A) :effects []
+(export/fn (fixed A) [(pixels i32/T) (child (T A))] (Slot A) :effects []
   (new l/Slot (variant l/Size Pixels pixels) child))
 
 ; Shares remaining space with the other flexible slots.
-(fn (fill A) [(child (T A)) (weight i32/T :default 1)] (Slot A) :effects []
+(export/fn (fill A) [(child (T A)) (weight i32/T :default 1)] (Slot A) :effects []
   (new l/Slot (variant l/Size Share weight) child))
 
 ; Places children left to right.
-(fn (row A) [(children (array/T (Slot A))) (gap i32/T :default 0)] (T A) :effects []
+(export/fn (row A) [(children (array/T (Slot A))) (gap i32/T :default 0)] (T A) :effects []
   (variant l/Tree Stack (variant l/Axis Horizontal) gap children))
 
 ; Places children top to bottom.
-(fn (column A) [(children (array/T (Slot A))) (gap i32/T :default 0)] (T A) :effects []
+(export/fn (column A) [(children (array/T (Slot A))) (gap i32/T :default 0)] (T A) :effects []
   (variant l/Tree Stack (variant l/Axis Vertical) gap children))
 
 ; Letterboxes a child in the visible area.
 ; The margins have no hit target.
-(fn (contain A) [(across i32/T) (down i32/T) (child (T A))] (T A) :effects []
+(export/fn (contain A) [(across i32/T) (down i32/T) (child (T A))] (T A) :effects []
   (fit (lambda [w h]
     (let box (l/contain w h across down)
       (column (array/literal _
@@ -364,7 +364,7 @@
 ; Displays a single-line tab strip and its active panel.
 ; Keep inactive models in the application.
 ; Nested notebooks are rejected to keep the panel relation unique.
-(fn (notebook A) [(key i32/T) (name text/T) (tabs tab/View) (change (-> i32/T A :effects []))
+(export/fn (notebook A) [(key i32/T) (name text/T) (tabs tab/View) (change (-> i32/T A :effects []))
   (page (T A)) (disabled bool/T :default false)] (T A) :effects []
   (let/* [
     (strip (leaf key (new Info {role (variant Role Tabs) tone (variant Tone Normal)
@@ -375,7 +375,7 @@
         (with control {info (with info {panel (if (= (get info panel) -1) key -2)})})))))]
     (fit (lambda [_ _] (column (array/literal _ (fixed 40 strip) (fill body)) :gap 8)))))
 
-(fn/private (divider A) [(key i32/T) (name text/T) (horizontal bool/T) (controls i32/T)
+(fn (divider A) [(key i32/T) (name text/T) (horizontal bool/T) (controls i32/T)
   (state pane/T) (view pane/View) (change (-> pane/T A :effects [])) (disabled bool/T)] (T A) :effects []
   (match (get view scale)
     ((None) (space))
@@ -387,7 +387,7 @@
 
 ; Allocates a pair of views after clipping.
 ; In compact mode only one mounts.
-(fn (panes A) [(key i32/T) (name text/T) (state pane/T) (limits pane/Limits)
+(export/fn (panes A) [(key i32/T) (name text/T) (state pane/T) (limits pane/Limits)
   (content (T A)) (panel (T A)) (change (-> pane/T A :effects []))
   (controls i32/T :default -1) (disabled bool/T :default false)] (T A) :effects []
   (fit (lambda [w h]
@@ -405,14 +405,14 @@
             (if below (column tracks) (row tracks)))))))))
 
 ; Insets both sides of each axis.
-(fn (pad A) [(x i32/T) (y i32/T) (child (T A))] (T A) :effects []
+(export/fn (pad A) [(x i32/T) (y i32/T) (child (T A))] (T A) :effects []
   (variant l/Tree Inset x y child))
 
 ; Materializes a viewport of constant-pitch rows.
-(fn (rows A) [(count i32/T) (pitch i32/T) (offset i32/T) (make (-> i32/T (T A) :effects []))] (T A) :effects []
+(export/fn (rows A) [(count i32/T) (pitch i32/T) (offset i32/T) (make (-> i32/T (T A) :effects []))] (T A) :effects []
   (variant l/Tree Rows count pitch offset make))
 
-(fn/private (lift A B) [(binding (Binding A)) (wrap (-> A B :effects []))] (Binding B) :effects []
+(fn (lift A B) [(binding (Binding A)) (wrap (-> A B :effects []))] (Binding B) :effects []
   (match binding
     ((None) (variant Binding None))
     ((Press msg) (variant Binding Press (wrap msg)))
@@ -429,15 +429,15 @@
       (variant Binding Change (lambda [s] (wrap (edit s))) (option/map submit wrap) (option/map escape wrap)))))
 
 ; Lifts the entire child view, including future edits and lazily built rows.
-(fn (map A B) [(tree (T A)) (wrap (-> A B :effects []))] (T B) :effects []
+(export/fn (map A B) [(tree (T A)) (wrap (-> A B :effects []))] (T B) :effects []
   (l/map tree (lambda [control] (new Control (get control info) (lift (get control binding) wrap)))))
 
 ; Lifts the messages of a child dialog, preserving its scope, label and size.
-(fn (map-dialog A B) [(dialog (Dialog A)) (wrap (-> A B :effects []))] (Dialog B) :effects []
+(export/fn (map-dialog A B) [(dialog (Dialog A)) (wrap (-> A B :effects []))] (Dialog B) :effects []
   (new Dialog (get dialog key) (get dialog title) (get dialog width) (get dialog height)
     (map (get dialog body) wrap)))
 
-(fn/private (target A) [(box (l/Box (Control A)))] (option/T (l/Box (Binding A))) :effects []
+(fn (target A) [(box (l/Box (Control A)))] (option/T (l/Box (Binding A))) :effects []
   (let control (get box action)
     (if (get (get control info) disabled) (variant option/T None)
       (match (get control binding)
@@ -445,7 +445,7 @@
         (_ (variant option/T Some (new l/Box (get box key) (get box bounds) (get box clip) (get control binding))))))))
 
 ; Resolves the tree once, rejecting ambiguous identities before any host mutation.
-(fn (arrange A) [(tree (T A)) (viewport l/Rect)] (result/T (Frame A) Error) :effects []
+(export/fn (arrange A) [(tree (T A)) (viewport l/Rect)] (result/T (Frame A) Error) :effects []
   (let/* [
     (boxes (l/arrange tree viewport))
     (seen ((keys/create i32/T bool/T)))
@@ -477,7 +477,7 @@
 
 ; Retains the page for painting.
 ; Use only the dialog for focus, hits and dispatch.
-(fn (present A) [(page (Frame A)) (dialog (Dialog A))] (result/T (Frame A) Error) :effects []
+(export/fn (present A) [(page (Frame A)) (dialog (Dialog A))] (result/T (Frame A) Error) :effects []
   (let/* [
     (w (get dialog width))
     (h (get dialog height))
@@ -498,12 +498,12 @@
         (_ (variant result/T Err (variant Error InvalidDialog key))))))))
 
 ; Resolves the enabled button at the time of activation.
-(fn (file A) [(frame (Frame A)) (key i32/T)] (option/T File) :effects []
+(export/fn (file A) [(frame (Frame A)) (key i32/T)] (option/T File) :effects []
   (match (l/action (get frame targets) key)
     ((Some (Export render)) (variant option/T Some (render)))
     (_ (variant option/T None))))
 
-(fn/private (cancel A) [(frame (Frame A)) (escape (option/T A))] (option/T A) :effects []
+(fn (cancel A) [(frame (Frame A)) (escape (option/T A))] (option/T A) :effects []
   (match escape
     ((Some _) escape)
     (_ (match (get frame dialog)
@@ -512,7 +512,7 @@
 
 ; Resolves against the current frame.
 ; Misrouted and stale events have no effect.
-(fn (dispatch A) [(frame (Frame A)) (key i32/T) (event Event)] (option/T A) :effects []
+(export/fn (dispatch A) [(frame (Frame A)) (key i32/T) (event Event)] (option/T A) :effects []
   (match (l/action (get frame targets) key)
     ((Some (Press msg))
       (match event
@@ -548,7 +548,7 @@
         (_ (variant option/T None))))
     (_ (variant option/T None))))
 
-(fn/private retained [(after (array/T Node)) (key i32/T) (owner i32/T)] bool/T
+(fn retained [(after (array/T Node)) (key i32/T) (owner i32/T)] bool/T
   (array/any after (lambda [n]
     (let info (get n info)
       (and (= key (get n key)) (! (get info disabled))
@@ -559,7 +559,7 @@
 ; Cancels a gesture before a resize can change its transform, remove a slider or rotate a divider.
 ; Cancel against the old binding.
 ; A retained slider keeps its drag.
-(fn (interrupt A) [(frame (Frame A)) (after (array/T Node))] (array/T A) :effects []
+(export/fn (interrupt A) [(frame (Frame A)) (after (array/T Node))] (array/T A) :effects []
   (array/filter-map (get frame nodes) (lambda [n]
     (match (get (get n info) scale)
       ((Some data) :when (and (>= (get data owner) 0) (! (retained after (get n key) (get data owner))))

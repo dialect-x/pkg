@@ -1,6 +1,6 @@
 (import timeline :as t)
 
-(fn/private moving [(mode t/Mode)] t/T (t/play (t/create 5 24 mode)))
+(fn moving [(mode t/Mode)] t/T (t/play (t/create 5 24 mode)))
 
 (test "accumulated fractions survive pause and reach the exact second"
   (let/* [
@@ -42,7 +42,7 @@
       (bool/! (get still playing)) (= (get (t/advance still 900) frame) 0))))
 
 ; Independent one-millisecond simulation. At most one frame boundary per call.
-(fn/private step [(a t/T)] t/T
+(fn step [(a t/T)] t/T
   (let/* [
     (sum (+ (get a remainder) (get a fps)))
     (last (- (get a count) 1))
@@ -55,7 +55,7 @@
           ((Loop) (if (> n last) (with next {frame 0}) next))
           ((Bounce) (with next {backward (or (= n last) (and (get a backward) (> n 0)))})))))))
 
-(fn/private compare [(start t/T) (expected t/T) (ms i32/T)] bool/T
+(fn compare [(start t/T) (expected t/T) (ms i32/T)] bool/T
   (let actual (t/advance start ms)
     (and (= (get expected frame) (get actual frame))
       (= (get expected remainder) (get actual remainder))
@@ -63,7 +63,7 @@
       (if (get expected backward) (get actual backward) (bool/! (get actual backward)))
       (or (= ms 2300) (compare start (step expected) (+ ms 1))))))
 
-(fn/private cases [(mode t/Mode)] bool/T
+(fn cases [(mode t/Mode)] bool/T
   (let/* [
     (a (t/play (t/create 7 59 mode)))
     (b (t/play (t/seek (t/create 2 999 mode) 4)))

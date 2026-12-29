@@ -11,7 +11,7 @@ The reader works entirely in memory and requires no host access.
 (import std/json)
 (import std/text)
 
-(struct/private Settings [(host text/T) (port i32/T) (enabled bool/T)] :derive [json/Decode])
+(struct Settings [(host text/T) (port i32/T) (enabled bool/T)] :derive [json/Decode])
 
 (test "read server settings"
   (match (config/read "host: localhost\nport: 8080\nenabled: true\n")
@@ -64,7 +64,7 @@ The result is `(result/T text/T config/WriteError)`.
 (import std/json)
 (import std/text)
 
-(struct/private Endpoint [(host text/T) (port i32/T)] :derive [json/Encode])
+(struct Endpoint [(host text/T) (port i32/T)] :derive [json/Encode])
 
 (test "write an endpoint with an ambiguous host name"
   (match (config/write (new Endpoint "null" 8080))

@@ -4,31 +4,31 @@
 ; Requests access to the single document granted by the host.
 ; None expects no previous document.
 ; Some requires an exact content match.
-(enum Operation (Read) (Write (option/T text/T) text/T))
+(export/enum Operation (Read) (Write (option/T text/T) text/T))
 
 ; Distinguishes a missing document from an empty one.
 ; A conflict must preserve the newer contents.
-(enum Reply (Found text/T) (Missing) (Stored) (Conflict) (Denied) (Failed))
+(export/enum Reply (Found text/T) (Missing) (Stored) (Conflict) (Denied) (Failed))
 
 ; Gives the host request data and a unique completion token while keeping the callback in the program.
-(struct Job [(key i32/T) (token i64/T) (operation Operation)])
+(export/struct Job [(key i32/T) (token i64/T) (operation Operation)])
 
-(struct/private (Pending A) [(job Job) (claimed bool/T) (deliver (-> Reply A :effects []))])
+(struct (Pending A) [(job Job) (claimed bool/T) (deliver (-> Reply A :effects []))])
 
 ; Tracks immutable request state for one program instance.
-(struct/opaque (T A) [(serial i64/T) (jobs (list/T (Pending A)))])
+(export/struct/opaque (T A) [(serial i64/T) (jobs (list/T (Pending A)))])
 
 ; Starts with no outstanding requests.
-(fn (empty A) [] (T A) :effects []
+(export/fn (empty A) [] (T A) :effects []
   (new T (i64/from-i32 0) (list/empty)))
 
 ; Retires an unclaimed command or ignores a future completion for it.
-(fn (cancel A) [(state (T A)) (key i32/T)] (T A) :effects []
+(export/fn (cancel A) [(state (T A)) (key i32/T)] (T A) :effects []
   (with state {jobs (list/filter (get state jobs)
     (lambda [entry] (!= key (get (get entry job) key))))}))
 
 ; Retains at most one active request per key.
-(fn (issue A) [(state (T A)) (key i32/T) (operation Operation) (deliver (-> Reply A :effects []))]
+(export/fn (issue A) [(state (T A)) (key i32/T) (operation Operation) (deliver (-> Reply A :effects []))]
   (T A) :effects []
   (let/* [
     (token (i64/+ (get state serial) (i64/from-i32 1)))
@@ -37,10 +37,10 @@
     (new T token (list/append previous (list/prepend entry (list/empty))))))
 
 ; Marks a request as in flight before crossing the host boundary.
-(struct (Claim A) [(state (T A)) (job Job)])
+(export/struct (Claim A) [(state (T A)) (job Job)])
 
 ; Returns the oldest unclaimed command and its successor state.
-(fn (take A) [(state (T A))] (option/T (Claim A)) :effects []
+(export/fn (take A) [(state (T A))] (option/T (Claim A)) :effects []
   (let jobs (get state jobs)
     (match (list/find jobs (lambda [entry] (bool/! (get entry claimed))))
       ((None) (variant option/T None))
@@ -52,10 +52,10 @@
           (variant option/T Some (new Claim (with state {jobs next}) job)))))))
 
 ; Consumes a request before publishing its typed message.
-(struct (Completion A) [(state (T A)) (message A)])
+(export/struct (Completion A) [(state (T A)) (message A)])
 
 ; Ignores unclaimed, cancelled, superseded or duplicate replies.
-(fn (complete A) [(state (T A)) (token i64/T) (reply Reply)] (option/T (Completion A)) :effects []
+(export/fn (complete A) [(state (T A)) (token i64/T) (reply Reply)] (option/T (Completion A)) :effects []
   (match (list/find (get state jobs) (lambda [entry]
     (and (get entry claimed) (i64/= token (get (get entry job) token)))))
     ((None) (variant option/T None))

@@ -4,7 +4,7 @@
 (import std/option)
 
 ; Checks that the host exposes the empty file without mapping a page.
-(fn empty [] bool/T
+(export/fn empty [] bool/T
   (let v (file/mapped)
     (and
       (i64/= (view/length v) (i64/from-i32 0))
@@ -12,7 +12,7 @@
       (match (view/find-byte v 0) ((None) true) (_ false))
       (match (view/read v (i64/from-i32 0) 0) ((Some out) (= (byte-array/length out) 0)) (_ false)))))
 
-(fn/private check-records [(v view/T) (terminator i32/T) (length i32/T) (next i32/T)] bool/T
+(fn check-records [(v view/T) (terminator i32/T) (length i32/T) (next i32/T)] bool/T
   (let records (view/records v terminator)
     (and
       (match (iter/next records)
@@ -27,7 +27,7 @@
       (option/is-none (iter/next records)))))
 
 ; Checks a bounded search near the final byte.
-(fn search [] bool/T
+(export/fn search [] bool/T
   (let v (file/mapped)
     (match (view/slice v (i64/from-i32 2) (view/length v))
       ((Some part)
@@ -38,7 +38,7 @@
       (_ false))))
 
 ; Checks that reads cross two page boundaries and respect the destination offset.
-(fn pages [] bool/T
+(export/fn pages [] bool/T
   (let/* [
     (v (file/mapped))
     (out (byte-array/repeat 7 131075))]
@@ -57,7 +57,7 @@
       (= (byte-array/get out 131074) 7))))
 
 ; Checks that a failed exact read on the mapping preserves the destination.
-(fn bounds [] bool/T
+(export/fn bounds [] bool/T
   (let/* [
     (v (file/mapped))
     (out (byte-array/literal 17 19))]
@@ -69,7 +69,7 @@
       (match (view/read v (i64/literal "4294967296") 1) ((None) true) (_ false)))))
 
 ; Checks the byte order and tail of an unaligned copy.
-(fn unaligned [] bool/T
+(export/fn unaligned [] bool/T
   (match (view/read (file/mapped) (i64/from-i32 65533) 7)
     ((Some bytes)
       (and
@@ -81,7 +81,7 @@
     (_ false)))
 
 ; Checks a nested range across the 4 GiB boundary of a sparse file.
-(fn large [] bool/T
+(export/fn large [] bool/T
   (let/* [
     (v (file/mapped))
     (n (i64/literal "4294967296"))]

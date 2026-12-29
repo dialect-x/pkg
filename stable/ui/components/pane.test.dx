@@ -2,12 +2,12 @@
 (import slider :as d)
 (import std/option)
 
-(fn/private limits [] p/Limits (new p/Limits 280 200 240 160 16))
+(fn limits [] p/Limits (new p/Limits 280 200 240 160 16))
 
-(fn/private fit [(state p/T) (w i32/T) (h i32/T)] p/View
+(fn fit [(state p/T) (w i32/T) (h i32/T)] p/View
   (p/layout state (limits) w h))
 
-(fn/private move [(s p/T) (w i32/T) (h i32/T) (event d/Event)] p/T
+(fn move [(s p/T) (w i32/T) (h i32/T) (event d/Event)] p/T
   (let v (fit s w h)
     (match (get v scale)
       ((Some info) (match (d/respond info event) ((Some c) (p/adjust s v c)) (_ s)))

@@ -3,22 +3,22 @@
 
 ; Describes an inclusive grid of integers.
 ; Use owner -1 while idle.
-(struct Info [(low i32/T) (high i32/T) (step i32/T) (value i32/T) (owner i32/T :default -1)])
+(export/struct Info [(low i32/T) (high i32/T) (step i32/T) (value i32/T) (owner i32/T :default -1)])
 
 ; Carries positions projected onto the integer range.
-(enum Event (Start i32/T i32/T) (Move i32/T i32/T) (Finish i32/T i32/T) (Abort i32/T)
+(export/enum Event (Start i32/T i32/T) (Move i32/T i32/T) (Finish i32/T i32/T) (Abort i32/T)
   (Value i32/T) (Backward) (Forward) (PageDown) (PageUp) (First) (Last))
 
 ; Distinguishes pointer gestures from immediate edits.
 ; A Set comes from the keyboard or an accessibility action.
-(enum Phase (Begin) (Preview) (Commit) (Cancel) (Set))
+(export/enum Phase (Begin) (Preview) (Commit) (Cancel) (Set))
 
 ; Identifies the gesture to cancel or update.
 ; Restore the value from before the gesture.
-(struct Change [(phase Phase) (owner i32/T) (value i32/T)])
+(export/struct Change [(phase Phase) (owner i32/T) (value i32/T)])
 
 ; Checks that the inclusive span is a positive multiple of the step and fits an i32.
-(fn valid [(info Info)] bool/T :effects []
+(export/fn valid [(info Info)] bool/T :effects []
   (let/* [
     (low (get info low))
     (high (get info high))
@@ -29,7 +29,7 @@
       (= (i32/% (- high low) step) 0)
       (>= value low) (<= value high) (= (i32/% (- value low) step) 0))))
 
-(fn/private snap [(info Info) (raw i32/T)] i32/T
+(fn snap [(info Info) (raw i32/T)] i32/T
   (let/* [
     (low (get info low))
     (high (get info high))
@@ -38,7 +38,7 @@
       (let part (i32/% (- raw low) step)
         (if (< part (- step part)) (- raw part) (+ (- raw part) step)))))))
 
-(fn/private increment [(info Info) (forward bool/T) (page bool/T)] i32/T
+(fn increment [(info Info) (forward bool/T) (page bool/T)] i32/T
   (let/* [
     (value (get info value))
     (limit (if forward (get info high) (get info low)))
@@ -48,7 +48,7 @@
     (if (< (i32// space step) n) limit
       (if forward (+ value (* n step)) (- value (* n step))))))
 
-(fn/private target [(info Info) (event Event)] i32/T
+(fn target [(info Info) (event Event)] i32/T
   (match event
     ((Value n) (snap info n))
     ((First) (get info low))
@@ -60,7 +60,7 @@
     (_ (get info value))))
 
 ; Uses the release position even if intermediate events were coalesced.
-(fn respond [(info Info) (event Event)] (option/T Change) :effects []
+(export/fn respond [(info Info) (event Event)] (option/T Change) :effects []
   (let/* [
     (owner (get info owner))
     (value (get info value))]
@@ -83,7 +83,7 @@
 
 ; Adapts a nonnegative scrub to the slider.
 ; Map a component value into its enclosing property before calling this function to share one undo history.
-(fn edit [(state s/T) (change Change)] s/T :effects []
+(export/fn edit [(state s/T) (change Change)] s/T :effects []
   (let/* [
     (owner (get state owner))
     (id (get change owner))

@@ -7,14 +7,14 @@
 (import std/pair)
 (import std/result)
 
-(fn/private features [] bool/T
+(fn features [] bool/T
   (and
     (= (t/bits--feature (host/buffer--available (t/empty--feature))) 0)
     (= (t/bits--feature (host/buffer--available (t/singleton--feature (variant _ flag-compression)))) 0)
     (= (t/bits--feature (host/buffer--available (t/of-bits--feature 7))) 5)
     (= (t/bits--feature (host/buffer--available (t/of-bits--feature 4))) 4)))
 
-(fn/private snapshots [] bool/T
+(fn snapshots [] bool/T
   (let/* [
     (items (array/init 24 (lambda [i]
       (if (= i 0) (host/buffer--snapshot--constructor "\u0000🍋")
@@ -32,7 +32,7 @@
       (array/for-each items t/drop--snapshot)
       (and ok (match (host/buffer--snapshot--counts) ({created 24 dropped 24} true) (_ false))))))
 
-(fn/private copies [] bool/T
+(fn copies [] bool/T
   (let/* [
     (a (host/buffer--copy (byte-array/literal 42)))
     (b (host/buffer--copy (byte-array/literal 17)))
@@ -50,7 +50,7 @@
       (array/for-each batch t/drop--snapshot)
       (and ok (= (array/length (host/buffer--copy-many (array/literal _))) 0)))))
 
-(fn/private search [(copy t/resource--snapshot)] bool/T
+(fn search [(copy t/resource--snapshot)] bool/T
   (and
     (match (host/buffer--snapshot--find copy 255 (variant _ None))
       ((Some 0) true) (_ false))
@@ -62,13 +62,13 @@
     (option/is-none (host/buffer--snapshot--find copy 255 (variant _ Some (new t/record--span 65536 -1))))
     (option/is-none (host/buffer--snapshot--find copy 42 (variant _ None)))))
 
-(fn/private save [(bytes byte-array/T)] t/resource--snapshot
+(fn save [(bytes byte-array/T)] t/resource--snapshot
   (let/* [
     (original (host/buffer--copy bytes))
     (saved (host/archive--save original))]
     (do (t/drop--snapshot original) saved)))
 
-(fn/private ranges [] bool/T
+(fn ranges [] bool/T
   (let/* [
     (bytes (byte-array/repeat 255 65537))
     (_ (byte-array/set bytes 65535 0))
@@ -86,7 +86,7 @@
       (t/drop--snapshot copy)
       (and ok (match part ((Ok b) (equal/same b (byte-array/literal 255 0 255))) (_ false))))))
 
-(fn/private characters [] bool/T
+(fn characters [] bool/T
   (let codes (array/literal i32/T 0 55295 57344 65535 65536 1114111)
     (and
       (equal/same codes (host/buffer--characters codes))
@@ -95,7 +95,7 @@
         ((case-letters (:array (None) (Some 0) (Some 127819))) true)
         (_ false)))))
 
-(fn/private values [] bool/T
+(fn values [] bool/T
   (and
     (match (host/buffer--echo (variant _ case-text "hi\u0000🍋"))
       ((case-text "hi\u0000🍋") true) (_ false))
@@ -109,12 +109,12 @@
     (result/is-err (host/buffer--check (byte-array/create 0)))
     (match (host/buffer--echo (variant _ case-empty)) ((case-empty) true) (_ false))))
 
-(fn/private round-trip [(pairs (array/T (pair/T text/T text/T)))] bool/T
+(fn round-trip [(pairs (array/T (pair/T text/T text/T)))] bool/T
   (match (host/buffer--echo (variant _ case-labels pairs))
     ((case-labels out) (equal/same pairs out))
     (_ false)))
 
-(fn/private profile [] bool/T
+(fn profile [] bool/T
   (let pairs (host/environment--get-environment)
     (and
       (match (host/environment--initial-cwd) ((Some "/work") true) (_ false))
@@ -126,7 +126,7 @@
       (round-trip (array/literal _ (pair/make "key" "left\u0000right"))))))
 
 ; Checks host calls and leaves one owned snapshot for store teardown.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (match (host/environment--get-arguments)
     ((:array "demo" "" "two words") (if (profile) (variant _ Ok ()) (raise ())))
     ((:array _ "copies") (if (copies) (variant _ Ok ()) (raise ())))

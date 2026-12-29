@@ -23,7 +23,7 @@ Changes to an underlying array remain visible through its slices.
 (import std/option)
 (import std/utf8)
 
-(fn/private first-line [(v view/T)] (option/T text/T)
+(fn first-line [(v view/T)] (option/T text/T)
   (let/* [
     (limit (i64/from-i32 4097))
     (size (view/length v))
@@ -66,7 +66,7 @@ It checks the 64-bit length before converting it to a copy count.
 (import std/option)
 (import std/utf8)
 
-(fn/private assignment [(v view/T)] (option/T text/T)
+(fn assignment [(v view/T)] (option/T text/T)
   (let/* [
     (records (view/records v 10))
     (row (try/option (iter/find records (lambda [r] (option/is-some (view/find-byte r 61))))))
@@ -120,7 +120,7 @@ Offsets count bytes from the start of the view.
 (import view)
 (import std/option)
 
-(fn/private header [(v view/T)] (option/T view/T)
+(fn header [(v view/T)] (option/T view/T)
   (let end (try/option (view/find v (byte-array/literal 13 10 13 10)))
     (view/slice v (i64/from-i32 0) end)))
 

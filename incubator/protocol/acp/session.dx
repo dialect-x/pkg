@@ -10,23 +10,23 @@
 (import std/text)
 
 ; Opens a session in a working directory with an explicit list of MCP servers.
-(struct Open
+(export/struct Open
   [(cwd text/T) (mcpServers (array/T json/T))]
   :derive [json/Encode json/Decode])
 
 ; Identifies a session to load with history replay.
-(struct Load
+(export/struct Load
   [(sessionId text/T) (cwd text/T) (mcpServers (array/T json/T))]
   :derive [json/Encode json/Decode])
 
 ; Identifies a session to resume without replaying its history.
 ; Decodes a missing server list as an empty array.
-(struct Resume
+(export/struct Resume
   [(sessionId text/T) (cwd text/T)
     (mcpServers (array/T json/T) :default (array/literal _))]
   :derive [json/Encode])
 
-(fn/private decode-resume [(v json/T)] (result/T Resume json/DecodeError)
+(fn decode-resume [(v json/T)] (result/T Resume json/DecodeError)
   (variant _ Ok
     (new Resume
       (try/result (json/decode-field v "sessionId" json/decode-text))
@@ -39,7 +39,7 @@
 (impl json/Decode Resume (decode decode-resume))
 
 ; All four callers pass records that encode as objects.
-(fn/private (build (T json/Encode))
+(fn (build (T json/Encode))
   [(id jsonrpc/Id) (method text/T) (body T)] jsonrpc/Request
   (match (json/of body)
     ((Object fields)
@@ -48,17 +48,17 @@
     (_ (trap))))
 
 ; Builds a request to open a new session.
-(fn open [(id jsonrpc/Id) (body Open)] jsonrpc/Request
+(export/fn open [(id jsonrpc/Id) (body Open)] jsonrpc/Request
   (build id "session/new" body))
 
 ; Requests the session and its history.
-(fn load [(id jsonrpc/Id) (body Load)] jsonrpc/Request
+(export/fn load [(id jsonrpc/Id) (body Load)] jsonrpc/Request
   (build id "session/load" body))
 
 ; Requests an existing session without history replay.
-(fn resume [(id jsonrpc/Id) (body Resume)] jsonrpc/Request
+(export/fn resume [(id jsonrpc/Id) (body Resume)] jsonrpc/Request
   (build id "session/resume" body))
 
 ; Builds a request to close a session.
-(fn close [(id jsonrpc/Id) (sid text/T)] jsonrpc/Request
+(export/fn close [(id jsonrpc/Id) (sid text/T)] jsonrpc/Request
   (build id "session/close" (new turn/Session sid)))

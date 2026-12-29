@@ -6,7 +6,7 @@
 (import std/array)
 (import std/text)
 
-(fn/private sign [(app host/T)] text/T
+(fn sign [(app host/T)] text/T
   (get (get (array/get (host/nodes app) 1) info) text))
 
 (test "an activation can be replayed from the same immutable snapshot"

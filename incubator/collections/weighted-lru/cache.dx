@@ -6,30 +6,30 @@
 (import std/option)
 (import std/order)
 
-(struct/private (Entry K V) [(key K) (value V) (cost i32/T)])
+(struct (Entry K V) [(key K) (value V) (cost i32/T)])
 ; Stores the most recently used key first and compares keys by equality.
-(struct/opaque (T K V) [(capacity i32/T) (budget i32/T) (mut items (array/T (Entry K V)))])
+(export/struct/opaque (T K V) [(capacity i32/T) (budget i32/T) (mut items (array/T (Entry K V)))])
 
 ; Creates an empty cache with independent entry and weight limits.
 ; A nonpositive capacity or negative budget disables insertion.
-(fn (create K V) [(capacity i32/T) (budget i32/T)] (T K V)
+(export/fn (create K V) [(capacity i32/T) (budget i32/T)] (T K V)
   (new (T K V) capacity budget (array/literal (Entry K V))))
 
 ; Returns the number of retained entries.
-(fn (size K V) [(c (T K V))] i32/T (array/length (get c items)))
+(export/fn (size K V) [(c (T K V))] i32/T (array/length (get c items)))
 
 ; Reports the sum of retained weights.
-(fn (used K V) [(c (T K V))] i32/T
+(export/fn (used K V) [(c (T K V))] i32/T
   (array/fold (get c items) 0 (lambda [n item] (+ n (get item cost)))))
 
 ; Drops a key and releases its value.
-(fn (remove (K equal/Eq) V) [(c (T K V)) (key K)] unit/T
+(export/fn (remove (K equal/Eq) V) [(c (T K V)) (key K)] unit/T
   (if (array/any (get c items) (lambda [e] (equal/same (get e key) key)))
     (set c items (array/filter (get c items) (lambda [e] (! (equal/same (get e key) key)))))
     ()))
 
 ; Looks up a value and promotes a hit to the front without allocating a new array.
-(fn (lookup (K equal/Eq) V) [(c (T K V)) (key K)] (option/T V)
+(export/fn (lookup (K equal/Eq) V) [(c (T K V)) (key K)] (option/T V)
   (let a (get c items)
     (match (array/find-index a (lambda [e] (equal/same (get e key) key)))
       ((Some i)
@@ -39,14 +39,14 @@
             (variant _ Some (get item value)))))
       (_ (variant _ None)))))
 
-(fn/private (keep K V) [(items (array/T (Entry K V))) (i i32/T) (end i32/T) (room i32/T)] i32/T
+(fn (keep K V) [(items (array/T (Entry K V))) (i i32/T) (end i32/T) (room i32/T)] i32/T
   (if (>= i end) i
     (let cost (get (array/get items i) cost)
       (if (> cost room) i (keep items (+ i 1) end (- room cost))))))
 
 ; Makes the supplied key the newest entry and evicts the oldest entries as needed.
 ; Returns false for a disabled cache or an invalid weight without changing any entry.
-(fn (put (K equal/Eq) V) [(c (T K V)) (key K) (value V) (cost i32/T)] bool/T
+(export/fn (put (K equal/Eq) V) [(c (T K V)) (key K) (value V) (cost i32/T)] bool/T
   (if (or (< cost 0) (> cost (get c budget)) (<= (get c capacity) 0)) false
     (do (remove c key)
       (let/* [

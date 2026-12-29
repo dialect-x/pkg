@@ -7,14 +7,14 @@
 (import std/text)
 
 ; Accepts the same straight RGBA rectangle as the frame package.
-(type/alias Rect r/T)
+(export/type Rect r/T)
 
-(fn/private opacity [(a i32/T)] text/T
+(fn opacity [(a i32/T)] text/T
   (if (= a 255) ""
     (let digits (text/format (+ 100000 (i32// (+ (* a 100000) 127) 255)))
       (text/format " fill-opacity=\"0." (text/slice digits 1 6) "\""))))
 
-(fn/private paint [(out text/Builder) (viewport l/Box) (r Rect)] unit/T
+(fn paint [(out text/Builder) (viewport l/Box) (r Rect)] unit/T
   (let/* [
     (box (l/intersect (new l/Box (get r x) (get r y) (get r width) (get r height)) viewport))
     (rgba (get r rgba))
@@ -28,7 +28,7 @@
 
 ; Exports a clipped frame in paint order with an escaped title and its own viewBox.
 ; Returns None for a nonpositive width or height.
-(fn render [(title text/T) (w i32/T) (h i32/T) (pieces (array/T Rect))] (option/T text/T) :effects []
+(export/fn render [(title text/T) (w i32/T) (h i32/T) (pieces (array/T Rect))] (option/T text/T) :effects []
   (if (or (<= w 0) (<= h 0)) (variant option/T None)
     (let/* [
       (out (text/builder))

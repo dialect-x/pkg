@@ -37,7 +37,7 @@ The selection uses zero-based coordinates and the labels start at one.
 (import std/array)
 (import std/text)
 
-(fn/private heading [(i i32/T)] listbox/Item :effects []
+(fn heading [(i i32/T)] listbox/Item :effects []
   (new listbox/Item {key i label (text/format (+ i 1))}))
 
 (test "follow the last cell without allocating the table"

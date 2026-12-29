@@ -6,25 +6,25 @@
 
 ; Describes bounds in logical pixels.
 ; The right and bottom edges are exclusive.
-(type/alias Rect g/Rect)
+(export/type Rect g/Rect)
 
 ; Specifies the direction of a two-child split.
-(enum Axis (Horizontal) (Vertical))
+(export/enum Axis (Horizontal) (Vertical))
 
 ; Specifies a fixed length or a weighted share.
 ; Fixed tracks keep their requested size.
 ; Shares divide the remaining extent.
-(type/alias Size g/Size)
+(export/type Size g/Size)
 
 ; Assigns a size along the parent stack's axis.
-(struct (Slot A) [(size Size) (tree (Tree A))])
+(export/struct (Slot A) [(size Size) (tree (Tree A))])
 
 ; Describes the layout before allocation.
 ; Buttons carry a unique nonnegative key and a typed action.
 ; Split takes axis, gap, two positive weights and children.
 ; Rows takes count, positive height, scroll offset and a lazy row builder.
 ; Fit constructs a subtree in the actual visible allocation, after clipping.
-(enum (Tree A)
+(export/enum (Tree A)
   (Button i32/T A)
   (Space)
   (Stack Axis i32/T (array/T (Slot A)))
@@ -34,24 +34,24 @@
   (Rows i32/T i32/T i32/T (-> i32/T (Tree A) :effects [])))
 
 ; Shares a clipped box between drawing and interaction.
-(struct (Box A) [(key i32/T) (bounds Rect) (clip Rect) (action A)])
+(export/struct (Box A) [(key i32/T) (bounds Rect) (clip Rect) (action A)])
 
-(fn/private low [(x i32/T) (y i32/T)] i32/T (if (< x y) x y))
-(fn/private high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
-(fn/private bottom [(r Rect)] i32/T (+ (get r y) (get r height)))
+(fn low [(x i32/T) (y i32/T)] i32/T (if (< x y) x y))
+(fn high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
+(fn bottom [(r Rect)] i32/T (+ (get r y) (get r height)))
 
 ; Intersects two rectangles without producing a negative extent.
-(fn intersect [(a Rect) (b Rect)] Rect :effects []
+(export/fn intersect [(a Rect) (b Rect)] Rect :effects []
   (g/intersect a b))
 
 ; Tests a point with the same half-open edge rule as control dispatch.
-(fn contains [(box Rect) (x i32/T) (y i32/T)] bool/T :effects []
+(export/fn contains [(box Rect) (x i32/T) (y i32/T)] bool/T :effects []
   (g/contains box x y))
 
 ; Centers an aspect ratio without cropping.
 ; Round down, retaining at least one pixel on each axis for nonempty input.
 ; Odd margins favor the far edge.
-(fn contain [(w i32/T) (h i32/T) (across i32/T) (down i32/T)] Rect :effects []
+(export/fn contain [(w i32/T) (h i32/T) (across i32/T) (down i32/T)] Rect :effects []
   (if (or (< w 1) (< h 1) (< across 1) (< down 1)) (new Rect 0 0 0 0)
     (let/* [
       (x (i64/* (i64/from-i32 w) (i64/from-i32 down)))
@@ -64,7 +64,7 @@
 
 ; Transforms every mounted action.
 ; Keep lazy rows lazy.
-(fn (map A B) [(tree (Tree A)) (wrap (-> A B :effects []))] (Tree B) :effects []
+(export/fn (map A B) [(tree (Tree A)) (wrap (-> A B :effects []))] (Tree B) :effects []
   (match tree
     ((Button key item) (variant Tree Button key (wrap item)))
     ((Space) (variant Tree Space))
@@ -78,14 +78,14 @@
     ((Rows count height offset make)
       (variant Tree Rows count height offset (lambda [i] (map (make i) wrap))))))
 
-(fn/private (place A) [(slots (array/T (Slot A))) (bounds (array/T Rect))
+(fn (place A) [(slots (array/T (Slot A))) (bounds (array/T Rect))
   (index i32/T) (clip Rect) (out (vector/T (Box A)))] unit/T :effects []
   (if (>= index (array/length slots)) ()
     (do
       (walk (get (array/get slots index) tree) (array/get bounds index) clip out)
       (place slots bounds (+ 1 index) clip out))))
 
-(fn/private (stack A) [(axis Axis) (gap i32/T) (slots (array/T (Slot A))) (r Rect) (clip Rect)
+(fn (stack A) [(axis Axis) (gap i32/T) (slots (array/T (Slot A))) (r Rect) (clip Rect)
   (out (vector/T (Box A)))] unit/T :effects []
   (let/* [
     (across (match axis ((Horizontal) true) ((Vertical) false)))
@@ -93,7 +93,7 @@
     (bounds (g/stack r across sizes (high 0 gap)))]
     (place slots bounds 0 clip out)))
 
-(fn/private (walk A) [(tree (Tree A)) (r Rect) (parent Rect) (out (vector/T (Box A)))] unit/T :effects []
+(fn (walk A) [(tree (Tree A)) (r Rect) (parent Rect) (out (vector/T (Box A)))] unit/T :effects []
   (let clip (intersect parent r)
     (if (or (= (get clip width) 0) (= (get clip height) 0)) ()
       (match tree
@@ -123,23 +123,23 @@
             (rows make first (get window end) height
               (with r {y top height height}) clip out)))))))
 
-(fn/private (rows A) [(make (-> i32/T (Tree A) :effects [])) (index i32/T) (count i32/T)
+(fn (rows A) [(make (-> i32/T (Tree A) :effects [])) (index i32/T) (count i32/T)
   (height i32/T) (r Rect) (clip Rect) (out (vector/T (Box A)))] unit/T :effects []
   (if (>= index count) ()
     (do (walk (make index) r clip out)
       (rows make (+ index 1) count height (with r {y (bottom r)}) clip out))))
 
 ; Materializes only visible leaves in paint order.
-(fn (arrange A) [(tree (Tree A)) (viewport Rect)] (array/T (Box A)) :effects []
+(export/fn (arrange A) [(tree (Tree A)) (viewport Rect)] (array/T (Box A)) :effects []
   (let out ((vector/create (Box A)))
     (do (walk tree viewport viewport out) (array/of-vector out))))
 
 ; Resolves a pointer to a visible key or -1 in empty space.
-(fn (hit A) [(boxes (array/T (Box A))) (x i32/T) (y i32/T)] i32/T :effects []
+(export/fn (hit A) [(boxes (array/T (Box A))) (x i32/T) (y i32/T)] i32/T :effects []
   (array/fold boxes -1 (lambda [key box]
     (if (g/contains (get box clip) x y) (get box key) key))))
 
 ; Resolves an action from the current tree so a stale key cannot trigger a removed view.
-(fn (action A) [(boxes (array/T (Box A))) (key i32/T)] (option/T A) :effects []
+(export/fn (action A) [(boxes (array/T (Box A))) (key i32/T)] (option/T A) :effects []
   (option/map (array/find boxes (lambda [box] (= (get box key) key)))
     (lambda [box] (get box action))))

@@ -6,7 +6,7 @@
 (import std/text)
 
 ; Checks direct C strings, byte spans and length-delimited provider inputs and results.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (match (host/environment--get-arguments)
     ((:array _ "success")
       (if (and

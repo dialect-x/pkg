@@ -87,7 +87,7 @@ This alternative `check.dx` keeps the first non-null label and stops before the 
 (import store/database :as db)
 (import std/option)
 
-(struct/private Choice [(mut label (option/T text/T))])
+(struct Choice [(mut label (option/T text/T))])
 
 ; Stops when a text label is available.
 (fn check [] bool/T
@@ -183,7 +183,7 @@ An enclosing caller can still roll back a successful nested call.
 (import std/option)
 (import std/result)
 
-(fn/private add [] (result/T db/Table db/Error)
+(fn add [] (result/T db/Table db/Error)
   (do
     (try/result (db/run "CREATE TABLE task (title TEXT)"))
     (db/run "INSERT INTO task VALUES (?) RETURNING title" (array/literal db/Value (variant _ Text "draft")))))

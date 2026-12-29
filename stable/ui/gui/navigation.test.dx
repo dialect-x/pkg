@@ -6,11 +6,11 @@
 (import std/array)
 (import std/option)
 
-(fn/private node [(key i32/T) (role v/Role)] v/Node
+(fn node [(key i32/T) (role v/Role)] v/Node
   (let box (new l/Rect 0 0 80 40)
     (new v/Node key box box (new v/Info {role role tone (variant _ Normal) name "Control" text ""}))))
 
-(fn/private route [(items (array/T v/Node)) (key i32/T) (button c/Key)] nav/Intent
+(fn route [(items (array/T v/Node)) (key i32/T) (button c/Key)] nav/Intent
   (nav/route items (variant option/T None) key button))
 
 (test "focus wraps in presentation order and skips hidden, disabled and file controls"

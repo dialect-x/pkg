@@ -5,10 +5,10 @@
 (import std/option)
 (import std/text)
 
-(fn/private click [(app host/T) (key i32/T)] bool/T
+(fn click [(app host/T) (key i32/T)] bool/T
   (host/send app key (variant v/Event Activate)))
 
-(fn/private percent [(app host/T)] i32/T
+(fn percent [(app host/T)] i32/T
   (match (array/find (host/nodes app) (lambda [n] (= (get n key) 58)))
     ((Some n) (get (get n info) percent)) (_ (trap))))
 

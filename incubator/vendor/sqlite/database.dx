@@ -11,39 +11,39 @@
 (import std/vector)
 
 ; Represents a bound parameter or a result cell using SQLite's five storage classes.
-(enum Value (Integer i64/T) (Real f64/T) (Text text/T) (Blob byte-array/T) (Null))
+(export/enum Value (Integer i64/T) (Real f64/T) (Text text/T) (Blob byte-array/T) (Null))
 
 ; Stores the column names in order even when the query returns no rows.
-(struct Table [(columns (array/T text/T)) (rows (array/T (array/T Value)))])
+(export/struct Table [(columns (array/T text/T)) (rows (array/T (array/T Value)))])
 
 ; Distinguishes statement and encoding failures from a SQLite result code and message.
 ; ParameterCount carries the required slot count followed by the supplied count.
-(enum Error (NoStatement) (TrailingSql) (EmbeddedNul) (InvalidText) (ParameterCount i32/T i32/T)
+(export/enum Error (NoStatement) (TrailingSql) (EmbeddedNul) (InvalidText) (ParameterCount i32/T i32/T)
   (Busy) (TooLarge) (Sqlite i32/T text/T))
 
 ; Reports how many executions completed before a batch error and its cause.
-(struct BatchError [(completed i64/T) (cause Error)])
+(export/struct BatchError [(completed i64/T) (cause Error)])
 
 ; Finds the first column with an exact name in a zero-based row.
 ; Returns None for a missing field and Some Null for a stored SQL NULL.
-(fn field [(table Table) (row i32/T) (name text/T)] (option/T Value)
+(export/fn field [(table Table) (row i32/T) (name text/T)] (option/T Value)
   (let/* [
     (values (try/option (array/maybe-get (get table rows) row)))
     (index (try/option (array/find-index (get table columns) (lambda [s] (text/= s name)))))]
     (array/maybe-get values index)))
 
-(fn/private failure [(code i32/T)] Error
+(fn failure [(code i32/T)] Error
   (variant Error Sqlite code (utf8/decode-lossy (host/bytes))))
 
-(fn/private stage [(bytes byte-array/T)] (result/T i32/T Error)
+(fn stage [(bytes byte-array/T)] (result/T i32/T Error)
   (if (host/stage bytes)
     (variant _ Ok (byte-array/length bytes))
     (raise (variant _ TooLarge))))
 
-(fn/private stage-text [(s text/T)] (result/T i32/T Error)
+(fn stage-text [(s text/T)] (result/T i32/T Error)
   (stage (try/result (utf8/encode s) :map-error (lambda [_] (variant Error InvalidText)))))
 
-(fn/private prepare [(sql text/T)] (result/T i32/T Error)
+(fn prepare [(sql text/T)] (result/T i32/T Error)
   (let/* [
     (size (try/result (stage-text sql)))
     (code (host/prepare size))]
@@ -57,7 +57,7 @@
 
 ; Binds one slot and returns the next one-based index.
 ; The type tags follow SQLite's storage class constants.
-(fn/private bind [(slot i32/T) (value Value)] (result/T i32/T Error)
+(fn bind [(slot i32/T) (value Value)] (result/T i32/T Error)
   (let code (match value
     ((Integer n) (do (memory/store-i64 host/scratch 0 n) (host/bind slot 1 8)))
     ((Real n) (do (memory/store-f64 host/scratch 0 n) (host/bind slot 2 8)))
@@ -66,18 +66,18 @@
     ((Null) (host/bind slot 5 0)))
     (if (= code 0) (variant _ Ok (+ slot 1)) (raise (failure code)))))
 
-(fn/private read-error [(code i32/T)] Error
+(fn read-error [(code i32/T)] Error
   (if (< code 0) (variant _ TooLarge) (failure code)))
 
-(fn/private read-text [] (result/T text/T Error)
+(fn read-text [] (result/T text/T Error)
   (result/map-error (utf8/decode (host/bytes)) (lambda [_] (variant _ InvalidText))))
 
-(fn/private column [(index i32/T)] (result/T text/T Error)
+(fn column [(index i32/T)] (result/T text/T Error)
   (match (host/read index true)
     (0 (read-text))
     ((:as _ code) (raise (read-error code)))))
 
-(fn/private cell [(index i32/T)] (result/T Value Error)
+(fn cell [(index i32/T)] (result/T Value Error)
   (match (host/read index false)
     (0
       (variant _ Ok
@@ -90,9 +90,9 @@
           (_ (trap)))))
     ((:as _ code) (raise (read-error code)))))
 
-(type/alias/private Visitor (-> (array/T text/T) (array/T Value) bool/T))
+(type/alias Visitor (-> (array/T text/T) (array/T Value) bool/T))
 
-(fn/private rows [(code i32/T) (columns (array/T text/T)) (each Visitor)] (result/T (array/T text/T) Error)
+(fn rows [(code i32/T) (columns (array/T text/T)) (each Visitor)] (result/T (array/T text/T) Error)
   (match code
     (100
       (let row (try/result (array/try-init (array/length columns) cell))
@@ -102,13 +102,13 @@
     (101 (variant _ Ok columns))
     (_ (raise (failure code)))))
 
-(fn/private bind-all [(count i32/T) (params (array/T Value))] (result/T i32/T Error)
+(fn bind-all [(count i32/T) (params (array/T Value))] (result/T i32/T Error)
   (if (!= count (array/length params))
     (raise (variant _ ParameterCount count (array/length params)))
     (array/try-fold params 1 bind)))
 
 ; SQLite may recompile on the first step after a schema change.
-(fn/private evaluate [(count i32/T) (params (array/T Value)) (each Visitor)] (result/T (array/T text/T) Error)
+(fn evaluate [(count i32/T) (params (array/T Value)) (each Visitor)] (result/T (array/T text/T) Error)
   (let/* [
     (_ (try/result (bind-all count params)))
     (code (host/step))]
@@ -120,7 +120,7 @@
 ; Calls each with shared column names and a fresh row until it returns false or the statement ends.
 ; Returns the names even for an empty result and finalizes the statement on every return.
 ; A stopped write can still commit and finalization can still fail.
-(fn visit [(sql text/T) (each (-> (array/T text/T) (array/T Value) bool/T))
+(export/fn visit [(sql text/T) (each (-> (array/T text/T) (array/T Value) bool/T))
   (params (array/T Value) :default (array/literal _))] (result/T (array/T text/T) Error)
   (let/* [
     (count (try/result (prepare sql)))
@@ -133,14 +133,14 @@
 ; Identifies the failing transaction step and preserves any error during rollback.
 ; Action carries the callback's original error and Release carries the error closing the savepoint.
 ; The optional cleanup error records a failed rollback or subsequent release.
-(enum (TransactionError E) (Start Error) (Action E (option/T Error)) (Release Error (option/T Error)))
+(export/enum (TransactionError E) (Start Error) (Action E (option/T Error)) (Release Error (option/T Error)))
 
-(fn/private control [(sql text/T)] (result/T (array/T text/T) Error)
+(fn control [(sql text/T)] (result/T (array/T text/T) Error)
   (visit sql (lambda [_ _] false)))
 
 ; A rollback to a savepoint leaves it active.
 ; Never release after a failed rollback because the changes could still be pending.
-(fn/private cancel [] (option/T Error)
+(fn cancel [] (option/T Error)
   (match (control "ROLLBACK TO dx_transaction")
     ((Err cause) (variant _ Some cause))
     ((Ok _)
@@ -152,7 +152,7 @@
 ; Attempts to roll back the scope on a returned error or a failed release.
 ; An enclosing transaction can still undo the changes.
 ; The callback must leave transaction control to this function.
-(fn (transaction Item E) [(action (-> (result/T Item E)))] (result/T Item (TransactionError E))
+(export/fn (transaction Item E) [(action (-> (result/T Item E)))] (result/T Item (TransactionError E))
   (do
     (try/result (control "SAVEPOINT dx_transaction") :map-error (lambda [e] (variant _ Start e)))
     (match (apply action)
@@ -165,14 +165,14 @@
 ; Prepares one statement, binds every slot by index and returns all its rows.
 ; Returns an empty table for a command without result columns.
 ; A decoding error can follow a write, so use a transaction when rollback is required.
-(fn run [(sql text/T) (params (array/T Value) :default (array/literal _))] (result/T Table Error)
+(export/fn run [(sql text/T) (params (array/T Value) :default (array/literal _))] (result/T Table Error)
   (let/* [
     (out ((vector/create (array/T Value))))
     (columns (try/result (visit sql (lambda [_ row] (do (vector/push out row) true)) params)))]
     (variant _ Ok (new Table columns (array/of-vector out)))))
 
 ; Runs one parameter set to completion without converting its result rows.
-(fn/private execute [(count i32/T) (params (array/T Value))] (result/T unit/T Error)
+(fn execute [(count i32/T) (params (array/T Value))] (result/T unit/T Error)
   (let/* [
     (_ (try/result (bind-all count params)))
     (code (host/execute))]
@@ -181,7 +181,7 @@
 ; Prepares once and executes the statement for each parameter array in order.
 ; Discards result rows and counts completed executions including those that change no rows.
 ; Stops at the first error with later inputs unread and leaves transaction control to the caller.
-(fn run-many [(sql text/T) (inputs (iter/T (array/T Value)))] (result/T i64/T BatchError)
+(export/fn run-many [(sql text/T) (inputs (iter/T (array/T Value)))] (result/T i64/T BatchError)
   (let/* [
     (zero (i64/from-i32 0))
     (count (try/result (prepare sql) :map-error (lambda [e] (new BatchError zero e))))

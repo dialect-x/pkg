@@ -6,17 +6,17 @@
 (import std/result)
 (import std/text)
 
-(struct/private WireChoice [(value text/T) (name text/T)] :derive [json/Encode])
-(struct/private WireGroup [(group text/T) (name text/T) (options (array/T WireChoice))] :derive [json/Encode])
-(struct/private WireSelect [(type text/T) (id text/T) (name text/T) (currentValue text/T) (options json/T)] :derive [json/Encode])
-(struct/private WireBoolean [(type text/T) (id text/T) (name text/T) (currentValue bool/T)] :derive [json/Encode])
-(struct/private WireBooleanWithOptions [(type text/T) (id text/T) (name text/T) (currentValue bool/T) (options json/T)] :derive [json/Encode])
-(struct/private WireTextBoolean [(type text/T) (id text/T) (name text/T) (currentValue text/T)] :derive [json/Encode])
-(struct/private WireSnapshot [(configOptions (array/T json/T))] :derive [json/Encode])
-(struct/private Ambiguous [(value text/T) (group text/T) (name text/T) (options (array/T WireChoice))] :derive [json/Encode])
-(struct/private Caption [(value text/T) (name text/T) (description json/T)] :derive [json/Encode])
+(struct WireChoice [(value text/T) (name text/T)] :derive [json/Encode])
+(struct WireGroup [(group text/T) (name text/T) (options (array/T WireChoice))] :derive [json/Encode])
+(struct WireSelect [(type text/T) (id text/T) (name text/T) (currentValue text/T) (options json/T)] :derive [json/Encode])
+(struct WireBoolean [(type text/T) (id text/T) (name text/T) (currentValue bool/T)] :derive [json/Encode])
+(struct WireBooleanWithOptions [(type text/T) (id text/T) (name text/T) (currentValue bool/T) (options json/T)] :derive [json/Encode])
+(struct WireTextBoolean [(type text/T) (id text/T) (name text/T) (currentValue text/T)] :derive [json/Encode])
+(struct WireSnapshot [(configOptions (array/T json/T))] :derive [json/Encode])
+(struct Ambiguous [(value text/T) (group text/T) (name text/T) (options (array/T WireChoice))] :derive [json/Encode])
+(struct Caption [(value text/T) (name text/T) (description json/T)] :derive [json/Encode])
 
-(struct/private Annotated
+(struct Annotated
   [(type text/T) (id text/T) (name text/T) (currentValue bool/T)
     (category json/T) (description json/T)] :derive [json/Encode])
 
@@ -35,18 +35,18 @@
       ((Ok {control (Select "mode" (Flat (:array)))}) true)
       (_ false))))
 
-(fn/private selection [(items json/T)] json/T
+(fn selection [(items json/T)] json/T
   (json/of (new WireSelect "select" "mode" "Mode" "true" items)))
 
-(fn/private flag [] json/T (json/of (new WireBoolean "boolean" "flag" "Flag" true)))
+(fn flag [] json/T (json/of (new WireBoolean "boolean" "flag" "Flag" true)))
 
-(fn/private read [(items (array/T json/T))] (result/T config/Snapshot json/DecodeError)
+(fn read [(items (array/T json/T))] (result/T config/Snapshot json/DecodeError)
   ((json/decode config/Snapshot) (json/of (new WireSnapshot items))))
 
-(fn/private invalid [(v json/T)] bool/T
+(fn invalid [(v json/T)] bool/T
   (result/is-err (read (array/literal _ (flag) v))))
 
-(fn/private choice [] WireChoice (new WireChoice "true" "True"))
+(fn choice [] WireChoice (new WireChoice "true" "True"))
 
 (test "flat text values and boolean values remain distinct and in order"
   (match (read (array/literal _ (selection (json/of (array/literal _ (choice)))) (flag)))

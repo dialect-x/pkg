@@ -3,19 +3,19 @@
 (import layout :as l)
 (import std/option)
 
-(enum Msg (Edit i32/T d/Change))
+(export/enum Msg (Edit i32/T d/Change))
 
-(fn/private frame [(scale d/Info) (locked bool/T :default false)] (v/Frame Msg)
+(fn frame [(scale d/Info) (locked bool/T :default false)] (v/Frame Msg)
   (let control (v/slider 3 "Angle" scale (lambda [c] c) :disabled locked)
     (match (v/arrange (v/map control (lambda [c] (variant Msg Edit 93 c))) (new l/Rect 0 0 200 44))
       ((Ok f) f) (_ (trap)))))
 
-(fn/private input [(scale d/Info) (event d/Event)] (option/T d/Change)
+(fn input [(scale d/Info) (event d/Event)] (option/T d/Change)
   (match (v/dispatch (frame scale) 3 (variant v/Event Slide event))
     ((Some (Edit 93 c)) (variant option/T Some c))
     (_ (variant option/T None))))
 
-(fn/private invalid [(scale d/Info)] bool/T
+(fn invalid [(scale d/Info)] bool/T
   (match (v/arrange (v/slider 23 "Invalid" scale (lambda [c] c)) (new l/Rect 2 3 230 32))
     ((Err (InvalidSlider 23)) true) (_ false)))
 

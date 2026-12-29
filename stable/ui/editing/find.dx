@@ -5,15 +5,15 @@
 
 ; Indexes literal matches in one immutable document.
 ; The offsets never escape this module and are written only during construction.
-(struct/opaque T [(source text/T) (query text/T) (starts (vector/T i32/T)) (index i32/T)])
+(export/struct/opaque T [(source text/T) (query text/T) (starts (vector/T i32/T)) (index i32/T)])
 
 ; Uses the end offset as the sentinel when collecting single-unit matches.
-(fn/private units [(s text/T) (unit i32/T) (at i32/T) (out (vector/T i32/T))] unit/T
+(fn units [(s text/T) (unit i32/T) (at i32/T) (out (vector/T i32/T))] unit/T
   (let i (text/scan-to-unit s unit at)
     (if (= i (text/code-unit-length s)) ()
       (do (vector/push out i) (units s unit (+ i 1) out)))))
 
-(fn/private collect [(s text/T) (q text/T) (at i32/T) (out (vector/T i32/T))] unit/T
+(fn collect [(s text/T) (q text/T) (at i32/T) (out (vector/T i32/T))] unit/T
   (if (> (text/code-unit-length q) (- (text/code-unit-length s) at)) ()
     (match (text/index-of-from s q at)
       ((None) ())
@@ -24,7 +24,7 @@
 ; Indexes non-overlapping exact occurrences from the start.
 ; An empty query never matches.
 ; The cursor starts before the first match.
-(fn open [(source text/T) (query text/T)] T :effects []
+(export/fn open [(source text/T) (query text/T)] T :effects []
   (let starts ((vector/create i32/T))
     (do
       (match (text/code-unit-length query)
@@ -34,38 +34,38 @@
       (new T source query starts -1))))
 
 ; Returns the original needle, including whitespace and case.
-(fn query [(search T)] text/T :effects [] (get search query))
+(export/fn query [(search T)] text/T :effects [] (get search query))
 
 ; Counts matches without rescanning the document.
-(fn count [(search T)] i32/T :effects [] (vector/length (get search starts)))
+(export/fn count [(search T)] i32/T :effects [] (vector/length (get search starts)))
 
 ; Returns the zero-based current match, or -1 before navigation.
-(fn index [(search T)] i32/T :effects [] (get search index))
+(export/fn index [(search T)] i32/T :effects [] (get search index))
 
 ; Advances to the first match after opening or reaching the last one.
-(fn next [(search T)] T :effects []
+(export/fn next [(search T)] T :effects []
   (let i (+ (index search) 1)
     (if (= (count search) 0) search (with search {index (if (= i (count search)) 0 i)}))))
 
 ; Goes to the last match after opening or reaching the first one.
-(fn previous [(search T)] T :effects []
+(export/fn previous [(search T)] T :effects []
   (with search {index (- (if (<= (index search) 0) (count search) (index search)) 1)}))
 
 ; Selects the current occurrence in the original document's UTF-16 offsets.
-(fn current [(search T)] (option/T prose/Range) :effects []
+(export/fn current [(search T)] (option/T prose/Range) :effects []
   (if (< (index search) 0) (variant option/T None)
     (let start (vector/get (get search starts) (index search))
       (variant option/T Some (new prose/Range start (+ start (text/code-unit-length (query search))))))))
 
 ; Chooses the current occurrence or the whole non-overlapping set.
-(enum Scope (Current) (All))
+(export/enum Scope (Current) (All))
 
 ; Describes the resulting text and the first affected range in each version.
-(struct Replacement [(value text/T) (before prose/Range) (after prose/Range)])
+(export/struct Replacement [(value text/T) (before prose/Range) (after prose/Range)])
 
 ; Replaces literal matches in the original text.
 ; Returns None if there is no target or the result would exceed the supplied UTF-16 limit.
-(fn replace [(search T) (scope Scope) (value text/T) (limit i32/T)] (option/T Replacement) :effects []
+(export/fn replace [(search T) (scope Scope) (value text/T) (limit i32/T)] (option/T Replacement) :effects []
   (let/* [
     (s (get search source))
     (n (text/code-unit-length s))

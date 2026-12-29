@@ -5,21 +5,21 @@
 (import std/option)
 (import std/text)
 
-(fn/private row [(i i32/T)] lb/Item :effects []
+(fn row [(i i32/T)] lb/Item :effects []
   (new lb/Item {key (+ i 101) label (text/format "Row " i)}))
 
-(fn/private column [(i i32/T)] lb/Item :effects []
+(fn column [(i i32/T)] lb/Item :effects []
   (new lb/Item {key (+ i 201) label "Same"}))
 
-(fn/private cell [(r i32/T) (c i32/T)] text/T :effects []
+(fn cell [(r i32/T) (c i32/T)] text/T :effects []
   (text/format r "/" c))
 
-(fn/private sample [] g/Source (new g/Source 10000 64 row column cell))
+(fn sample [] g/Source (new g/Source 10000 64 row column cell))
 
-(fn/private cursor [(r i32/T) (y i32/T) (c i32/T) (x i32/T)] g/Cursor
+(fn cursor [(r i32/T) (y i32/T) (c i32/T) (x i32/T)] g/Cursor
   (new g/Cursor (new lb/Cursor r y) (new lb/Cursor c x)))
 
-(fn/private page [(s g/Source) (point g/Cursor)] g/View
+(fn page [(s g/Source) (point g/Cursor)] g/View
   (match (g/window s 40 100 200 80 point)
     ((Some view) view) (_ (trap))))
 
@@ -57,7 +57,7 @@
             (= (get (get c column) index) 63) (= (get (get c column) offset) 6200))))
       (_ false))))
 
-(fn/private moved [(s g/Source) (point g/Cursor) (event g/Event)] g/Change
+(fn moved [(s g/Source) (point g/Cursor) (event g/Event)] g/Change
   (match (g/respond (page s point) s event)
     ((Some change) change) (_ (trap))))
 

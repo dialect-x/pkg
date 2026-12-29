@@ -2,12 +2,12 @@
 (import std/array)
 (import std/option)
 
-(fn/private example [(key i32/T)] t/View
+(fn example [(key i32/T)] t/View
   (new t/View (array/literal _
     (new t/Item 8 "Layout" false) (new t/Item 4 "Locked" true)
     (new t/Item 6 "Source" false) (new t/Item 2 "Preview" false)) key))
 
-(fn/private go [(key i32/T) (event t/Event)] i32/T
+(fn go [(key i32/T) (event t/Event)] i32/T
   (option/value-or (t/respond (example key) event) -1))
 
 (test "arrows wrap in display order and skip unavailable pages"

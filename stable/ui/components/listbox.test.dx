@@ -1,7 +1,7 @@
 (import listbox :as lb)
 (import std/option)
 
-(fn/private item [(i i32/T)] lb/Item :effects []
+(fn item [(i i32/T)] lb/Item :effects []
   (new lb/Item {key i label "Row"}))
 
 (test "an item budget rejects an overfull window before any item lookup"

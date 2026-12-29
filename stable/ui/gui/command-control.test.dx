@@ -5,9 +5,9 @@
 (import std/option)
 (import std/text)
 
-(fn/private box [] l/Rect (new l/Rect 0 0 280 420))
+(fn box [] l/Rect (new l/Rect 0 0 280 420))
 
-(fn/private action [(key i32/T) (shortcut text/T) (disabled bool/T)] (v/T i32/T)
+(fn action [(key i32/T) (shortcut text/T) (disabled bool/T)] (v/T i32/T)
   (v/action (new k/T key "Undo" 5 shortcut disabled)))
 
 (test "button and shortcut share the currently enabled message including child mapping"
@@ -37,10 +37,10 @@
       (match (v/arrange (v/row (array/literal _ a b)) (box)) ((Err (InvalidShortcut 2)) true) (_ false))
       (match (v/arrange (v/row (array/literal _ a c)) (box)) ((Ok _) true) (_ false)))))
 
-(fn/private page [] (v/Frame i32/T)
+(fn page [] (v/Frame i32/T)
   (match (v/arrange (action 1 "Mod+Z" false) (box)) ((Ok f) f) (_ (trap))))
 
-(fn/private dialog [(body (v/T i32/T))] (v/Dialog i32/T)
+(fn dialog [(body (v/T i32/T))] (v/Dialog i32/T)
   (new v/Dialog 30 "Review" 260 100 body))
 
 (test "a modal scope exposes only its own targets and keeps the background for display"

@@ -7,7 +7,7 @@
 (import std/option)
 
 ; Borrows a contiguous byte range with its own zero-based offsets.
-(struct/opaque T [(start i64/T) (end i64/T)
+(export/struct/opaque T [(start i64/T) (end i64/T)
   (find (-> i64/T i64/T i32/T i64/T))
   (copy (-> i64/T byte-array/T i32/T i32/T unit/T))])
 
@@ -15,53 +15,53 @@
 ; Calls the supplied functions only on nonempty ranges inside that source.
 ; @param find Returns the first absolute offset in [start, end) with the given byte or a negative value.
 ; @param copy Copies exactly count bytes from an absolute offset into the array at the supplied index.
-(fn of-source [(size i64/T) (find (-> i64/T i64/T i32/T i64/T)) (copy (-> i64/T byte-array/T i32/T i32/T unit/T))] T
+(export/fn of-source [(size i64/T) (find (-> i64/T i64/T i32/T i64/T)) (copy (-> i64/T byte-array/T i32/T i32/T unit/T))] T
   (if (i64/< size (i64/from-i32 0)) (trap)
     (new T (i64/from-i32 0) size find copy)))
 
-(fn/private scan [(bytes byte-array/T) (at i32/T) (end i32/T) (value i32/T)] i32/T
+(fn scan [(bytes byte-array/T) (at i32/T) (end i32/T) (value i32/T)] i32/T
   (if (= at end) -1
     (if (= (byte-array/get bytes at) value) at
       (scan bytes (+ at 1) end value))))
 
 ; Borrows an array without copying it.
 ; Later changes to the array are visible through the view.
-(fn of-bytes [(bytes byte-array/T)] T
+(export/fn of-bytes [(bytes byte-array/T)] T
   (of-source (i64/from-i32 (byte-array/length bytes))
     (lambda [start end value] (i64/from-i32 (scan bytes (i64/low-bits start) (i64/low-bits end) value)))
     (lambda [start out at count] (byte-array/copy out at bytes (i64/low-bits start) count))))
 
 ; Counts the bytes in this view.
-(fn length [(v T)] i64/T (i64/- (get v end) (get v start)))
+(export/fn length [(v T)] i64/T (i64/- (get v end) (get v start)))
 
-(fn/private part [(v T) (start i64/T) (end i64/T)] T
+(fn part [(v T) (start i64/T) (end i64/T)] T
   (new T start end (get v find) (get v copy)))
 
 ; Borrows the bytes from start up to but excluding end, returning None for an invalid range.
-(fn slice [(v T) (start i64/T) (end i64/T)] (option/T T)
+(export/fn slice [(v T) (start i64/T) (end i64/T)] (option/T T)
   (if (and (i64/>= start (i64/from-i32 0)) (i64/<= start end) (i64/<= end (length v)))
     (variant _ Some (part v (i64/+ (get v start) start) (i64/+ (get v start) end)))
     (variant _ None)))
 
-(fn/private valid-byte [(value i32/T)] bool/T
+(fn valid-byte [(value i32/T)] bool/T
   (and (>= value 0) (<= value 255)))
 
 ; Returns the absolute offset of a match or the end of the view.
-(fn/private boundary [(v T) (start i64/T) (value i32/T)] i64/T
+(fn boundary [(v T) (start i64/T) (value i32/T)] i64/T
   (let found (apply (get v find) start (get v end) value)
     (if (and (i64/>= found start) (i64/< found (get v end))) found (get v end))))
 
 ; Finds the first offset of a byte relative to the view.
 ; Returns None for a missing byte or a value outside 0 through 255.
-(fn find-byte [(v T) (value i32/T)] (option/T i64/T)
+(export/fn find-byte [(v T) (value i32/T)] (option/T i64/T)
   (if (or (! (valid-byte value)) (i64/= (get v start) (get v end))) (variant _ None)
     (let found (boundary v (get v start) value)
       (if (i64/= found (get v end)) (variant _ None)
         (variant _ Some (i64/- found (get v start)))))))
 
-(struct/private Records [(view T) (terminator i32/T) (mut at i64/T)])
+(struct Records [(view T) (terminator i32/T) (mut at i64/T)])
 
-(fn/private pull [(cursor Records)] (option/T T)
+(fn pull [(cursor Records)] (option/T T)
   (let {view v terminator byte at at} cursor
     (if (i64/= at (get v end)) (variant _ None)
       (let stop (boundary v at byte)
@@ -74,25 +74,25 @@
 ; Yields borrowed records on demand, excluding each terminator byte.
 ; Keeps empty records and a nonempty final suffix without adding a record after a final terminator.
 ; Yields nothing for an empty view or a terminator outside 0 through 255.
-(fn records [(v T) (terminator i32/T)] (iter/T T)
+(export/fn records [(v T) (terminator i32/T)] (iter/T T)
   (iter/of-cursor (new Records v terminator (if (valid-byte terminator) (get v start) (get v end)))))
 
-(fn/private fits [(v T) (offset i64/T) (count i32/T)] bool/T
+(fn fits [(v T) (offset i64/T) (count i32/T)] bool/T
   (and (i64/>= offset (i64/from-i32 0)) (>= count 0)
     (i64/<= (i64/from-i32 count) (i64/- (length v) offset))))
 
-(fn/private copy [(v T) (offset i64/T) (out byte-array/T) (at i32/T) (count i32/T)] unit/T
+(fn copy [(v T) (offset i64/T) (out byte-array/T) (at i32/T) (count i32/T)] unit/T
   (if (= count 0) ()
     (apply (get v copy) (i64/+ (get v start) offset) out at count)))
 
 ; Copies `count` bytes from `offset` into `out` starting at index `at`.
 ; Returns false without writing if either range is invalid.
-(fn read-into [(v T) (offset i64/T) (out byte-array/T) (at i32/T) (count i32/T)] bool/T
+(export/fn read-into [(v T) (offset i64/T) (out byte-array/T) (at i32/T) (count i32/T)] bool/T
   (and (fits v offset count) (>= at 0) (<= count (- (byte-array/length out) at))
     (do (copy v offset out at count) true)))
 
 ; Copies exactly count bytes starting at offset or returns None for an invalid range.
-(fn read [(v T) (offset i64/T) (count i32/T)] (option/T byte-array/T)
+(export/fn read [(v T) (offset i64/T) (count i32/T)] (option/T byte-array/T)
   (if (fits v offset count)
     (let out (byte-array/create count)
       (do
@@ -102,7 +102,7 @@
 
 ; Search for a possible final byte before copying any part of the view.
 ; Subtract the view's first possible end position to get a relative start.
-(fn/private candidate [(v T) (needle byte-array/T) (from i64/T)] (option/T i64/T)
+(fn candidate [(v T) (needle byte-array/T) (from i64/T)] (option/T i64/T)
   (let/* [
     (last (- (byte-array/length needle) 1))
     (skip (i64/from-i32 last))]
@@ -114,20 +114,20 @@
         (if (i64/< at (get v end))
           (variant _ Some (i64/- at base)) (variant _ None))))))
 
-(struct/private Pattern [(bytes byte-array/T) (prefix (array/T i32/T))])
+(struct Pattern [(bytes byte-array/T) (prefix (array/T i32/T))])
 
 ; Each entry gives the longest proper prefix ending at that byte.
-(fn/private prepare [(p Pattern) (at i32/T) (matched i32/T)] unit/T
+(fn prepare [(p Pattern) (at i32/T) (matched i32/T)] unit/T
   (if (= at (byte-array/length (get p bytes))) ()
     (if (= (byte-array/get (get p bytes) at) (byte-array/get (get p bytes) matched))
       (do (array/set (get p prefix) at (+ matched 1)) (prepare p (+ at 1) (+ matched 1)))
       (if (= matched 0) (prepare p (+ at 1) 0)
         (prepare p at (array/get (get p prefix) (- matched 1)))))))
 
-(enum/private Block (Found i32/T) (Prefix i32/T))
+(enum Block (Found i32/T) (Prefix i32/T))
 
 ; Reports an exclusive end in this block or the prefix to carry into the next block.
-(fn/private search-block [(p Pattern) (block byte-array/T) (n i32/T) (at i32/T) (matched i32/T)] Block
+(fn search-block [(p Pattern) (block byte-array/T) (n i32/T) (at i32/T) (matched i32/T)] Block
   (if (= at n) (variant _ Prefix matched)
     (if (= matched 0)
       (let first (scan block at n (byte-array/get (get p bytes) 0))
@@ -138,11 +138,11 @@
           (search-block p block n (+ at 1) (+ matched 1)))
         (search-block p block n at (array/get (get p prefix) (- matched 1)))))))
 
-(fn/private block-length [(v T) (start i64/T)] i32/T
+(fn block-length [(v T) (start i64/T)] i32/T
   (let remaining (i64/- (length v) start)
     (if (i64/> remaining (i64/from-i32 65536)) 65536 (i64/low-bits remaining))))
 
-(fn/private search [(v T) (p Pattern) (block byte-array/T) (start i64/T) (matched i32/T)] (option/T i64/T)
+(fn search [(v T) (p Pattern) (block byte-array/T) (start i64/T) (matched i32/T)] (option/T i64/T)
   (let n (block-length v start)
     (do
       (copy v start block 0 n)
@@ -156,14 +156,14 @@
               (let at (if (= k 0) (try/option (candidate v (get p bytes) next)) next)
                 (search v p block at k)))))))))
 
-(fn/private pages [(v T) (needle byte-array/T) (start i64/T)] (option/T i64/T)
+(fn pages [(v T) (needle byte-array/T) (start i64/T)] (option/T i64/T)
   (let p (new Pattern needle (array/repeat 0 (byte-array/length needle)))
     (do
       (prepare p 1 0)
       (search v p (byte-array/create (block-length v start)) start 0))))
 
 ; Inspect short candidates directly until two are close enough to warrant a block scan.
-(fn/private probe [(v T) (needle byte-array/T) (temp byte-array/T) (start i64/T)] (option/T i64/T)
+(fn probe [(v T) (needle byte-array/T) (temp byte-array/T) (start i64/T)] (option/T i64/T)
   (do
     (copy v start temp 0 (byte-array/length needle))
     (if (equal/same temp needle) (variant _ Some start)
@@ -176,7 +176,7 @@
 ; Returns zero for an empty needle and `None` if no match exists.
 ; Uses a prefix table proportional to the needle for long or frequent candidates.
 ; Copies at most 64 KiB at a time.
-(fn find [(v T) (needle byte-array/T)] (option/T i64/T)
+(export/fn find [(v T) (needle byte-array/T)] (option/T i64/T)
   (let n (byte-array/length needle)
     (match n
       (0 (variant _ Some (i64/from-i32 0)))

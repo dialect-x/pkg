@@ -7,7 +7,7 @@
 (import std/text)
 (import std/utf8)
 
-(fn/private report [(label text/T)] unit/T
+(fn report [(label text/T)] unit/T
   (let/* [
     (out (mm/stderr--get-stderr))
     (bytes (match (utf8/encode (text/format label "\n")) ((Ok bytes) bytes) (_ (trap))))]
@@ -18,15 +18,15 @@
         (_ ()))
       (t/drop--output-stream out))))
 
-(fn/private check [(label text/T) (holds bool/T)] unit/T
+(fn check [(label text/T) (holds bool/T)] unit/T
   (if holds () (do (report label) (trap))))
 
-(fn/private (must A) [(answer (result/T A t/record--system-error))] A
+(fn (must A) [(answer (result/T A t/record--system-error))] A
   (match answer
     ((Ok value) value)
     ((Err e) (do (report (text/format (get e name) " " (get e message))) (trap)))))
 
-(fn/private (fails A) [(answer (result/T A t/record--system-error)) (name text/T)] unit/T
+(fn (fails A) [(answer (result/T A t/record--system-error)) (name text/T)] unit/T
   (match answer
     ((Err e)
       (do
@@ -35,7 +35,7 @@
         (check "Missing diagnostic" (> (text/code-unit-length (get e message)) 0))))
     (_ (do (report (text/format "Missing system error " name)) (trap)))))
 
-(fn/private overlap [(r t/resource--region)] unit/T
+(fn overlap [(r t/resource--region)] unit/T
   (do
     (must (mm/mapping--region--write r (i64/from-i32 0) (byte-array/literal 1 2 3 4 5 6 7 8)))
     (must (mm/mapping--region--copy-within r (i64/from-i32 2) (i64/from-i32 0) (i64/from-i32 4)))
@@ -48,7 +48,7 @@
     (check "same" (equal/same (byte-array/literal 1 2 3 4 3 4 7 8)
       (must (mm/mapping--region--read r (i64/from-i32 0) 8))))))
 
-(fn/private ranges [(r t/resource--region) (page i64/T)] unit/T
+(fn ranges [(r t/resource--region) (page i64/T)] unit/T
   (let/* [
     (zero (i64/from-i32 0))
     (one (i64/from-i32 1))
@@ -93,7 +93,7 @@
         (check "One bit per page" (and (= (byte-array/length bits) 2)
           (<= (byte-array/get bits 0) 1) (<= (byte-array/get bits 1) 1)))))))
 
-(fn/private split [(r t/resource--region) (page i64/T)] unit/T
+(fn split [(r t/resource--region) (page i64/T)] unit/T
   (let/* [
     (zero (i64/from-i32 0))
     (last (i64/- page (i64/from-i32 1)))
@@ -132,7 +132,7 @@
       (check "Independent suffix" (equal/same (must (mm/mapping--region--read tail zero 3)) (byte-array/literal 42 255 0)))
       (t/drop--region tail))))
 
-(fn/private locking [(page i64/T)] unit/T
+(fn locking [(page i64/T)] unit/T
   (let/* [
     (one (i64/from-i32 1))
     (size (i64/+ page one))
@@ -155,7 +155,7 @@
         (equal/same (byte-array/literal 42) (must (mm/mapping--region--read r page 1))))
       (t/drop--region r))))
 
-(fn/private anonymous [(page i64/T)] unit/T
+(fn anonymous [(page i64/T)] unit/T
   (let/* [
     (size (i64/+ page (i64/from-i32 3)))
     (r (must (mm/mapping--anonymous size (variant _ case-shared) (variant _ case-read-write))))]
@@ -165,7 +165,7 @@
       (ranges r page)
       (split r page))))
 
-(fn/private shared [(path text/T) (page i64/T)] unit/T
+(fn shared [(path text/T) (page i64/T)] unit/T
   (let/* [
     (zero (i64/from-i32 0))
     (one (i64/from-i32 1))
@@ -201,7 +201,7 @@
           (t/drop--region writer)
           (t/drop--region reader))))))
 
-(fn/private private-copy [(path text/T) (page i64/T)] unit/T
+(fn private-copy [(path text/T) (page i64/T)] unit/T
   (let/* [
     (zero (i64/from-i32 0))
     (n (i64/from-i32 5))
@@ -222,7 +222,7 @@
         (must (mm/mapping--region--read ro zero 5))))
       (t/drop--region ro))))
 
-(fn/private sparse [(path text/T)] unit/T
+(fn sparse [(path text/T)] unit/T
   (let/* [
     (zero (i64/from-i32 0))
     (four (i64/from-i32 4))
@@ -248,7 +248,7 @@
       (t/drop--region tail)
       (t/drop--region all))))
 
-(fn/private patterns [(r t/resource--region)] unit/T
+(fn patterns [(r t/resource--region)] unit/T
   (let/* [
     (zero (i64/from-i32 0))
     (one (i64/from-i32 1))]
@@ -268,7 +268,7 @@
       (check "Missing sequence"
         (option/is-none (must (mm/mapping--region--find r zero (i64/from-i32 8) (byte-array/literal 9 0))))))))
 
-(fn/private repeated-prefix [(r t/resource--region)] unit/T
+(fn repeated-prefix [(r t/resource--region)] unit/T
   (let/* [
     (zero (i64/from-i32 0))
     (size (i64/from-i32 8))]
@@ -279,7 +279,7 @@
       (check "Repeated prefix without match"
         (option/is-none (must (mm/mapping--region--find r zero size (byte-array/literal 0 0 0 2 0))))))))
 
-(fn/private bytes [] unit/T
+(fn bytes [] unit/T
   (let r (must (mm/mapping--anonymous (i64/from-i32 8) (variant _ case-private) (variant _ case-read-write)))
     (do
       (overlap r)
@@ -288,7 +288,7 @@
       (t/drop--region r))))
 
 ; Checks the mapped regions through the generated imports.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (let page (mm/mapping--page-size)
     (match (mm/environment--get-arguments)
       ((:array _ "verify" path)

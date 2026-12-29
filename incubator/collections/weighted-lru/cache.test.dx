@@ -96,7 +96,7 @@
       (match (cache/lookup c 3) ((Some 55) true) (_ false))
       (match (cache/lookup c 4) ((Some 44) true) (_ false)))))
 
-(struct/private Key [(file text/T) (offset i32/T)] :derive [equal/Eq])
+(struct Key [(file text/T) (offset i32/T)] :derive [equal/Eq])
 
 (test "eviction drops the entire oldest suffix even when it contains a free entry"
   (let/* [

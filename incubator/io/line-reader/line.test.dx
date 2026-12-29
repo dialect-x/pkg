@@ -6,12 +6,12 @@
 (import std/utf8)
 (import std/vector)
 
-(type/alias Log (vector/T text/T))
+(export/type Log (vector/T text/T))
 
-(fn/private reader [(limit i32/T) (log Log)] (lines/T text/T)
+(fn reader [(limit i32/T) (log Log)] (lines/T text/T)
   (lines/create limit (lambda [s] (do (vector/push log s) (variant _ Ok ())))))
 
-(fn/private (push E) [(r (lines/T E)) (bytes (array/T i32/T))] (result/T unit/T (lines/Error E))
+(fn (push E) [(r (lines/T E)) (bytes (array/T i32/T))] (result/T unit/T (lines/Error E))
   (lines/feed r (byte-array/of-array bytes)))
 
 (test "a scalar split across chunks counts once against the LF-exclusive byte limit"
@@ -69,7 +69,7 @@
       (= (lines/last-size r) 1)
       (= (lines/buffered r) 0))))
 
-(fn/private round-trip [(wire byte-array/T) (cut i32/T)] bool/T
+(fn round-trip [(wire byte-array/T) (cut i32/T)] bool/T
   (let/* [
     (first (match (byte-array/slice wire 0 cut) ((Some bytes) bytes) (_ (return false))))
     (rest (match (byte-array/slice wire cut (byte-array/length wire)) ((Some bytes) bytes) (_ (return false))))

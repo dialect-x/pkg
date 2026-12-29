@@ -2,12 +2,12 @@
 (import std/option)
 (import std/text)
 
-(fn/private matches [(line text/T) (level i32/T) (title text/T)] bool/T
+(fn matches [(line text/T) (level i32/T) (title text/T)] bool/T
   (match (block/heading line)
     ((Some h) (and (= (get h level) level) (text/= (get h title) title)))
     (_ false)))
 
-(fn/private absent [(line text/T)] bool/T
+(fn absent [(line text/T)] bool/T
   (match (block/heading line) ((None) true) (_ false)))
 (test "ATX accepts three leading ASCII spaces and six opening hashes" (matches "   ###### Title" 6 "Title"))
 (test "ATX accepts an opening run at end of line" (matches "###" 3 ""))

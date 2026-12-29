@@ -5,7 +5,7 @@
 (import std/option)
 (import std/text)
 
-(fn/private value [(app host/T) (key i32/T)] text/T
+(fn value [(app host/T) (key i32/T)] text/T
   (match (array/find (host/nodes app) (lambda [n] (= (get n key) key)))
     ((Some node) (get (get node info) text)) (_ (trap))))
 

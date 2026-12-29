@@ -11,16 +11,16 @@
 (import std/text)
 
 ; Describes the input expected by a command.
-(struct Hint [(hint text/T)] :derive [equal/Eq json/Encode json/Decode])
+(export/struct Hint [(hint text/T)] :derive [equal/Eq json/Encode json/Decode])
 
 ; Describes an available command.
-(struct Command
+(export/struct Command
   [(name text/T)
     (description text/T)
     (input (option/T Hint) :optional)]
   :derive [equal/Eq json/Encode])
 
-(fn/private command [(v json/T)] (result/T Command json/DecodeError)
+(fn command [(v json/T)] (result/T Command json/DecodeError)
   (variant _ Ok (new Command
     (try/result (json/decode-field v "name" json/decode-text))
     (try/result (json/decode-field v "description" json/decode-text))
@@ -31,12 +31,12 @@
 (impl json/Decode Command (decode command))
 
 ; Carries the complete menu after routing by sessionUpdate.
-(struct Update
+(export/struct Update
   [(sessionUpdate text/T)
     (availableCommands (array/T Command))]
   :derive [json/Encode json/Decode])
 
 ; Advertises commands in caller order.
 ; An empty list clears the menu.
-(fn notify [(session text/T) (items (array/T Command))] jsonrpc/Request
+(export/fn notify [(session text/T) (items (array/T Command))] jsonrpc/Request
   (turn/update session (new Update "available_commands_update" items)))

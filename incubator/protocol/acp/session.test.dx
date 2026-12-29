@@ -5,11 +5,11 @@
 (import std/array)
 (import std/text)
 
-(struct/private Location
+(struct Location
   [(sessionId text/T) (cwd text/T)]
   :derive [json/Encode])
 
-(fn/private params [(r rpc/Request)] json/T
+(fn params [(r rpc/Request)] json/T
   (match (get r params)
     ((Some (Named fields)) (variant _ Object fields))
     (_ (variant _ Null))))
@@ -69,11 +69,11 @@
       (match ((json/decode s/Open) value) ((Err _) true) (_ false))
       (match ((json/decode s/Load) value) ((Err _) true) (_ false)))))
 
-(struct/private Input
+(struct Input
   [(sessionId text/T) (cwd text/T) (mcpServers json/T)]
   :derive [json/Encode])
 
-(fn/private rejects [(servers json/T)] bool/T
+(fn rejects [(servers json/T)] bool/T
   (let value (json/of (new Input "s" "/work" servers))
     (and
       (match ((json/decode s/Open) value) ((Err _) true) (_ false))
@@ -91,7 +91,7 @@
       ((Some (Array (:array))) true)
       (_ false))))
 
-(struct/private Extended
+(struct Extended
   [(sessionId text/T) (cwd text/T) (mcpServers (array/T json/T)) (extra bool/T)]
   :derive [json/Encode])
 

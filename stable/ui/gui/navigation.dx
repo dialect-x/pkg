@@ -10,14 +10,14 @@
 (import std/option)
 
 ; Proposes one action in a snapshot of the active controls.
-(enum Intent (Ignore) (Focus i32/T) (Send i32/T v/Event))
+(export/enum Intent (Ignore) (Focus i32/T) (Send i32/T v/Event))
 
 ; Requests a focus change within the active scope.
 ; Changed requires a repaint.
-(enum Result (Ignored) (Focus i32/T) (Changed))
+(export/enum Result (Ignored) (Focus i32/T) (Changed))
 
 ; File actions require a direct gesture on the toolkit's own control.
-(fn/private available [(node v/Node)] bool/T
+(fn available [(node v/Node)] bool/T
   (let/* [
     (box (get node clip))
     (info (get node info))]
@@ -27,35 +27,35 @@
         ((Slider) true) ((Scene) true) ((Tabs) true) ((Separator) true) ((Grid) true)
         (_ false)))))
 
-(fn/private captured [(node v/Node)] bool/T
+(fn captured [(node v/Node)] bool/T
   (match (get (get node info) scale)
     ((Some data) (>= (get data owner) 0))
     (_ (match (get (get node info) canvas) ((Some grid) (>= (get grid owner) 0)) (_ false)))))
 
-(fn/private browse [(key c/Key)] lb/Event
+(fn browse [(key c/Key)] lb/Event
   (match key
     ((Up) (variant _ Up)) ((Down) (variant _ Down))
     ((Left) (variant _ PageUp)) ((Right) (variant _ PageDown))
     ((First) (variant _ Home)) ((Last) (variant _ End))
     (_ (variant _ Open))))
 
-(fn/private adjust [(key c/Key) (split bool/T)] d/Event
+(fn adjust [(key c/Key) (split bool/T)] d/Event
   (match key
     ((Left) (variant _ Backward)) ((Right) (variant _ Forward))
     ((Up) (if split (variant _ Backward) (variant _ PageUp)))
     ((Down) (if split (variant _ Forward) (variant _ PageDown)))
     ((First) (variant _ First)) (_ (variant _ Last))))
 
-(fn/private backward [(key c/Key)] bool/T
+(fn backward [(key c/Key)] bool/T
   (match key ((Up) true) ((Left) true) ((Previous) true) (_ false)))
 
-(fn/private horizontal [(key c/Key)] bool/T
+(fn horizontal [(key c/Key)] bool/T
   (match key ((Left) true) ((Right) true) (_ false)))
 
-(fn/private edge [(key c/Key)] bool/T
+(fn edge [(key c/Key)] bool/T
   (match key ((First) true) ((Last) true) (_ false)))
 
-(fn/private confirm [(node v/Node)] Intent
+(fn confirm [(node v/Node)] Intent
   (let key (get node key)
     (match (get (get node info) role)
       ((Field) (variant Intent Send key (variant _ Submit)))
@@ -66,7 +66,7 @@
       ((Scene) (variant Intent Send key (variant _ Activate)))
       (_ (variant _ Ignore)))))
 
-(fn/private dismiss [(dialog (option/T v/Window)) (nodes (array/T v/Node)) (focus i32/T)] Intent
+(fn dismiss [(dialog (option/T v/Window)) (nodes (array/T v/Node)) (focus i32/T)] Intent
   (match (array/find nodes (lambda [n] (= (get n key) focus)))
     ((Some n) :when (match (get (get n info) role) ((Field) true) ((Editor) true) (_ false))
       (variant Intent Send focus (variant _ Escape)))
@@ -74,7 +74,7 @@
       ((Some w) (variant Intent Send (get w dismiss) (variant _ Invoke "Escape")))
       (_ (variant _ Ignore))))))
 
-(fn/private move [(nodes (array/T v/Node)) (at i32/T) (key c/Key)] Intent
+(fn move [(nodes (array/T v/Node)) (at i32/T) (key c/Key)] Intent
   (let/* [
     (node (array/get nodes at))
     (target (get node key))
@@ -107,7 +107,7 @@
 ; Use -1 for no focus.
 ; Back dismisses only a field or the current modal.
 ; Losing a target never turns a pending confirmation into activation of its replacement.
-(fn route [(nodes (array/T v/Node)) (dialog (option/T v/Window)) (focus i32/T) (button c/Key)]
+(export/fn route [(nodes (array/T v/Node)) (dialog (option/T v/Window)) (focus i32/T) (button c/Key)]
   Intent :effects []
   (match button
     ((Idle) (variant _ Ignore))
@@ -126,7 +126,7 @@
 
 ; Resolves and dispatches input synchronously.
 ; Hosts handle only explicit focus requests.
-(fn handle [(app host/T) (focus i32/T) (button c/Key)] Result
+(export/fn handle [(app host/T) (focus i32/T) (button c/Key)] Result
   (match (route (host/nodes app) (host/dialog app) focus button)
     ((Ignore) (variant Result Ignored))
     ((Focus key) (variant Result Focus key))

@@ -4,7 +4,7 @@
 (import std/text)
 
 ; Returns the first code-unit offset after a run of the given character.
-(fn run-end [(line text/T) (i i32/T) (c i32/T)] i32/T
+(export/fn run-end [(line text/T) (i i32/T) (c i32/T)] i32/T
   (if (and (< i (text/code-unit-length line)) (= (text/code-unit-at line i) c))
     (run-end line (+ i 1) c)
     i))

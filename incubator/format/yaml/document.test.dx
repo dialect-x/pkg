@@ -7,13 +7,13 @@
 (import std/text)
 (import std/u16-array :as units)
 
-(fn/private item [(docs (iter/T (result/T json/T config/Error))) (expected text/T)] bool/T
+(fn item [(docs (iter/T (result/T json/T config/Error))) (expected text/T)] bool/T
   (match (iter/next docs)
     ((Some (Ok value))
       (match (json/write value) ((Ok actual) (text/= actual expected)) (_ false)))
     (_ false)))
 
-(fn/private done [(docs (iter/T (result/T json/T config/Error)))] bool/T
+(fn done [(docs (iter/T (result/T json/T config/Error)))] bool/T
   (and (option/is-none (iter/next docs)) (option/is-none (iter/next docs))))
 
 (test "a stream can be empty while a single empty document reads as null"

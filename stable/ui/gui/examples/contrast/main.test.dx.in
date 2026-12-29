@@ -4,7 +4,7 @@
 (import std/array)
 (import std/text)
 
-(fn/private info [(app host/T) (key i32/T)] v/Info
+(fn info [(app host/T) (key i32/T)] v/Info
   (match (array/find (host/nodes app) (lambda [n] (= (get n key) key)))
     ((Some n) (get n info)) (_ (trap))))
 

@@ -4,21 +4,21 @@
 (import std/byte-array)
 
 ; Dispatches an operation and its three integer arguments on the host connection.
-(import/fn request "dx_sqlite_v1" "request" [i32/T i32/T i32/T i32/T] i32/T)
+(export/import/fn request "dx_sqlite_v1" "request" [i32/T i32/T i32/T i32/T] i32/T)
 
 ; Holds input at offset zero and returned values after two little-endian words.
-(memory scratch 1)
+(export/memory scratch 1)
 
 ; Lets the adapter find the current buffer after memory growth.
 (export "dx_sqlite_memory" (memory scratch))
 
 ; Ensures the scratch buffer can hold a nonnegative byte count.
-(fn reserve [(size i32/T)] bool/T
+(export/fn reserve [(size i32/T)] bool/T
   (let pages (if (= size 0) 0 (+ 1 (i32/>>> (- size 1) 16)))
     (let extra (- pages (memory/size scratch))
       (or (<= extra 0) (!= (memory/grow scratch extra) -1)))))
 
-(fn/private write [(bytes byte-array/T) (n i32/T)] unit/T
+(fn write [(bytes byte-array/T) (n i32/T)] unit/T
   (if (< n 4)
     (if (= n 0) ()
       (let at (- n 1)
@@ -32,11 +32,11 @@
         (write bytes at)))))
 
 ; Copies a SQL string or bound value into the scratch buffer.
-(fn stage [(bytes byte-array/T)] bool/T
+(export/fn stage [(bytes byte-array/T)] bool/T
   (let n (byte-array/length bytes)
     (and (reserve n) (do (write bytes n) true))))
 
-(fn/private copy [(out byte-array/T) (n i32/T)] byte-array/T
+(fn copy [(out byte-array/T) (n i32/T)] byte-array/T
   (if (< n 4)
     (if (= n 0) out
       (let at (- n 1)
@@ -50,21 +50,21 @@
         (copy out at)))))
 
 ; Takes a snapshot of the current text, blob or error message.
-(fn bytes [] byte-array/T
+(export/fn bytes [] byte-array/T
   (let n (memory/load-i32 scratch 4)
     (copy (byte-array/create n) n)))
 
 ; Compiles the staged SQL and leaves the parameter count at offset zero.
-(fn prepare [(length i32/T)] i32/T (request 0 length 0 0))
+(export/fn prepare [(length i32/T)] i32/T (request 0 length 0 0))
 
 ; Binds one value to the given one-based parameter slot.
-(fn bind [(slot i32/T) (kind i32/T) (size i32/T)] i32/T (request 1 slot kind size))
+(export/fn bind [(slot i32/T) (kind i32/T) (size i32/T)] i32/T (request 1 slot kind size))
 
 ; Advances the statement and leaves the column count at offset zero.
-(fn step [] i32/T (request 2 0 0 0))
+(export/fn step [] i32/T (request 2 0 0 0))
 
 ; Fetches a name or value, retrying once after a negative required capacity.
-(fn read [(index i32/T) (name bool/T)] i32/T
+(export/fn read [(index i32/T) (name bool/T)] i32/T
   (let/* [
     (flag (if name 1 0))
     (code (request 3 index flag 0))]
@@ -72,7 +72,7 @@
       (if (reserve (- 0 code)) (request 3 index flag 0) -1))))
 
 ; Releases the active statement.
-(fn finish [] i32/T (request 4 0 0 0))
+(export/fn finish [] i32/T (request 4 0 0 0))
 
 ; Discards result rows and resets the statement and its bindings after success.
-(fn execute [] i32/T (request 5 0 0 0))
+(export/fn execute [] i32/T (request 5 0 0 0))

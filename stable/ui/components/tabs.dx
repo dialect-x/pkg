@@ -4,20 +4,20 @@
 (import std/text)
 
 ; Identifies a tab within its strip independently of the page's control keys.
-(struct Item [(key i32/T) (label text/T) (disabled bool/T :default false)])
+(export/struct Item [(key i32/T) (label text/T) (disabled bool/T :default false)])
 
 ; Includes only the selected tab in the host tab sequence.
-(struct View [(items (array/T Item)) (selected i32/T)])
+(export/struct View [(items (array/T Item)) (selected i32/T)])
 
 ; Describes tab input.
 ; Horizontal tabs activate immediately on keyboard movement.
-(enum Event (Pick i32/T) (First) (Last) (Previous) (Next))
+(export/enum Event (Pick i32/T) (First) (Last) (Previous) (Next))
 
-(fn/private enabled [(data View)] (array/T Item)
+(fn enabled [(data View)] (array/T Item)
   (array/filter (get data items) (lambda [item] (! (get item disabled)))))
 
 ; Rejects an unavailable selection, blank labels and ambiguous identities.
-(fn valid [(data View)] bool/T :effects []
+(export/fn valid [(data View)] bool/T :effects []
   (let seen ((set/create i32/T))
     (and (array/all (get data items) (lambda [item]
       (and (>= (get item key) 0) (! (text/= (text/trim (get item label)) ""))
@@ -25,7 +25,7 @@
       (array/any (enabled data) (lambda [item] (= (get item key) (get data selected)))))))
 
 ; Resolves against the visible strip so retired clicks cannot reopen a closed page.
-(fn respond [(data View) (event Event)] (option/T i32/T) :effects []
+(export/fn respond [(data View) (event Event)] (option/T i32/T) :effects []
   (let/* [
     (items (enabled data))
     (n (array/length items))

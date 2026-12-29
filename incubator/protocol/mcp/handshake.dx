@@ -6,19 +6,19 @@
 (import std/text)
 
 ; Identifies a client or server by its implementation name and version.
-(struct Info [(name text/T) (version text/T)] :derive [json/Encode json/Decode])
+(export/struct Info [(name text/T) (version text/T)] :derive [json/Encode json/Decode])
 
 ; Preserves unknown capability values in an object with distinct keys.
-(type/alias Capabilities (map/T text/T json/T))
+(export/type Capabilities (map/T text/T json/T))
 
 ; Describes initialize parameters with a caller-selected capability object.
 ; Use Capabilities to accept extensions or a record to check known fields.
-(struct (Initialize C)
+(export/struct (Initialize C)
   [(protocolVersion text/T) (capabilities C) (clientInfo Info)]
   :derive [json/Encode json/Decode])
 
 ; Describes the required fields in an initialize result.
 ; The server may choose a different revision from the one requested.
-(struct (InitializeResult C)
+(export/struct (InitializeResult C)
   [(protocolVersion text/T) (capabilities C) (serverInfo Info)]
   :derive [json/Encode json/Decode])

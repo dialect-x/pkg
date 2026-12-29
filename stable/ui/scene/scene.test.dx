@@ -3,7 +3,7 @@
 (import std/array)
 (import std/option)
 
-(fn/private sample [(_w i32/T) (_h i32/T)] (array/T s/Rect) :effects []
+(fn sample [(_w i32/T) (_h i32/T)] (array/T s/Rect) :effects []
   (array/literal _
     (s/rect 30 -10 -10 70 40 0xabcdef)
     (s/rect 20 10 5 100 8 0x102030 :alpha 200)

@@ -2,7 +2,7 @@
 (import std/bool)
 (import std/result)
 
-(fn/private value [(i i32/T)] i32/T
+(fn value [(i i32/T)] i32/T
   (match (i32/& i 7)
     (0 -2147483648)
     (1 -7)
@@ -13,11 +13,11 @@
     (6 2147483646)
     (_ 2147483647)))
 
-(fn/private inside [(origin i32/T) (extent i32/T) (coordinate i32/T)] bool/T
+(fn inside [(origin i32/T) (extent i32/T) (coordinate i32/T)] bool/T
   (let delta (i64/- (i64/from-i32 coordinate) (i64/from-i32 origin))
     (and (i64/>= delta (i64/from-i32 0)) (i64/< delta (i64/from-i32 extent)))))
 
-(fn/private cases [(i i32/T)] bool/T
+(fn cases [(i i32/T)] bool/T
   (if (= i 262144) true
     (let/* [
       (left (value i))
@@ -31,5 +31,5 @@
       (if (bool/= actual expected) (cases (+ i 1)) false))))
 
 ; Checks every combination of eight boundary values for the six parameters.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (if (cases 0) (variant _ Ok ()) (raise ())))

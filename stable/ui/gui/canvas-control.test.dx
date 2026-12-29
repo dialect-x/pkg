@@ -5,21 +5,21 @@
 (import std/array)
 (import std/option)
 
-(enum Msg (Select i32/T) (Draw c/Change))
-(enum Outer (Child i32/T Msg))
+(export/enum Msg (Select i32/T) (Draw c/Change))
+(export/enum Outer (Child i32/T Msg))
 
-(fn/private board [(info c/Info) (locked bool/T)] (v/T Outer)
+(fn board [(info c/Info) (locked bool/T)] (v/T Outer)
   (v/map (v/scene 7 "Canvas" 19
     (lambda [_ _] (array/literal _ (sc/rect 19 0 0 9 5 0) (sc/rect 41 3 2 5 3 0)))
     (lambda [id] (variant Msg Select id)) :disabled locked
     :editing (new v/Editing {grid info change (lambda [change] (variant Msg Draw change))}))
     (lambda [msg] (variant Outer Child 5 msg))))
 
-(fn/private frame [(owner i32/T) (disabled bool/T :default false)] (v/Frame Outer)
+(fn frame [(owner i32/T) (disabled bool/T :default false)] (v/Frame Outer)
   (match (v/arrange (board (new c/Info 4 3 owner false) disabled) (new l/Rect 82 25 10 6))
     ((Ok f) f) (_ (trap))))
 
-(fn/private draw [(f (v/Frame Outer)) (event c/Event)] (option/T c/Change)
+(fn draw [(f (v/Frame Outer)) (event c/Event)] (option/T c/Change)
   (match (v/dispatch f 7 (variant v/Event Pointer event))
     ((Some (Child 5 (Draw result))) (variant option/T Some result))
     (_ (variant option/T None))))

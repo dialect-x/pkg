@@ -3,7 +3,7 @@
 (import std/result)
 (import std/text)
 
-(fn/private check-options [(i i32/T)] bool/T
+(fn check-options [(i i32/T)] bool/T
   (match (incoming/api--compileoption-get i)
     ((None) (> i 0))
     ((Some name)
@@ -12,7 +12,7 @@
         (check-options (+ i 1))))))
 
 ; SQLite counts prepared statement memory in the current value and reports a zero high-water mark.
-(fn/private check-counters [(db t/resource--connection)] bool/T
+(fn check-counters [(db t/resource--connection)] bool/T
   (let/* [
     (memory (incoming/api--status64 0 0))
     (statements (incoming/api--db-status db 3 0))]
@@ -24,7 +24,7 @@
       (> (get statements item-1) 0)
       (= (get statements item-2) 0))))
 
-(fn/private statement [(db t/resource--connection) (query text/T)] bool/T
+(fn statement [(db t/resource--connection) (query text/T)] bool/T
   (match (incoming/database--prepare-first db query)
     ((Ok (Some first))
       (let valid (match (incoming/database--prepare-first db "CREATE TABLE t(x)")
@@ -63,7 +63,7 @@
         (do (t/drop--stmt first) valid)))
     (_ false)))
 
-(fn/private connections [] bool/T
+(fn connections [] bool/T
   (match (incoming/database--open-memory)
     ((Ok first)
       (let valid (match (incoming/database--open-memory)
@@ -94,7 +94,7 @@
     (_ false)))
 
 ; Checks borrowed SQLite values and distinct connection and statement handles.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (if (and
     (text/starts-with (incoming/api--libversion) "3.")
     (>= (incoming/api--libversion-number) 3000000)

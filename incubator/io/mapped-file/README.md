@@ -62,7 +62,7 @@ It extends shorter files and preserves any remaining bytes.
 (import wit-type :as t)
 (import std/result)
 
-(fn/private store [(r t/resource--region)] (result/T unit/T t/record--system-error)
+(fn store [(r t/resource--region)] (result/T unit/T t/record--system-error)
   (let zero (i64/from-i32 0)
     (do
       (try/result (mm/mapping--region--write r zero (byte-array/literal 1 2 3 4)))

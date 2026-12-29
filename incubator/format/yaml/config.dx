@@ -14,48 +14,48 @@
 
 ; Distinguishes malformed input, indentation errors and unsupported features.
 ; A duplicate reports the decoded key at its second occurrence.
-(enum Kind (Syntax) (Indentation) (DuplicateKey text/T) (Unsupported) (DepthLimit))
+(export/enum Kind (Syntax) (Indentation) (DuplicateKey text/T) (Unsupported) (DepthLimit))
 
 ; Locates a failure by one-based line and UTF-16 column after an optional leading byte order mark.
-(struct Error [(line i32/T) (column i32/T) (kind Kind)])
+(export/struct Error [(line i32/T) (column i32/T) (kind Kind)])
 
-(struct/private Reader [
+(struct Reader [
   (source text/T)
   (mut offset i32/T)
   (mut line i32/T)
   (mut s text/T)
   (mut at i32/T)])
 
-(struct/private Token [(value text/T) (quoted bool/T)])
+(struct Token [(value text/T) (quoted bool/T)])
 
-(fn/private error [(p Reader) (at i32/T) (kind Kind)] Error
+(fn error [(p Reader) (at i32/T) (kind Kind)] Error
   (new Error (get p line) (+ at 1) kind))
 
-(fn/private unit [(s text/T) (i i32/T)] i32/T
+(fn unit [(s text/T) (i i32/T)] i32/T
   (if (< i (text/code-unit-length s)) (text/code-unit-at s i) -1))
 
-(fn/private peek [(p Reader)] i32/T (unit (get p s) (get p at)))
+(fn peek [(p Reader)] i32/T (unit (get p s) (get p at)))
 
-(fn/private space [(c i32/T)] bool/T (or (= c 32) (= c 9)))
+(fn space [(c i32/T)] bool/T (or (= c 32) (= c 9)))
 
-(fn/private spaces [(s text/T) (i i32/T)] i32/T
+(fn spaces [(s text/T) (i i32/T)] i32/T
   (if (space (unit s i)) (spaces s (+ i 1)) i))
 
-(fn/private skip [(p Reader)] unit/T
+(fn skip [(p Reader)] unit/T
   (set p at (spaces (get p s) (get p at))))
 
-(fn/private advance [(p Reader)] unit/T
+(fn advance [(p Reader)] unit/T
   (set p at (spaces (get p s) (+ (get p at) 1))))
 
-(fn/private end [(p Reader)] bool/T
+(fn end [(p Reader)] bool/T
   (or (= (peek p) -1) (= (peek p) 35)))
 
-(fn/private indent [(s text/T) (i i32/T)] i32/T
+(fn indent [(s text/T) (i i32/T)] i32/T
   (if (= (unit s i) 32) (indent s (+ i 1)) i))
 
 ; Stops at a line ending, an invalid unit or the end of the input.
 ; Comments and block scalars use the same character checks.
-(fn/private line-stop [(s text/T) (i i32/T)] i32/T
+(fn line-stop [(s text/T) (i i32/T)] i32/T
   (match (unit s i)
     ((:or 9 133 (:range 32 126) (:range 160 55295) (:range 57344 65533))
       (line-stop s (+ i 1)))
@@ -65,14 +65,14 @@
         (_ i)))
     (_ i)))
 
-(fn/private reader [(source text/T)] Reader
+(fn reader [(source text/T)] Reader
   (new Reader source (if (= (unit source 0) 65279) 1 0) 0 "" 0))
 
-(fn/private more [(p Reader)] bool/T
+(fn more [(p Reader)] bool/T
   (< (get p offset) (text/code-unit-length (get p source))))
 
 ; Loads one physical line and reports whether it had a line break.
-(fn/private read-line [(p Reader) (block bool/T)] (result/T bool/T Error)
+(fn read-line [(p Reader) (block bool/T)] (result/T bool/T Error)
   (let/* [
     (source (get p source))
     (start (get p offset))
@@ -91,35 +91,35 @@
       (set p at (if skip 0 (- left start)))
       (variant _ Ok (> width 0)))))
 
-(fn/private skip-comments [(p Reader)] (result/T unit/T Error)
+(fn skip-comments [(p Reader)] (result/T unit/T Error)
   (if (end p) (next p)
     (if (= (peek p) 9) (raise (error p (get p at) (variant _ Indentation)))
       (variant _ Ok ()))))
 
 ; The reader stops at the first content column or an empty sentinel after the last line.
-(fn/private next [(p Reader)] (result/T unit/T Error)
+(fn next [(p Reader)] (result/T unit/T Error)
   (if (more p) (do (try/result (read-line p false)) (skip-comments p))
     (do (set p s "") (set p at 0) (variant _ Ok ()))))
 
-(fn/private separated [(s text/T) (i i32/T)] bool/T
+(fn separated [(s text/T) (i i32/T)] bool/T
   (let c (unit s i) (or (= c -1) (space c))))
 
-(fn/private marker [(p Reader) (word text/T)] bool/T
+(fn marker [(p Reader) (word text/T)] bool/T
   (and (= (get p at) 0) (text/starts-with (get p s) word) (separated (get p s) 3)))
 
-(fn/private dash [(p Reader)] bool/T
+(fn dash [(p Reader)] bool/T
   (and (= (peek p) 45) (separated (get p s) (+ (get p at) 1))))
 
-(fn/private line-end [(p Reader)] bool/T
+(fn line-end [(p Reader)] bool/T
   (or (= (peek p) -1)
     (and (= (peek p) 35) (> (get p at) 0) (space (unit (get p s) (- (get p at) 1))))))
 
-(fn/private finish [(p Reader)] (result/T unit/T Error)
+(fn finish [(p Reader)] (result/T unit/T Error)
   (if (line-end p) (next p)
     (raise (error p (get p at) (variant _ Syntax)))))
 
 ; Delay line breaks until both neighboring lines or the end of the scalar are known.
-(struct/private Body [
+(struct Body [
   (out text/Builder)
   (fold bool/T)
   (chomp i32/T)
@@ -128,7 +128,7 @@
   (mut pending i32/T)
   (mut ordinary bool/T)])
 
-(fn/private append-line [(body Body) (line text/T)] unit/T
+(fn append-line [(body Body) (line text/T)] unit/T
   (let/* [
     (ordinary (! (space (unit line 0))))
     (breaks (get body pending))
@@ -142,7 +142,7 @@
       (set body pending 0)
       (set body ordinary ordinary))))
 
-(fn/private finish-body [(body Body)] (result/T json/T Error)
+(fn finish-body [(body Body)] (result/T json/T Error)
   (let/* [
     (out (get body out))
     (n (get body pending))
@@ -154,7 +154,7 @@
       (text/append out (text/repeat "\n" count))
       (variant _ Ok (variant _ String (text/of-builder out))))))
 
-(fn/private content [(p Reader) (margin i32/T) (body Body)] (result/T json/T Error)
+(fn content [(p Reader) (margin i32/T) (body Body)] (result/T json/T Error)
   (if (! (more p)) (do (try/result (next p)) (finish-body body))
     (let/* [
       (terminated (try/result (read-line p true)))
@@ -177,11 +177,11 @@
           (if terminated (set body pending (+ (get body pending) 1)) ())
           (content p margin body))))))
 
-(fn/private digit [(c i32/T)] bool/T (and (>= c 49) (<= c 57)))
+(fn digit [(c i32/T)] bool/T (and (>= c 49) (<= c 57)))
 
-(fn/private sign [(c i32/T)] bool/T (or (= c 43) (= c 45)))
+(fn sign [(c i32/T)] bool/T (or (= c 43) (= c 45)))
 
-(fn/private multiline [(p Reader) (margin i32/T)] (result/T json/T Error)
+(fn multiline [(p Reader) (margin i32/T)] (result/T json/T Error)
   (let/* [
     (fold (= (peek p) 62))
     (start (+ (get p at) 1))
@@ -199,7 +199,7 @@
         (raise (error p (get p at) (variant _ Syntax)))))))
 
 ; Complement the error offset so even column one on a continuation has a negative code.
-(fn/private hex-value [(s text/T) (i i32/T) (left i32/T) (value i32/T)] i32/T
+(fn hex-value [(s text/T) (i i32/T) (left i32/T) (value i32/T)] i32/T
   ; At most eight digits fit in a word and a set sign bit is outside the Unicode range.
   (if (= left 0) (if (< value 0) 1114112 value)
     (if (= i (text/code-unit-length s)) (i32/^ i -1)
@@ -212,7 +212,7 @@
 
 ; Accept a JSON surrogate pair only as two adjacent four-digit escapes.
 ; A malformed second escape leaves the first high surrogate unmatched.
-(fn/private escaped-scalar [(s text/T) (slash i32/T) (code i32/T)] i32/T
+(fn escaped-scalar [(s text/T) (slash i32/T) (code i32/T)] i32/T
   (let/* [
     (start (+ slash 2))
     (value (hex-value s start (if (= code 117) 4 8) 0))]
@@ -225,7 +225,7 @@
           (_ (i32/^ slash -1)))
         (i32/^ slash -1)))))
 
-(fn/private escape [(s text/T) (slash i32/T) (code i32/T)] i32/T
+(fn escape [(s text/T) (slash i32/T) (code i32/T)] i32/T
   (match code
     ((:or 9 32 34 47 92) code)
     (48 0) (97 7) (98 8) (116 9) (110 10) (118 11) (102 12) (114 13) (101 27)
@@ -236,7 +236,7 @@
 
 ; A line starting with a hash still belongs to the string.
 ; Count empty lines before folding the break that led to them.
-(fn/private quote-break [(p Reader) (minimum i32/T) (empty i32/T)] (result/T i32/T Error)
+(fn quote-break [(p Reader) (minimum i32/T) (empty i32/T)] (result/T i32/T Error)
   (if (or (< minimum 0) (! (more p)))
     (raise (error p (text/code-unit-length (get p s)) (variant _ Syntax)))
     (do
@@ -248,23 +248,23 @@
       (if (= (peek p) -1) (quote-break p minimum (+ empty 1)) (variant _ Ok empty)))))
 
 ; Exclude only raw trailing whitespace in this run, keeping any earlier escaped spaces.
-(fn/private trim-run [(s text/T) (start i32/T) (stop i32/T)] i32/T
+(fn trim-run [(s text/T) (start i32/T) (stop i32/T)] i32/T
   (if (and (> stop start) (space (text/code-unit-at s (- stop 1))))
     (trim-run s start (- stop 1)) stop))
 
-(fn/private quote-run [(s text/T) (i i32/T) (quote i32/T)] i32/T
+(fn quote-run [(s text/T) (i i32/T) (quote i32/T)] i32/T
   (if (= i (text/code-unit-length s)) i
     (let c (text/code-unit-at s i)
       (if (or (= c quote) (and (= c 92) (= quote 34))) i
         (quote-run s (+ i 1) quote)))))
 
-(fn/private finish-quote [(p Reader) (stop i32/T) (value text/T)] (result/T Token Error)
+(fn finish-quote [(p Reader) (stop i32/T) (value text/T)] (result/T Token Error)
   (do
     (set p at (spaces (get p s) (+ stop 1)))
     (variant _ Ok (new Token value true))))
 
 ; No escape or folded break expands beyond its source spelling.
-(fn/private grow-quote [(p Reader) (out u16-array/T) (size i32/T) (need i32/T)] u16-array/T
+(fn grow-quote [(p Reader) (out u16-array/T) (size i32/T) (need i32/T)] u16-array/T
   (let/* [
     (limit (text/code-unit-length (get p source)))
     (capacity (if (> need (- limit need)) limit (if (< need 8) (if (< limit 16) limit 16) (* need 2))))
@@ -273,7 +273,7 @@
       (u16-array/copy next 0 out 0 size)
       next)))
 
-(fn/private fold-quote [(p Reader) (quote i32/T) (minimum i32/T) (size i32/T) (out u16-array/T) (escaped bool/T)]
+(fn fold-quote [(p Reader) (quote i32/T) (minimum i32/T) (size i32/T) (out u16-array/T) (escaped bool/T)]
   (result/T Token Error)
   (let/* [
     (empty (try/result (quote-break p minimum 0)))
@@ -284,7 +284,7 @@
       (u16-array/fill buffer size (if (> empty 0) 10 32) count)
       (quoted p quote minimum (get p at) need buffer))))
 
-(fn/private quoted [(p Reader) (quote i32/T) (minimum i32/T) (at i32/T) (size i32/T) (out u16-array/T)]
+(fn quoted [(p Reader) (quote i32/T) (minimum i32/T) (at i32/T) (size i32/T) (out u16-array/T)]
   (result/T Token Error)
   (let s (get p s)
     (match (unit s at)
@@ -329,14 +329,14 @@
                 (u16-array/copy buffer size (ref/cast u16-array/T s) at n)
                 (quoted p quote minimum stop need buffer)))))))))
 
-(fn/private delimiter [(c i32/T)] bool/T
+(fn delimiter [(c i32/T)] bool/T
   (match c ((:or 44 91 93 123 125) true) (_ false)))
 
-(fn/private plain-break [(s text/T) (i i32/T) (flow bool/T)] bool/T
+(fn plain-break [(s text/T) (i i32/T) (flow bool/T)] bool/T
   (or (separated s i) (and flow (delimiter (unit s i)))))
 
 ; Stop before a separated comment or key separator and exclude trailing spaces.
-(fn/private plain-end [(s text/T) (i i32/T) (last i32/T) (flow bool/T)] i32/T
+(fn plain-end [(s text/T) (i i32/T) (last i32/T) (flow bool/T)] i32/T
   (let c (unit s i)
     (if (or (= c -1) (and (= c 35) (> i last)) (and flow (delimiter c))
       (and (= c 58) (plain-break s (+ i 1) flow)))
@@ -344,7 +344,7 @@
       (plain-end s (+ i 1) (if (space c) last (+ i 1)) flow))))
 
 ; An implicit key cannot continue onto another line.
-(fn/private word [(p Reader) (flow bool/T) (minimum i32/T :default -1)] (result/T Token Error)
+(fn word [(p Reader) (flow bool/T) (minimum i32/T :default -1)] (result/T Token Error)
   (let/* [
     (s (get p s))
     (at (get p at))
@@ -361,7 +361,7 @@
               (set p at (spaces s stop))
               (variant _ Ok (new Token (text/slice-code-units s at stop) false)))))))))
 
-(fn/private scalar [(token Token)] json/T
+(fn scalar [(token Token)] json/T
   (let s (get token value)
     (if (get token quoted) (variant _ String s)
       (match s
@@ -373,11 +373,11 @@
           (_ (variant _ String s))))))))
 
 ; Check the container limit before descending through either collection syntax.
-(fn/private enter [(p Reader) (at i32/T) (depth i32/T)] (result/T i32/T Error)
+(fn enter [(p Reader) (at i32/T) (depth i32/T)] (result/T i32/T Error)
   (if (>= depth 64) (raise (error p at (variant _ DepthLimit)))
     (variant _ Ok (+ depth 1))))
 
-(fn/private key [(p Reader) (seen (set/T text/T)) (at i32/T) (token Token) (flow bool/T)]
+(fn key [(p Reader) (seen (set/T text/T)) (at i32/T) (token Token) (flow bool/T)]
   (result/T text/T Error)
   (let name (get token value)
     (if (or (!= (peek p) 58)
@@ -389,7 +389,7 @@
 
 ; A continuation belongs to the outer block even inside nested flow collections.
 ; Keep the previous location if the input ends before the next token.
-(fn/private flow-break [(p Reader) (minimum i32/T)] (result/T unit/T Error)
+(fn flow-break [(p Reader) (minimum i32/T)] (result/T unit/T Error)
   (let/* [
     (line (get p line))
     (at (get p at))
@@ -399,7 +399,7 @@
         (if (boundary p) (raise (error p (get p at) (variant _ Syntax)))
           (variant _ Ok ()))))))
 
-(fn/private separator [(p Reader) (minimum i32/T) (close i32/T)] (result/T unit/T Error)
+(fn separator [(p Reader) (minimum i32/T) (close i32/T)] (result/T unit/T Error)
   (match (peek p)
     (44 (do (advance p) (variant _ Ok ())))
     ((:or -1 35) (do (try/result (flow-break p minimum)) (separator p minimum close)))
@@ -407,7 +407,7 @@
       (if (= c close) (variant _ Ok ())
         (raise (error p (get p at) (variant _ Syntax)))))))
 
-(fn/private flow-array [(p Reader) (depth i32/T) (minimum i32/T) (items (vector/T json/T))]
+(fn flow-array [(p Reader) (depth i32/T) (minimum i32/T) (items (vector/T json/T))]
   (result/T json/T Error)
   (match (peek p)
     (93 (do (advance p) (variant _ Ok (variant _ Array (array/of-vector items)))))
@@ -418,7 +418,7 @@
         (try/result (separator p minimum 93))
         (flow-array p depth minimum items))))))
 
-(fn/private flow-map [(p Reader) (depth i32/T) (minimum i32/T)
+(fn flow-map [(p Reader) (depth i32/T) (minimum i32/T)
   (items (vector/T json/Member)) (seen (set/T text/T))]
   (result/T json/T Error)
   (match (peek p)
@@ -435,7 +435,7 @@
           (try/result (separator p minimum 125))
           (flow-map p depth minimum items seen))))))
 
-(fn/private inline [(p Reader) (depth i32/T) (minimum i32/T)] (result/T json/T Error)
+(fn inline [(p Reader) (depth i32/T) (minimum i32/T)] (result/T json/T Error)
   (match (peek p)
     (91
       (let child (try/result (enter p (get p at) depth))
@@ -446,7 +446,7 @@
     ((:or -1 35) (do (try/result (flow-break p minimum)) (inline p depth minimum)))
     (_ (variant _ Ok (scalar (try/result (word p true minimum)))))))
 
-(fn/private line-value [(p Reader) (depth i32/T) (margin i32/T)] (result/T json/T Error)
+(fn line-value [(p Reader) (depth i32/T) (margin i32/T)] (result/T json/T Error)
   (match (peek p)
     ((:or 62 124) (multiline p margin))
     (_ (let/* [
@@ -458,7 +458,7 @@
       (do (try/result (finish p)) (variant _ Ok value))))))
 
 ; A sequence may start in the same column as the key whose value it supplies.
-(fn/private below [(p Reader) (depth i32/T) (margin i32/T) (mapping bool/T)]
+(fn below [(p Reader) (depth i32/T) (margin i32/T) (mapping bool/T)]
   (result/T json/T Error)
   (do
     (try/result (next p))
@@ -466,7 +466,7 @@
       (block-value p depth margin)
       (variant _ Ok (variant _ Null)))))
 
-(fn/private block-array [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/T))]
+(fn block-array [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/T))]
   (result/T json/T Error)
   (do
     (advance p)
@@ -477,10 +477,10 @@
           (block-array p depth margin items)
           (variant _ Ok (variant _ Array (array/of-vector items))))))))
 
-(fn/private boundary [(p Reader)] bool/T
+(fn boundary [(p Reader)] bool/T
   (or (end p) (marker p "...") (marker p "---")))
 
-(fn/private block-map [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/Member))
+(fn block-map [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/Member))
   (seen (set/T text/T)) (token Token)]
   (result/T json/T Error)
   (let/* [
@@ -494,7 +494,7 @@
           (block-map p depth margin items seen next-key))))))
 
 ; Only the first scalar of a block can introduce a mapping.
-(fn/private block-value [(p Reader) (depth i32/T) (parent i32/T)] (result/T json/T Error)
+(fn block-value [(p Reader) (depth i32/T) (parent i32/T)] (result/T json/T Error)
   (let margin (get p at)
     (if (dash p)
       (block-array p (try/result (enter p margin depth)) margin ((vector/create json/T)))
@@ -507,7 +507,7 @@
               ((vector/create json/Member)) ((set/create text/T)) token)
             (do (try/result (finish p)) (variant _ Ok (scalar token)))))))))
 
-(fn/private finish-marker [(p Reader)] (result/T unit/T Error)
+(fn finish-marker [(p Reader)] (result/T unit/T Error)
   (do
     (set p at 3)
     (skip p)
@@ -515,7 +515,7 @@
       (raise (error p (get p at) (variant _ Syntax))))))
 
 ; Leave a start marker for the next document and stop at an explicit end marker.
-(fn/private document [(p Reader)] (result/T json/T Error)
+(fn document [(p Reader)] (result/T json/T Error)
   (let/* [
     (_ (if (marker p "---")
       (do (try/result (finish-marker p)) (try/result (next p))) ()))
@@ -527,7 +527,7 @@
 
 ; Reads a single configuration document with at most 64 nested collections.
 ; Returns null for an empty document and rejects duplicate keys in each mapping.
-(fn read [(source text/T)] (result/T json/T Error)
+(export/fn read [(source text/T)] (result/T json/T Error)
   (let/* [
     (p (reader source))
     (_ (try/result (next p)))
@@ -537,7 +537,7 @@
       (if (end p) (variant _ Ok value)
         (raise (error p (get p at) (if (marker p "---") (variant _ Unsupported) (variant _ Indentation))))))))
 
-(fn/private pull [(p Reader)] (result/T (option/T (pair/T json/T Reader)) Error)
+(fn pull [(p Reader)] (result/T (option/T (pair/T json/T Reader)) Error)
   (do
     (if (end p) (try/result (next p)) ())
     (if (end p) (variant _ Ok (variant _ None))
@@ -548,17 +548,17 @@
 ; Reads successive configuration documents on demand and stops after the first error.
 ; Yields no values for an empty stream and null for an explicit empty document.
 ; Reports positions relative to the start of the stream.
-(fn documents [(source text/T)] (iter/T (result/T json/T Error))
+(export/fn documents [(source text/T)] (iter/T (result/T json/T Error))
   (iter/try-unfold (reader source) pull))
 
 ; Reports a value that cannot be written as a YAML configuration document.
 ; Text and number errors carry a zero-based UTF-16 offset within the offending token.
 ; The key limit counts Unicode scalars in the quoted spelling, including both quotes.
-(enum WriteError (InvalidText i32/T) (InvalidNumber i32/T) (KeyLimit) (DuplicateKey text/T) (DepthLimit))
+(export/enum WriteError (InvalidText i32/T) (InvalidNumber i32/T) (KeyLimit) (DuplicateKey text/T) (DepthLimit))
 
 ; Printable ASCII needs only two exceptions.
 ; Other units stop the run at controls, line separators, surrogates, U+FEFF, U+FFFE or U+FFFF.
-(fn/private unescaped-end [(s text/T) (i i32/T)] i32/T
+(fn unescaped-end [(s text/T) (i i32/T)] i32/T
   (if (= i (text/code-unit-length s)) i
     (match (text/code-unit-at s i)
       ((:as (:range 32 126) c) (if (or (= c 34) (= c 92)) i (unescaped-end s (+ i 1))))
@@ -567,16 +567,16 @@
       (_ i))))
 
 ; Returns the short escape letter or zero for a six-character Unicode escape.
-(fn/private short-code [(c i32/T)] i32/T
+(fn short-code [(c i32/T)] i32/T
   (match c
     ((:or 34 92) c)
     (8 98) (9 116) (10 110) (12 102) (13 114)
     (_ 0)))
 
-(fn/private hex-char [(c i32/T)] i32/T
+(fn hex-char [(c i32/T)] i32/T
   (text/code-unit-at "0123456789abcdef" (i32/& c 15)))
 
-(fn/private put-escape [(buf u16-array/T) (at i32/T) (c i32/T)] i32/T
+(fn put-escape [(buf u16-array/T) (at i32/T) (c i32/T)] i32/T
   (let code (short-code c)
     (do
       (u16-array/set buf at 92)
@@ -591,7 +591,7 @@
         (do (u16-array/set buf (+ at 1) code) (+ at 2))))))
 
 ; Copies complete runs, including all surrogate pairs validated during sizing.
-(fn/private fill-quoted [(buf u16-array/T) (dest i32/T) (s text/T) (start i32/T) (at i32/T)] unit/T
+(fn fill-quoted [(buf u16-array/T) (dest i32/T) (s text/T) (start i32/T) (at i32/T)] unit/T
   (if (i32/less-unsigned (- (unit s at) 55296) 1024)
     (fill-quoted buf dest s start (unescaped-end s (+ at 2)))
     (let n (- at start)
@@ -601,12 +601,12 @@
           (let next (put-escape buf (+ dest n) (text/code-unit-at s at))
             (fill-quoted buf next s (+ at 1) (unescaped-end s (+ at 1)))))))))
 
-(fn/private too-wide [(key bool/T) (width i32/T)] bool/T
+(fn too-wide [(key bool/T) (width i32/T)] bool/T
   (and key (> width 1024)))
 
 ; Counts each surrogate pair as one scalar in a key and leaves it intact in the output.
 ; The size includes both quotes and grows by at most five units per escape.
-(fn/private quoted-size [(s text/T) (key bool/T) (at i32/T) (size i32/T) (pairs i32/T)] (result/T i32/T WriteError)
+(fn quoted-size [(s text/T) (key bool/T) (at i32/T) (size i32/T) (pairs i32/T)] (result/T i32/T WriteError)
   (if (< size 0) (trap)
     (match (unit s at)
       (-1 (if (too-wide key (- size pairs)) (raise (variant WriteError KeyLimit)) (variant _ Ok size)))
@@ -618,7 +618,7 @@
           (quoted-size s key (unescaped-end s (+ at 1)) (+ size extra) pairs))))))
 
 ; The builder can keep the original string when no escape expands it.
-(fn/private write-quoted [(out text/Builder) (s text/T) (key bool/T)] (result/T unit/T WriteError)
+(fn write-quoted [(out text/Builder) (s text/T) (key bool/T)] (result/T unit/T WriteError)
   (let/* [
     (n (text/code-unit-length s))
     (first (unescaped-end s 0))
@@ -634,7 +634,7 @@
             (text/append out (ref/cast text/T buf)))))
       (variant _ Ok ()))))
 
-(fn/private number-token [(s text/T)] (result/T text/T WriteError)
+(fn number-token [(s text/T)] (result/T text/T WriteError)
   (match (json/read-number s)
     ((Ok n) :when (= (text/code-unit-length n) (text/code-unit-length s)) (variant _ Ok s))
     ; Report the exact token boundary even when the reader would skip whitespace.
@@ -643,7 +643,7 @@
         ((Ok token) (get token second))
         ((Err at) at)))))))
 
-(fn/private line [(out text/Builder) (depth i32/T) (s text/T) (quoted bool/T :default false)]
+(fn line [(out text/Builder) (depth i32/T) (s text/T) (quoted bool/T :default false)]
   (result/T unit/T WriteError)
   (do
     (if (> depth 0) (text/append out " ") ())
@@ -651,12 +651,12 @@
     (text/append out "\n")
     (variant _ Ok ())))
 
-(fn/private margin [(out text/Builder) (depth i32/T)] text/T
+(fn margin [(out text/Builder) (depth i32/T)] text/T
   (do
     (if (> depth 0) (text/append out "\n") ())
     (text/repeat "  " depth)))
 
-(fn/private emit [(out text/Builder) (value json/T) (depth i32/T)] (result/T unit/T WriteError)
+(fn emit [(out text/Builder) (value json/T) (depth i32/T)] (result/T unit/T WriteError)
   (match value
     ((:or (Array _) (Object _)) :when (>= depth 64) (raise (variant WriteError DepthLimit)))
     ((Array (:array)) (line out depth "[]"))
@@ -688,7 +688,7 @@
 ; Writes one block-style configuration document with a final line feed.
 ; Preserves member order and JSON number tokens and quotes all keys and string values.
 ; Rejects duplicate keys, keys longer than 1024 characters after quoting and more than 64 nested collections.
-(fn (write (Item json/Encode)) [(item Item)] (result/T text/T WriteError)
+(export/fn (write (Item json/Encode)) [(item Item)] (result/T text/T WriteError)
   (let out (text/builder)
     (do
       (try/result (emit out (json/of item) 0))

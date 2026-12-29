@@ -5,13 +5,13 @@
 (import std/result)
 (import std/text)
 
-(fn/private graph [(functions text/T)] json/T
+(fn graph [(functions text/T)] json/T
   (let s (text/format "{'symbols':[" functions "]}")
     (match (json/read (text/replace s "'" "\""))
       ((Ok value) value)
       (_ (trap)))))
 
-(fn/private function [(name text/T) (output text/T) (params (array/T text/T))] text/T
+(fn function [(name text/T) (output text/T) (params (array/T text/T))] text/T
   (let/* [
     (items (array/map params (lambda [t]
       (let tag (match t
@@ -29,10 +29,10 @@
       "'functionSignature':{'returns':[{'kind':'typeIdentifier','spelling':'" output "'}]"
       (if (= (array/length params) 0) "" (text/format ",'parameters':[" (text/join items ",") "]")) "}}")))
 
-(fn/private generate [(symbols text/T) (selected (array/T text/T))] (result/T text/T text/T)
+(fn generate [(symbols text/T) (selected (array/T text/T))] (result/T text/T text/T)
   (clang/interface (graph symbols) "demo:math/world@1.0.0" "api" selected))
 
-(fn/private rejected [(symbols text/T) (name text/T) (reason text/T)] bool/T
+(fn rejected [(symbols text/T) (name text/T) (reason text/T)] bool/T
   (match (generate symbols (array/literal text/T name))
     ((Err e) (text/contains e reason))
     (_ false)))
@@ -78,7 +78,7 @@
         "%lookup: func(a0: string, a1: s32, a2: list<u8>, a3: u32) -> option<string>;"))
       (_ false))))
 
-(fn/private with-outputs [(ret text/T) (params (array/T text/T)) (slots (array/T i32/T))
+(fn with-outputs [(ret text/T) (params (array/T text/T)) (slots (array/T i32/T))
   (selection text/T :default "read")] (result/T text/T text/T)
   (let outputs ((map/create text/T (array/T i32/T)))
     (do
@@ -145,7 +145,7 @@
         (lambda [t] (rejected (function "count" "int" (array/literal text/T t))
           "count=borrow<row>" "Unsupported C type"))))))
 
-(fn/private tagged [(symbols text/T) (name text/T) (key text/T) (tag text/T)] (result/T text/T text/T)
+(fn tagged [(symbols text/T) (name text/T) (key text/T) (tag text/T)] (result/T text/T text/T)
   (let structs ((map/create text/T text/T))
     (do
       (map/put structs key tag)
@@ -174,7 +174,7 @@
           (result/is-err (tagged (function "count" "int" (array/literal text/T t)) borrow "api_row" "NativeDB"))))
       (result/is-err (tagged (function "count" "int" (array/literal text/T "ReadOnly *")) borrow "api_row" "ReadOnly")))))
 
-(fn/private alias-case [(body text/T)] text/T
+(fn alias-case [(body text/T)] text/T
   (text/format "{'kind':{'identifier':'c.typealias'},'names':{'title':'Handle'},"
     "'declarationFragments':[{'kind':'typeIdentifier','spelling':'" body "',"
     "'preciseIdentifier':'c:@S@NativeDB'}]}"))

@@ -6,8 +6,9 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-Use the current dX release to test the [stable packages](stable) together.
-This collection was checked with [dX v0.25.0](https://github.com/dialect-x/dx/releases/tag/v0.25.0).
+Use the [development compiler for dX v0.26.0](https://github.com/dialect-x/dx) to test the [stable packages](stable) together.
+This revision uses explicit source exports.
+For dX v0.25.0, pin the [last collection with public declarations by default](https://github.com/dialect-x/pkg/tree/f3b429774dcd3c7032facb1450fe12006b34e17983b884de8c4d519e48452fc6).
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.

@@ -1,13 +1,13 @@
 (import fence)
 
-(fn/private plain [(state fence/State)] bool/T
+(fn plain [(state fence/State)] bool/T
   (match state ((Plain) true) (_ false)))
 
-(fn/private opened [(line text/T) (c i32/T) (n i32/T)] bool/T
+(fn opened [(line text/T) (c i32/T) (n i32/T)] bool/T
   (match (fence/advance (variant _ Plain) line)
     ((Code mark size) (and (= c mark) (= n size)))
     (_ false)))
-(fn/private stays-code [(line text/T) (c i32/T) (n i32/T)] bool/T
+(fn stays-code [(line text/T) (c i32/T) (n i32/T)] bool/T
   (match (fence/advance (variant _ Code c n) line)
     ((Code mark size) (and (= c mark) (= n size)))
     (_ false)))

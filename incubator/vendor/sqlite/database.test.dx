@@ -6,7 +6,7 @@
 (import std/iter)
 (import std/option)
 
-(fn/private sample-table [] db/Table
+(fn sample-table [] db/Table
   (new db/Table (array/literal _ "name" "value" "value")
     (array/literal (array/T db/Value)
       (array/literal _ (variant _ Text "first") (variant _ Null) (variant _ Text "other"))
@@ -31,7 +31,7 @@
       (match (db/field (new db/Table (array/literal _ "name") (array/literal _)) 0 "name")
         ((None) true) (_ false)))))
 
-(fn/private sample [(i i32/T)] i32/T (+ 1 (* 13 i)))
+(fn sample [(i i32/T)] i32/T (+ 1 (* 13 i)))
 
 (test "staging preserves byte order and stops before the first unused byte"
   (iter/all (iter/range 0 18) (lambda [n]

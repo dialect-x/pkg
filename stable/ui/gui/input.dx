@@ -4,30 +4,30 @@
 
 ; Tracks focus and pointer identities.
 ; A value of -1 denotes a vacant slot.
-(struct T [(focus i32/T) (capture i32/T) (owner i32/T)])
+(export/struct T [(focus i32/T) (capture i32/T) (owner i32/T)])
 
 ; Carries the updated input state and at most one action on release.
-(struct (Delivery A) [(state T) (message (option/T A))])
+(export/struct (Delivery A) [(state T) (message (option/T A))])
 
 ; Starts with no focus or pointer owner.
-(fn empty [] T :effects [] (new T -1 -1 -1))
+(export/fn empty [] T :effects [] (new T -1 -1 -1))
 
 ; Drops ownership without activating the captured control.
-(fn cancel [(state T)] T :effects [] (with state {capture -1 owner -1}))
+(export/fn cancel [(state T)] T :effects [] (with state {capture -1 owner -1}))
 
 ; Keeps identities while their keys remain mounted.
-(fn (reconcile A) [(state T) (boxes (array/T (layout/Box A)))] T :effects []
+(export/fn (reconcile A) [(state T) (boxes (array/T (layout/Box A)))] T :effects []
   (let next (if (option/is-some (layout/action boxes (get state focus))) state (with state {focus -1}))
     (if (option/is-some (layout/action boxes (get next capture))) next (cancel next))))
 
 ; Grants capture to the first pointer over a control.
-(fn (press A) [(state T) (boxes (array/T (layout/Box A))) (pointer i32/T) (x i32/T) (y i32/T)] T :effects []
+(export/fn (press A) [(state T) (boxes (array/T (layout/Box A))) (pointer i32/T) (x i32/T) (y i32/T)] T :effects []
   (if (or (< pointer 0) (>= (get state owner) 0)) state
     (let key (layout/hit boxes x y)
       (if (< key 0) (empty) (new T key key pointer)))))
 
 ; Releases capture on a matching pointer release, even outside the original control.
-(fn (release A) [(state T) (boxes (array/T (layout/Box A))) (pointer i32/T) (x i32/T) (y i32/T)]
+(export/fn (release A) [(state T) (boxes (array/T (layout/Box A))) (pointer i32/T) (x i32/T) (y i32/T)]
   (Delivery A) :effects []
   (if (or (< pointer 0) (!= pointer (get state owner))) (new Delivery state (variant option/T None))
     (new Delivery (cancel state)
@@ -36,7 +36,7 @@
 
 ; Moves in declaration order.
 ; Return -1 at the boundary so focus may leave the view.
-(fn (traverse A) [(state T) (targets (array/T (layout/Box A))) (backward bool/T)] T :effects []
+(export/fn (traverse A) [(state T) (targets (array/T (layout/Box A))) (backward bool/T)] T :effects []
   (let/* [
     (at (array/find-index targets (lambda [box] (= (get box key) (get state focus)))))
     (next (match at

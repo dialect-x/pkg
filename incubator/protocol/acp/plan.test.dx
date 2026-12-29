@@ -6,16 +6,16 @@
 (import std/option)
 (import std/text)
 
-(struct/private WireEntry [(content text/T) (priority text/T) (status text/T)] :derive [json/Encode json/Decode])
-(struct/private ListUpdate [(sessionUpdate text/T) (entries (array/T WireEntry))] :derive [json/Encode json/Decode])
-(struct/private Named [(sessionUpdate text/T) (plan json/T)] :derive [json/Encode json/Decode])
-(struct/private Items [(type text/T) (planId text/T) (entries (array/T WireEntry))] :derive [json/Encode json/Decode])
-(struct/private Doc [(type text/T) (planId text/T) (content text/T)] :derive [json/Encode json/Decode])
-(struct/private WithPath [(type text/T) (planId text/T) (content text/T) (path json/T)] :derive [json/Encode])
-(struct/private Removal [(sessionUpdate text/T) (planId text/T)] :derive [json/Encode json/Decode])
-(struct/private Unknown [(sessionUpdate text/T) (entries json/T) (_meta json/T)] :derive [json/Encode])
+(struct WireEntry [(content text/T) (priority text/T) (status text/T)] :derive [json/Encode json/Decode])
+(struct ListUpdate [(sessionUpdate text/T) (entries (array/T WireEntry))] :derive [json/Encode json/Decode])
+(struct Named [(sessionUpdate text/T) (plan json/T)] :derive [json/Encode json/Decode])
+(struct Items [(type text/T) (planId text/T) (entries (array/T WireEntry))] :derive [json/Encode json/Decode])
+(struct Doc [(type text/T) (planId text/T) (content text/T)] :derive [json/Encode json/Decode])
+(struct WithPath [(type text/T) (planId text/T) (content text/T) (path json/T)] :derive [json/Encode])
+(struct Removal [(sessionUpdate text/T) (planId text/T)] :derive [json/Encode json/Decode])
+(struct Unknown [(sessionUpdate text/T) (entries json/T) (_meta json/T)] :derive [json/Encode])
 
-(fn/private payload [(req jsonrpc/Request)] json/T
+(fn payload [(req jsonrpc/Request)] json/T
   (match (get req params)
     ((Some (Named fields))
       (let data (variant json/T Object fields)
@@ -25,7 +25,7 @@
           (_ (variant _ Null)))))
     (_ (variant _ Null))))
 
-(fn/private same [(change plan/Change)] bool/T
+(fn same [(change plan/Change)] bool/T
   (match (json/write change)
     ((Ok bytes)
       (match ((json/read-as plan/Change) bytes)
@@ -33,9 +33,9 @@
         (_ false)))
     (_ false)))
 
-(fn/private named [(value json/T)] json/T (json/of (new Named "plan_update" value)))
+(fn named [(value json/T)] json/T (json/of (new Named "plan_update" value)))
 
-(fn/private rejected [(value json/T)] bool/T
+(fn rejected [(value json/T)] bool/T
   (match ((json/decode plan/Change) value) ((Err _) true) (_ false)))
 
 (test "a session checklist preserves order, repeated text and opaque entry strings"

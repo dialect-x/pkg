@@ -50,7 +50,7 @@ The [component contract](wit/lib.wit) offers a single operation to Wasm hosts.
 The [implementation](wasm.dx) constructs a `Box` and delegates to the same `layout/contains` used by dX callers.
 Its six signed arguments are left, top, width, height, x and y.
 
-With dX v0.25.0, wasm-tools and Wasmtime 48, run these commands in this directory.
+With dX v0.26.0, wasm-tools and Wasmtime 48, run these commands in this directory.
 
 ```sh
 dx deps --wit --target provider --check-contract

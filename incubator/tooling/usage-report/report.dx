@@ -14,9 +14,9 @@
 (import std/text)
 
 ; Associates a usage snapshot with its session.
-(struct Entry [(session text/T) (snapshot usage/Snapshot)])
+(export/struct Entry [(session text/T) (snapshot usage/Snapshot)])
 
-(fn/private update [(request jsonrpc/Request)] (result/T (option/T Entry) text/T)
+(fn update [(request jsonrpc/Request)] (result/T (option/T Entry) text/T)
   (let/* [
     (_ (if (jsonrpc/is-notification request) () (raise "session/update must be a notification")))
     (value (match (get request params)
@@ -32,7 +32,7 @@
       (_ (raise "expected a sessionUpdate name")))))
 
 ; Reads one JSON-RPC message and skips other methods, responses and non-usage updates.
-(fn read [(source text/T)] (result/T (option/T Entry) text/T)
+(export/fn read [(source text/T)] (result/T (option/T Entry) text/T)
   (let value (try/result (json/read source) :map-error (lambda [at] (text/format "invalid JSON at " at)))
     (match (json/field value "method")
       ((None)
@@ -50,15 +50,15 @@
             (_ (raise "invalid JSON-RPC request"))))))))
 
 ; Names the five CSV columns in output order.
-(fn header [] csv/Row
+(export/fn header [] csv/Row
   (array/literal _ "session" "used" "size" "amount" "currency"))
 
-(fn/private count [(tokens usage/Count)] text/T
+(fn count [(tokens usage/Count)] text/T
   (match (json/of tokens) ((Number digits) digits) (_ (trap))))
 
 ; Preserves the full unsigned token counts and the exact cost token.
 ; Leaves both cost fields empty when the latest update has no cost.
-(fn fields [(entry Entry)] csv/Row
+(export/fn fields [(entry Entry)] csv/Row
   (let/* [
     (snapshot (get entry snapshot))
     (used (count (get snapshot used)))
@@ -68,15 +68,15 @@
         (array/literal _ (get entry session) used size (get (get cost amount) token) (get cost currency)))
       (_ (array/literal _ (get entry session) used size "" "")))))
 
-(struct/private Cursor [(mut number i64/T)])
+(struct Cursor [(mut number i64/T)])
 
 ; Receives bounded messages and sends CSV records without a trailing newline.
-(struct/opaque Stream [(reader (line/T text/T)) (cursor Cursor) (send (-> text/T unit/T))
+(export/struct/opaque Stream [(reader (line/T text/T)) (cursor Cursor) (send (-> text/T unit/T))
   (latest bool/T) (sessions (map/T text/T Entry))])
 
 ; Starts a report with a byte limit per line excluding LF.
 ; Emits the header immediately unless latest is set, which defers all output to finish.
-(fn create [(send (-> text/T unit/T)) (limit i32/T :default 1048576) (latest bool/T :default false)]
+(export/fn create [(send (-> text/T unit/T)) (limit i32/T :default 1048576) (latest bool/T :default false)]
   (result/T Stream text/T)
   (let/* [
     (_ (if (> limit 0) () (raise "expected a positive line limit")))
@@ -96,7 +96,7 @@
       (if latest () (send (csv/write-row (header))))
       (variant _ Ok (new Stream reader cursor send latest sessions)))))
 
-(fn/private problem [(stream Stream) (error (line/Error text/T))] text/T
+(fn problem [(stream Stream) (error (line/Error text/T))] text/T
   (let why (match error
     ((TooLong) "input exceeds the line byte limit")
     ((InvalidUtf8) "invalid UTF-8")
@@ -106,12 +106,12 @@
     (text/format "line " (get (get stream cursor) number) ": " why)))
 
 ; Accepts any split of UTF-8 bytes and closes the report at the first bad message.
-(fn feed [(stream Stream) (chunk byte-array/T)] (result/T unit/T text/T)
+(export/fn feed [(stream Stream) (chunk byte-array/T)] (result/T unit/T text/T)
   (result/map-error (line/feed (get stream reader) chunk) (lambda [e] (problem stream e))))
 
 ; Accepts a final line without LF and closes the report.
 ; In latest mode emits a header and one row per session sorted by ID.
-(fn finish [(stream Stream)] (result/T unit/T text/T)
+(export/fn finish [(stream Stream)] (result/T unit/T text/T)
   (let send (get stream send)
     (do
       (try/result (line/finish (get stream reader) :allow-final true) :map-error (lambda [e] (problem stream e)))

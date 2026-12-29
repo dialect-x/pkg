@@ -4,25 +4,25 @@
 (import std/array)
 (import std/text)
 
-(struct/private Extra [(type text/T) (marker text/T)] :derive [json/Encode])
+(struct Extra [(type text/T) (marker text/T)] :derive [json/Encode])
 
-(fn/private params [(r rpc/Request)] json/T
+(fn params [(r rpc/Request)] json/T
   (match (get r params)
     ((Some (Named fields)) (variant _ Object fields))
     (_ (variant _ Null))))
 
-(fn/private text-field [(value json/T) (key text/T) (expected text/T)] bool/T
+(fn text-field [(value json/T) (key text/T) (expected text/T)] bool/T
   (match (json/decode-field value key json/decode-text)
     ((Ok actual) (text/= actual expected))
     (_ false)))
 
-(fn/private text-block [(value json/T) (expected text/T)] bool/T
+(fn text-block [(value json/T) (expected text/T)] bool/T
   (and (text-field value "type" "text") (text-field value "text" expected)))
 
-(fn/private notification [(r rpc/Request) (method text/T)] bool/T
+(fn notification [(r rpc/Request) (method text/T)] bool/T
   (and (rpc/is-notification r) (text/= (get r method) method)))
 
-(fn/private role-chunk [(r rpc/Request) (role text/T) (chunk text/T)] bool/T
+(fn role-chunk [(r rpc/Request) (role text/T) (chunk text/T)] bool/T
   (let value (params r)
     (and (notification r "session/update")
       (text-field value "sessionId" "s")
@@ -76,7 +76,7 @@
 (test "user sends a user text chunk without an ID"
   (role-chunk (t/user "s" "user text") "user_message_chunk" "user text"))
 
-(fn/private round-trip [(r rpc/Request) (check (-> rpc/Request bool/T))] bool/T
+(fn round-trip [(r rpc/Request) (check (-> rpc/Request bool/T))] bool/T
   (match (rpc/write-request r)
     ((Ok bytes)
       (match (json/read bytes)
@@ -120,7 +120,7 @@
             (_ false)))
         (_ false)))))
 
-(fn/private ends-as [(reason t/Stop) (expected text/T)] bool/T
+(fn ends-as [(reason t/Stop) (expected text/T)] bool/T
   (let done (json/of (new t/Done reason))
     (and (text-field done "stopReason" expected)
       (match ((json/decode t/Done) done)
@@ -134,9 +134,9 @@
     (ends-as (variant _ MaxTokens) "max_tokens")
     (ends-as (variant _ MaxRequests) "max_turn_requests")))
 
-(struct/private Invalid [(stopReason json/T)] :derive [json/Encode])
+(struct Invalid [(stopReason json/T)] :derive [json/Encode])
 
-(fn/private rejects [(value json/T)] bool/T
+(fn rejects [(value json/T)] bool/T
   (match ((json/decode t/Done) value) ((Err _) true) (_ false)))
 
 (test "unknown, missing and malformed reasons do not complete a turn"

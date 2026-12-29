@@ -9,67 +9,67 @@
 (import std/vector)
 
 ; Records which side of a native call can carry the handles in a value.
-(enum Use (Both) (Input) (Output))
+(export/enum Use (Both) (Input) (Output))
 
 ; Describes a supported argument or return value.
-(enum Type (Unit) (Scalar text/T text/T) (Named text/T Use) (Resource text/T i32/T Use))
+(export/enum Type (Unit) (Scalar text/T text/T) (Named text/T Use) (Resource text/T i32/T Use))
 
 ; Checks whether a resolved type can be passed in the requested direction.
-(fn supports [(item Type) (input bool/T)] bool/T
+(export/fn supports [(item Type) (input bool/T)] bool/T
   (match item
     ((:or (Named _ (Input)) (Resource _ _ (Input))) input)
     ((:or (Named _ (Output)) (Resource _ _ (Output))) (! input))
     (_ true)))
 
 ; Names a field, case or parameter with its resolved type.
-(struct Part [(name text/T) (item Type)])
+(export/struct Part [(name text/T) (item Type)])
 
 ; Identifies the interface and name that own a shared resource.
-(struct Origin [(id text/T) (name text/T)])
+(export/struct Origin [(id text/T) (name text/T)])
 
 ; Describes a value type or resource in dependency order, including anonymous lists, tuples and options.
-(struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))
+(export/struct Definition [(key i32/T) (name text/T) (kind text/T) (parts (array/T Part))
   (origin (option/T Origin))])
 
 ; Keeps the exact linker spelling beside the C callback name and signature.
-(struct Function [(name text/T) (symbol text/T) (params (array/T Part))
+(export/struct Function [(name text/T) (symbol text/T) (params (array/T Part))
   (ok Type) (error Type) (fallible bool/T)])
 
 ; Describes one selected interface from a resolved WIT document.
-(struct Interface [(name text/T) (prefix text/T) (types (array/T Definition))
+(export/struct Interface [(name text/T) (prefix text/T) (types (array/T Definition))
   (resources (array/T Definition)) (functions (array/T Function))])
 
-(enum/private State (Pending) (Visiting) (Defined Type))
+(enum State (Pending) (Visiting) (Defined Type))
 
 ; An owner of -1 denotes the selected interface and other owners index the resolved interfaces.
-(struct/private Index [(types (array/T json/T)) (interfaces (array/T json/T)) (packages (array/T json/T))
+(struct Index [(types (array/T json/T)) (interfaces (array/T json/T)) (packages (array/T json/T))
   (local (map/T i32/T text/T)) (owner i32/T)
   (names (vector/T Definition)) (resources (vector/T Definition)) (states (array/T State))])
 
-(fn/private field [(obj json/T) (key text/T)] json/T
+(fn field [(obj json/T) (key text/T)] json/T
   (option/value-or (json/field obj key) (variant _ Null)))
 
-(fn/private items [(obj json/T) (key text/T)] (result/T (array/T json/T) text/T)
+(fn items [(obj json/T) (key text/T)] (result/T (array/T json/T) text/T)
   (match (field obj key)
     ((Array xs) (variant _ Ok xs))
     (_ (raise (text/format "Expected array " key)))))
 
-(fn/private entries [(obj json/T) (key text/T)] (result/T (array/T json/Member) text/T)
+(fn entries [(obj json/T) (key text/T)] (result/T (array/T json/Member) text/T)
   (match (field obj key)
     ((Object xs) (variant _ Ok xs))
     (_ (raise (text/format "Expected object " key)))))
 
-(fn/private number [(v json/T)] (result/T i32/T text/T)
+(fn number [(v json/T)] (result/T i32/T text/T)
   (match (json/decode-i32 v)
     ((Ok i) (if (>= i 0) (variant _ Ok i) (raise "Negative WIT index")))
     (_ (raise "Expected a WIT index"))))
 
-(fn/private at [(xs (array/T json/T)) (i i32/T)] (result/T json/T text/T)
+(fn at [(xs (array/T json/T)) (i i32/T)] (result/T json/T text/T)
   (match (array/maybe-get xs i)
     ((Some value) (variant _ Ok value))
     (_ (raise (text/format "Unknown WIT index " i)))))
 
-(fn/private valid [(s text/T) (start i32/T) (qualified bool/T)] bool/T
+(fn valid [(s text/T) (start i32/T) (qualified bool/T)] bool/T
   (if (= start (text/code-unit-length s)) (> start 0)
     (let c (text/code-unit-at s start)
       (and
@@ -79,19 +79,19 @@
               (and qualified (or (= c 46) (= c 47) (= c 58) (= c 64) (= c 43))))))
         (valid s (+ start 1) qualified)))))
 
-(fn/private name-of [(s text/T)] (result/T text/T text/T)
+(fn name-of [(s text/T)] (result/T text/T text/T)
   (if (and (valid s 0 false) (! (text/ends-with s "-")) (! (text/contains s "--")))
     (variant _ Ok s) (raise (text/format "Unsupported WIT identifier " s))))
 
-(fn/private name-field [(obj json/T)] (result/T text/T text/T)
+(fn name-field [(obj json/T)] (result/T text/T text/T)
   (match (field obj "name")
     ((String s) (name-of s))
     (_ (raise "Missing WIT name"))))
 
 ; Translates a validated kebab-case name to its C spelling.
-(fn ident [(s text/T)] text/T (text/replace s "-" "_"))
+(export/fn ident [(s text/T)] text/T (text/replace s "-" "_"))
 
-(fn/private c-name [(s text/T) (i i32/T)] bool/T
+(fn c-name [(s text/T) (i i32/T)] bool/T
   (if (= i (text/code-unit-length s)) (> i 0)
     (match (text/code-unit-at s i)
       ((:or (:range 65 90) (:range 97 122)) (c-name s (+ i 1)))
@@ -99,11 +99,11 @@
       (_ false))))
 
 ; Accepts an ASCII C identifier outside the generator and runtime namespaces.
-(fn c-symbol [(s text/T)] bool/T
+(export/fn c-symbol [(s text/T)] bool/T
   (and (c-name s 0) (! (text/starts-with s "wcb_")) (! (text/starts-with s "wit_"))))
 
 ; Requires each explicit struct tag to belong to a selected resource and keeps the resulting tags distinct.
-(fn check-structs [(tags (map/T text/T text/T)) (names (array/T text/T))] (result/T unit/T text/T)
+(export/fn check-structs [(tags (map/T text/T text/T)) (names (array/T text/T))] (result/T unit/T text/T)
   (if (= (map/size tags) 0) (variant _ Ok ())
     (let/* [
       (seen ((set/create text/T)))
@@ -114,7 +114,7 @@
       (if (= (map/size tags) (array/count-if names (lambda [s] (map/contains tags s))))
         (variant _ Ok ()) (raise "Unused C struct mapping")))))
 
-(fn/private scalar [(token json/T)] (result/T Type text/T)
+(fn scalar [(token json/T)] (result/T Type text/T)
   (match token
     ((String name)
       (let c (match name
@@ -131,13 +131,13 @@
           (variant _ Ok (variant _ Scalar name c)))))
     (_ (raise "Expected a scalar"))))
 
-(fn/private unique [(names (array/T text/T))] (result/T unit/T text/T)
+(fn unique [(names (array/T text/T))] (result/T unit/T text/T)
   (let seen ((set/create text/T))
     (array/try-for-each names (lambda [s]
       (if (set/insert seen s) (variant _ Ok ())
         (raise (text/format "Duplicate C name " s)))))))
 
-(fn/private declare [(index Index) (member json/Member)] (result/T i32/T text/T)
+(fn declare [(index Index) (member json/Member)] (result/T i32/T text/T)
   (let/* [
     (name (try/result (name-of (get member key))))
     (key (try/result (number (get member value))))
@@ -149,7 +149,7 @@
 
 ; A use declaration can cross an interface boundary.
 ; Fields of an imported type resolve in its owner's scope.
-(fn/private foreign-name [(index Index) (owner i32/T) (key i32/T) (obj json/T)] (result/T text/T text/T)
+(fn foreign-name [(index Index) (owner i32/T) (key i32/T) (obj json/T)] (result/T text/T text/T)
   (let/* [
     (iface (try/result (at (get index interfaces) owner)))
     (name (try/result (name-field obj)))
@@ -159,7 +159,7 @@
         (variant _ Ok (text/format (try/result (name-field iface)) "-" name)))
       (_ (raise "Inconsistent WIT type owner")))))
 
-(fn/private handle [(index Index) (obj json/T)] (result/T Type text/T)
+(fn handle [(index Index) (obj json/T)] (result/T Type text/T)
   (match obj
     ((Object (:array {key (:as (:or "borrow" "own") tag) value raw}))
       (let/* [
@@ -177,7 +177,7 @@
           (_ (raise "Expected a local WIT resource")))))
     (_ (raise "Expected borrow or own resource"))))
 
-(fn/private value [(index Index) (v json/T) (alias bool/T :default false)] (result/T Type text/T)
+(fn value [(index Index) (v json/T) (alias bool/T :default false)] (result/T Type text/T)
   (match v
     ((Number _)
       (let/* [
@@ -205,7 +205,7 @@
                 (_ (variant _ Ok t))))))))
     (_ (scalar v))))
 
-(fn/private member-parts [(index Index) (tag text/T) (body json/T)] (result/T (array/T Part) text/T)
+(fn member-parts [(index Index) (tag text/T) (body json/T)] (result/T (array/T Part) text/T)
   (let/* [
     (raw (try/result (items body (match tag ("record" "fields") ("flags" "flags") (_ "cases")))))
     (_ (if (and (text/= tag "flags") (> (array/length raw) 32)) (raise "At most 32 WIT flags") ()))
@@ -221,7 +221,7 @@
       (try/result (unique (array/map parts (lambda [p] (get p name)))))
       (variant _ Ok parts))))
 
-(fn/private type-stem [(p Part)] text/T
+(fn type-stem [(p Part)] text/T
   (match (get p item)
     ((Scalar name _) name)
     ((Named name _) name)
@@ -229,7 +229,7 @@
     ((Resource name _ (Output)) (text/format "own_" name))
     (_ (trap))))
 
-(fn/private aggregate [(index Index) (key i32/T) (tag text/T) (body json/T) (local (option/T text/T))]
+(fn aggregate [(index Index) (key i32/T) (tag text/T) (body json/T) (local (option/T text/T))]
   (result/T Definition text/T)
   (let/* [
     (parts (match tag
@@ -247,7 +247,7 @@
       ((None) (text/format tag "_" (text/join (array/map parts type-stem) "_")))))]
     (variant _ Ok (new Definition key name tag parts (variant _ None)))))
 
-(fn/private resource-origin [(index Index) (obj json/T)] (result/T (option/T Origin) text/T)
+(fn resource-origin [(index Index) (obj json/T)] (result/T (option/T Origin) text/T)
   (if (= (get index owner) -1) (variant _ Ok (variant _ None))
     (let/* [
       (iface (try/result (at (get index interfaces) (get index owner))))
@@ -265,7 +265,7 @@
       (variant _ Ok (variant _ Some (new Origin id (try/result (name-field obj))))))))
 
 ; A borrow can only enter the host and an owned pointer can only leave it.
-(fn/private use-of [(parts (array/T Part))] (result/T Use text/T)
+(fn use-of [(parts (array/T Part))] (result/T Use text/T)
   (let/* [
     (input (array/all parts (lambda [p] (supports (get p item) true))))
     (output (array/all parts (lambda [p] (supports (get p item) false))))]
@@ -274,7 +274,7 @@
         (raise "Cannot mix borrowed and owned WIT handles")))))
 
 ; Adds each type after its dependencies and detects cycles during traversal.
-(fn/private definition [(index Index) (key i32/T) (local (option/T text/T))] (result/T Type text/T)
+(fn definition [(index Index) (key i32/T) (local (option/T text/T))] (result/T Type text/T)
   (match (array/get (get index states) key)
     ((Defined t) (variant _ Ok t))
     ((Visiting) (raise "Recursive WIT type"))
@@ -305,7 +305,7 @@
           (if (text/= (get d kind) "resource") (vector/push (get index resources) d) ())
           (variant _ Ok t))))))
 
-(fn/private resolve [(index Index) (v json/T) (input bool/T)] (result/T Type text/T)
+(fn resolve [(index Index) (v json/T) (input bool/T)] (result/T Type text/T)
   (match v
     ((Null) (if input (raise "Missing argument type") (variant _ Ok (variant _ Unit))))
     (_
@@ -313,7 +313,7 @@
         (if (supports t input) (variant _ Ok t)
           (raise (if input "Expected borrow resource" "Expected own resource")))))))
 
-(fn/private member-name [(kind text/T) (owner text/T) (name text/T)] (result/T text/T text/T)
+(fn member-name [(kind text/T) (owner text/T) (name text/T)] (result/T text/T text/T)
   (let prefix (text/format "[" kind "]" owner ".")
     (if (text/starts-with name prefix)
       (let member (try/result (name-of (text/slice-code-units name
@@ -321,7 +321,7 @@
         (variant _ Ok (text/format (ident owner) "_" (ident member))))
       (raise (text/format "Mismatched WIT " kind " owner")))))
 
-(fn/private symbol [(index Index) (name text/T) (kind json/T) (params (array/T Part)) (ok Type)]
+(fn symbol [(index Index) (name text/T) (kind json/T) (params (array/T Part)) (ok Type)]
   (result/T text/T text/T)
   (match kind
     ((String "freestanding") (variant _ Ok (ident (try/result (name-of name)))))
@@ -347,7 +347,7 @@
           (_ (member-name tag owner name)))))
     (_ (raise (text/format "Unsupported WIT function " name)))))
 
-(fn/private function [(index Index) (member json/Member)] (result/T Function text/T)
+(fn function [(index Index) (member json/Member)] (result/T Function text/T)
   (let/* [
     (name (get member key))
     (obj (get member value))
@@ -370,7 +370,7 @@
     (stem (try/result (symbol index name (field obj "kind") params ok)))]
     (variant _ Ok (new Function name stem params ok error (option/is-some arms)))))
 
-(fn/private lookup [(packages (array/T json/T)) (interfaces (array/T json/T)) (id text/T)] (result/T json/T text/T)
+(fn lookup [(packages (array/T json/T)) (interfaces (array/T json/T)) (id text/T)] (result/T json/T text/T)
   (match (text/split id "/")
     ((:array namespace rest)
       (match (text/split rest "@")
@@ -386,10 +386,10 @@
         (_ (raise "Expected an interface version"))))
     (_ (raise "Expected namespace:package/interface@version"))))
 
-(fn/private reserve [(seen (set/T text/T)) (s text/T)] (result/T unit/T text/T)
+(fn reserve [(seen (set/T text/T)) (s text/T)] (result/T unit/T text/T)
   (if (set/insert seen s) (variant _ Ok ()) (raise (text/format "Duplicate C name " s))))
 
-(fn/private check-symbols [(api Interface)] (result/T unit/T text/T)
+(fn check-symbols [(api Interface)] (result/T unit/T text/T)
   (let seen ((set/create text/T))
     (do
       (try/result (reserve seen "interface"))
@@ -405,7 +405,7 @@
       (array/try-for-each (get api functions) (lambda [f] (reserve seen (get f symbol)))))))
 
 ; Checks the C prefix shared by an interface's native declarations.
-(fn check-prefix [(prefix text/T)] (result/T unit/T text/T)
+(export/fn check-prefix [(prefix text/T)] (result/T unit/T text/T)
   (let/* [
     (words (text/split prefix "_"))
     (first (array/get words 0))]
@@ -414,7 +414,7 @@
       (raise "Expected a lowercase C prefix outside the wit and wcb namespaces") (variant _ Ok ()))))
 
 ; Selects one exact interface from wasm-tools WIT JSON and checks its supported C surface.
-(fn parse [(document json/T) (id text/T) (prefix text/T)] (result/T Interface text/T)
+(export/fn parse [(document json/T) (id text/T) (prefix text/T)] (result/T Interface text/T)
   (let/* [
     (_ (try/result (check-prefix prefix)))
     (_ (if (valid id 0 true) () (raise "Expected an ASCII interface identifier")))

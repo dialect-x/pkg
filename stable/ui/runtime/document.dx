@@ -5,24 +5,24 @@
 
 ; Describes the writer's progress or the reason it stopped.
 ; A conflict requires a fresh read and an application decision before writing again.
-(enum Status (Synced) (Saving text/T) (Failed) (Denied) (Conflict))
+(export/enum Status (Synced) (Saving text/T) (Failed) (Denied) (Conflict))
 
 ; Serializes writes to the document granted to this program.
-(struct/opaque T [(key i32/T) (base (option/T text/T)) (wanted text/T) (state Status)])
+(export/struct/opaque T [(key i32/T) (base (option/T text/T)) (wanted text/T) (state Status)])
 
 ; Passes the original bytes decoded as text.
 ; Only a missing document uses None.
-(fn open [(key i32/T) (base (option/T text/T))] T :effects []
+(export/fn open [(key i32/T) (base (option/T text/T))] T :effects []
   (new T key base (option/value-or base "") (variant Status Synced)))
 
 ; Reads the writer's current state for the view.
-(fn status [(writer T)] Status :effects [] (get writer state))
+(export/fn status [(writer T)] Status :effects [] (get writer state))
 
 ; Returns the last acknowledged text for use as a common ancestor during recovery.
 ; A queued revision cannot change it until its own write succeeds.
-(fn baseline [(writer T)] (option/T text/T) :effects [] (get writer base))
+(export/fn baseline [(writer T)] (option/T text/T) :effects [] (get writer base))
 
-(fn/private publish [(writer T)] (r/Step T e/Reply) :effects []
+(fn publish [(writer T)] (r/Step T e/Reply) :effects []
   (let value (get writer wanted)
     (match (get writer base)
       ((Some s) :when (text/= s value) (r/stay (with writer {state (variant Status Synced)})))
@@ -30,16 +30,16 @@
         (r/perform (get writer key) (variant e/Operation Write (get writer base) value) (lambda [reply] reply)))))))
 
 ; Retains the latest revision, even while the previous write is in flight.
-(fn edit [(writer T) (value text/T)] (r/Step T e/Reply) :effects []
+(export/fn edit [(writer T) (value text/T)] (r/Step T e/Reply) :effects []
   (let next (with writer {wanted value})
     (match (get writer state) ((Synced) (publish next)) (_ (r/stay next)))))
 
 ; Retries a transient failure against the same baseline.
-(fn retry [(writer T)] (r/Step T e/Reply) :effects []
+(export/fn retry [(writer T)] (r/Step T e/Reply) :effects []
   (match (get writer state) ((Failed) (publish writer)) (_ (r/stay writer))))
 
 ; Applies only a receipt delivered through the original runtime command.
-(fn complete [(writer T) (reply e/Reply)] (r/Step T e/Reply) :effects []
+(export/fn complete [(writer T) (reply e/Reply)] (r/Step T e/Reply) :effects []
   (match (get writer state)
     ((Saving sent)
       (match reply

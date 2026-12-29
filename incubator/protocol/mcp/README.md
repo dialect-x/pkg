@@ -22,8 +22,8 @@ Each generic argument must encode an object.
 (import std/map)
 (import std/text)
 
-(struct/private Empty [] :derive [json/Encode])
-(struct/private Features [(tools Empty)] :derive [json/Encode])
+(struct Empty [] :derive [json/Encode])
+(struct Features [(tools Empty)] :derive [json/Encode])
 
 (test "the client can find the tools capability in a server reply"
   (let/* [
@@ -58,10 +58,10 @@ The following test passes a [discovery](https://modelcontextprotocol.io/specific
 (import std/option)
 (import std/result)
 
-(struct/private Empty [] :derive [json/Encode])
-(struct/private Capabilities [(tools Empty)] :derive [json/Encode])
+(struct Empty [] :derive [json/Encode])
+(struct Capabilities [(tools Empty)] :derive [json/Encode])
 
-(fn/private discover [(params json/T)] (result/T json/T text/T)
+(fn discover [(params json/T)] (result/T json/T text/T)
   (let/* [
     (_ (try/result (revision/validate params) :map-error (lambda [e] (get e message))))
     (body (try/result (revision/discovery (json/of (new Capabilities (new Empty))))
@@ -134,9 +134,9 @@ The caller checks the revision metadata and result type, limits the number of pa
 (import std/option)
 (import std/text)
 
-(struct/private Schema [(type text/T)] :derive [json/Encode])
-(struct/private Description [(name text/T) (inputSchema Schema)] :derive [json/Encode])
-(struct/private Arguments [(city text/T)] :derive [json/Encode json/Decode])
+(struct Schema [(type text/T)] :derive [json/Encode])
+(struct Description [(name text/T) (inputSchema Schema)] :derive [json/Encode])
+(struct Arguments [(city text/T)] :derive [json/Encode json/Decode])
 
 (test "carry a cursor into the next request"
   (let/* [
@@ -180,7 +180,7 @@ Finish editing the value before calling the builder and leave it unchanged until
 (import std/json)
 (import std/text)
 
-(struct/private Score [(points i32/T)] :derive [json/Encode])
+(struct Score [(points i32/T)] :derive [json/Encode])
 
 (test "the fallback carries the same score"
   (let value (json/of (new Score 27))

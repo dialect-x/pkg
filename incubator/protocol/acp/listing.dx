@@ -9,13 +9,13 @@
 (import std/text)
 
 ; Selects a working directory and an opaque continuation cursor.
-(struct Filter
+(export/struct Filter
   [(cwd (option/T text/T) :optional :json/optional)
     (cursor (option/T text/T) :optional :json/optional)]
   :derive [json/Encode])
 
 ; Describes the public fields of one session without extension data.
-(struct Info
+(export/struct Info
   [(sessionId text/T)
     (cwd text/T)
     (title (option/T text/T) :optional :json/optional)
@@ -23,23 +23,23 @@
   :derive [json/Encode])
 
 ; Lists sessions in the order supplied by the agent.
-(struct Page
+(export/struct Page
   [(sessions (array/T Info))
     (nextCursor (option/T text/T) :optional :json/optional)]
   :derive [json/Encode])
 
-(fn/private field [(v json/T) (key text/T)] (result/T (option/T text/T) json/DecodeError)
+(fn field [(v json/T) (key text/T)] (result/T (option/T text/T) json/DecodeError)
   (json/decode-field-or-else v key
     (json/decode-nullable json/decode-text)
     (lambda [] (variant _ None))))
 
-(fn/private filter [(v json/T)] (result/T Filter json/DecodeError)
+(fn filter [(v json/T)] (result/T Filter json/DecodeError)
   (variant _ Ok
     (new Filter
       (try/result (field v "cwd"))
       (try/result (field v "cursor")))))
 
-(fn/private info [(v json/T)] (result/T Info json/DecodeError)
+(fn info [(v json/T)] (result/T Info json/DecodeError)
   (variant _ Ok
     (new Info
       (try/result (json/decode-field v "sessionId" json/decode-text))
@@ -47,7 +47,7 @@
       (try/result (field v "title"))
       (try/result (field v "updatedAt")))))
 
-(fn/private page [(v json/T)] (result/T Page json/DecodeError)
+(fn page [(v json/T)] (result/T Page json/DecodeError)
   (variant _ Ok
     (new Page
       (try/result (json/decode-field v "sessions" (json/decode-array info)))
@@ -63,7 +63,7 @@
 (impl json/Decode Page (decode page))
 
 ; Builds a session/list request with named parameters, even for the first page.
-(fn request [(id jsonrpc/Id) (filters Filter)] jsonrpc/Request
+(export/fn request [(id jsonrpc/Id) (filters Filter)] jsonrpc/Request
   (match (json/of filters)
     ((Object fields)
       (new jsonrpc/Request

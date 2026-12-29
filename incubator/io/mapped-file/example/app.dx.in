@@ -6,7 +6,7 @@
 (import std/text)
 (import std/utf8)
 
-(fn/private count [(file t/resource--file) (marker byte-array/T)] (result/T i64/T t/record--system-error)
+(fn count [(file t/resource--file) (marker byte-array/T)] (result/T i64/T t/record--system-error)
   (let/* [
     (zero (i64/from-i32 0))
     (size (try/result (mm/mapping--file--size file)))]
@@ -18,13 +18,13 @@
           (t/drop--region r)
           (variant _ Ok (option/value-or (try/result found) size)))))))
 
-(fn/private before [(path text/T) (marker byte-array/T)] (result/T i64/T t/record--system-error)
+(fn before [(path text/T) (marker byte-array/T)] (result/T i64/T t/record--system-error)
   (let/* [
     (file (try/result (mm/mapping--open path (variant _ case-read-only))))
     (answer (count file marker))]
     (do (t/drop--file file) answer)))
 
-(fn/private write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
+(fn write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
   (let answer (match (utf8/encode (text/format message "\n"))
     ((Ok bytes)
       (match (mm/streams--output-stream--blocking-write-and-flush out bytes)
@@ -34,7 +34,7 @@
     (_ (variant _ Err ())))
     (do (t/drop--output-stream out) answer)))
 
-(fn/private locate [(path text/T) (marker byte-array/T)] (result/T unit/T unit/T)
+(fn locate [(path text/T) (marker byte-array/T)] (result/T unit/T unit/T)
   (match (before path marker)
     ((Ok n) (write (mm/stdout--get-stdout) (text/format n)))
     ((Err e)
@@ -43,7 +43,7 @@
         (raise ())))))
 
 ; Prints the byte count before a UTF-8 delimiter or the first LF by default.
-(fn run--run [] (result/T unit/T unit/T)
+(export/fn run--run [] (result/T unit/T unit/T)
   (match (mm/environment--get-arguments)
     ((:array _ path) (locate path (byte-array/literal 10)))
     ((:array _ path marker)

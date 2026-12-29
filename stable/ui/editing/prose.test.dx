@@ -41,7 +41,7 @@
 (test "a large draft does not grow the call stack"
   (= (prose/word-count (text/repeat "a b " 65536)) 131072))
 
-(fn/private difference [(before text/T) (after text/T) (start i32/T) (end i32/T)] bool/T
+(fn difference [(before text/T) (after text/T) (start i32/T) (end i32/T)] bool/T
   (match (prose/changes before after)
     ((Some r) (and (= (get r start) start) (= (get r end) end) (prose/valid after r)))
     (_ false)))

@@ -6,22 +6,22 @@
 (import std/text)
 
 ; Keep incomplete hex drafts visible while editing either color.
-(struct Model [(ink text/T) (paper text/T)])
+(export/struct Model [(ink text/T) (paper text/T)])
 
 ; Each field can normalize, edit or revert independently.
-(enum Msg (Edit bool/T text/T) (Normalize bool/T) (Restore bool/T) (Swap) (Reset))
+(export/enum Msg (Edit bool/T text/T) (Normalize bool/T) (Restore bool/T) (Swap) (Reset))
 
 ; Start with a blue foreground on white.
-(fn initial [] Model :effects [] (new Model "#0969DA" "#FFFFFF"))
+(export/fn initial [] Model :effects [] (new Model "#0969DA" "#FFFFFF"))
 
-(fn/private field [(m Model) (ink bool/T)] text/T
+(fn field [(m Model) (ink bool/T)] text/T
   (if ink (get m ink) (get m paper)))
 
-(fn/private edit [(m Model) (ink bool/T) (value text/T)] Model
+(fn edit [(m Model) (ink bool/T) (value text/T)] Model
   (if ink (with m {ink value}) (with m {paper value})))
 
 ; Enter normalizes a valid field. Escape restores its initial color.
-(fn update [(msg Msg) (m Model)] Model :effects []
+(export/fn update [(msg Msg) (m Model)] Model :effects []
   (match msg
     ((Edit ink s) (edit m ink s))
     ((Normalize ink)
@@ -30,7 +30,7 @@
     ((Swap) (new Model (get m paper) (get m ink)))
     ((Reset) (initial))))
 
-(fn/private side [(key i32/T) (name text/T) (draft text/T) (color (option/T i32/T))] (v/Slot Msg)
+(fn side [(key i32/T) (name text/T) (draft text/T) (color (option/T i32/T))] (v/Slot Msg)
   (let ink (= key 10)
     (v/fill (v/column (array/literal _
       (v/fill (match color
@@ -42,14 +42,14 @@
         :submit (variant Msg Normalize ink) :escape (variant Msg Restore ink)))) :gap 6))))
 
 ; Truncate just the display so a near miss never appears as a passing ratio.
-(fn/private reading [(value f64/T)] text/T
+(fn reading [(value f64/T)] text/T
   (let/* [
     (n (i32/truncate-saturating-f64 (f64/* value (f64/literal 100.0))))
     (rest (i32/% n 100))]
     (text/format (i32// n 100) "." (if (< rest 10) "0" "") rest ":1")))
 
 ; The same controls can be embedded inside another view.
-(fn body [(m Model)] (v/T Msg) :effects []
+(export/fn body [(m Model)] (v/T Msg) :effects []
   (let/* [
     (a (c/parse (get m ink)))
     (b (c/parse (get m paper)))
@@ -69,10 +69,10 @@
         (v/fill (v/button 18 "Swap" (variant Msg Swap) :disabled (! valid)))
         (v/fill (v/button 19 "Reset" (variant Msg Reset)))) :gap 8))) :gap 10)))
 
-(fn/private view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
+(fn view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
   (v/column (array/literal _
     (v/fixed 40 (v/label 1 "Contrast" :tone (variant v/Tone Heading)))
     (v/fill (body m))) :gap 12))
 
 ; Mount the stand-alone contrast checker.
-(fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view))
+(export/fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view))

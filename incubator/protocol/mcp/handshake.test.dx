@@ -5,18 +5,18 @@
 (import std/result)
 (import std/text)
 
-(struct/private Empty [] :derive [json/Encode json/Decode])
-(struct/private Features [(sampling Empty)] :derive [json/Encode json/Decode])
-(struct/private Peer [(name text/T) (version text/T)] :derive [json/Encode json/Decode])
-(struct/private (Request I) [(protocolVersion text/T) (capabilities json/T) (clientInfo I)] :derive [json/Encode])
-(struct/private Response [(protocolVersion text/T) (capabilities Features) (serverInfo Peer)] :derive [json/Decode])
+(struct Empty [] :derive [json/Encode json/Decode])
+(struct Features [(sampling Empty)] :derive [json/Encode json/Decode])
+(struct Peer [(name text/T) (version text/T)] :derive [json/Encode json/Decode])
+(struct (Request I) [(protocolVersion text/T) (capabilities json/T) (clientInfo I)] :derive [json/Encode])
+(struct Response [(protocolVersion text/T) (capabilities Features) (serverInfo Peer)] :derive [json/Decode])
 
-(fn/private peer [] Peer (new Peer "fixture" "1"))
+(fn peer [] Peer (new Peer "fixture" "1"))
 
-(fn/private request [(caps json/T)] json/T
+(fn request [(caps json/T)] json/T
   (json/of (new (Request Peer) "2025-11-25" caps (peer))))
 
-(fn/private extension [] json/T
+(fn extension [] json/T
   (variant _ Object (array/literal _
     (new json/Member "sampling" (json/of (new Empty)))
     (new json/Member "x-exact" (variant _ Number "18446744073709551615")))))

@@ -1,19 +1,19 @@
 ; Controls playback across equally spaced frames.
-(enum Mode (Once) (Loop) (Bounce))
+(export/enum Mode (Once) (Loop) (Bounce))
 
 ; Tracks the remainder in thousandths of a frame.
 ; Bounce faces inward at an end.
-(struct T [(count i32/T) (fps i32/T) (mode Mode) (frame i32/T)
+(export/struct T [(count i32/T) (fps i32/T) (mode Mode) (frame i32/T)
   (remainder i32/T) (backward bool/T) (playing bool/T)])
 
 ; Starts paused.
 ; A still has one frame.
 ; Limit rates to millisecond precision.
-(fn create [(count i32/T) (fps i32/T) (mode Mode)] T :effects []
+(export/fn create [(count i32/T) (fps i32/T) (mode Mode)] T :effects []
   (new T (if (< count 1) 1 count) (if (< fps 1) 1 (if (> fps 1000) 1000 fps)) mode 0 0 false false))
 
 ; Selects a frame, stops playback and resets the interval.
-(fn seek [(t T) (n i32/T)] T :effects []
+(export/fn seek [(t T) (n i32/T)] T :effects []
   (let/* [
     (last (- (get t count) 1))
     (index (if (< n 0) 0 (if (> n last) last n)))
@@ -22,17 +22,17 @@
 
 ; Resumes in the same direction.
 ; Once restarts at zero after completion.
-(fn play [(t T)] T :effects []
+(export/fn play [(t T)] T :effects []
   (if (= (get t count) 1) t
     (match (get t mode)
       ((Once) :when (= (get t frame) (- (get t count) 1)) (with (seek t 0) {playing true}))
       (_ (with t {playing true})))))
 
 ; Pauses playback while retaining the elapsed fraction.
-(fn pause [(t T)] T :effects [] (with t {playing false}))
+(export/fn pause [(t T)] T :effects [] (with t {playing false}))
 
 ; Advances by elapsed milliseconds in constant time, including after a long gap.
-(fn advance [(t T) (ms i32/T)] T :effects []
+(export/fn advance [(t T) (ms i32/T)] T :effects []
   (if (or (! (get t playing)) (<= (get t count) 1) (<= ms 0)) t
     (let/* [
       (total (i64/+ (i64/from-i32 (get t remainder)) (i64/* (i64/from-i32 ms) (i64/from-i32 (get t fps)))))

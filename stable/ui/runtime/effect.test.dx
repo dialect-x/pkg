@@ -4,9 +4,9 @@
 (import std/option)
 (import std/text)
 
-(enum Msg (Read i32/T) (Cancel i32/T) (Loaded i32/T e/Reply) (Mark))
+(export/enum Msg (Read i32/T) (Cancel i32/T) (Loaded i32/T e/Reply) (Mark))
 
-(fn/private update [(msg Msg) (model i32/T)] (r/Step i32/T Msg) :effects []
+(fn update [(msg Msg) (model i32/T)] (r/Step i32/T Msg) :effects []
   (match msg
     ((Read key)
       (r/command model (r/perform key (variant e/Operation Read)
@@ -18,16 +18,16 @@
         (_ (r/stay -1))))
     ((Mark) (r/stay (+ model 1)))))
 
-(fn/private initial [] (r/State i32/T Msg)
+(fn initial [] (r/State i32/T Msg)
   (r/start (new r/Program update (lambda [_] (array/literal _)) (lambda [x] x))
     (r/stay 0)))
 
-(fn/private claim [(state (r/State i32/T Msg))] (r/Claim i32/T Msg)
+(fn claim [(state (r/State i32/T Msg))] (r/Claim i32/T Msg)
   (match (r/take state)
     ((Some request) request)
     ((None) (trap))))
 
-(fn/private requested [(state (r/State i32/T Msg)) (key i32/T)] (r/State i32/T Msg)
+(fn requested [(state (r/State i32/T Msg)) (key i32/T)] (r/State i32/T Msg)
   (r/send state (variant Msg Read key)))
 
 (test "claim in issue order, complete in host order and ignore duplicate delivery"

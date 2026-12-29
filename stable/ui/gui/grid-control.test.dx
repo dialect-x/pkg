@@ -6,29 +6,29 @@
 (import std/option)
 (import std/text)
 
-(enum Msg (Changed i32/T g/Change))
+(export/enum Msg (Changed i32/T g/Change))
 
-(fn/private item [(i i32/T)] lb/Item :effects []
+(fn item [(i i32/T)] lb/Item :effects []
   (new lb/Item {key (+ i 10) label (text/format i)}))
 
-(fn/private sales [(n i32/T) (m i32/T)] g/Source
+(fn sales [(n i32/T) (m i32/T)] g/Source
   (new g/Source n m item item (lambda [r c] (text/format r "/" c))))
 
-(fn/private origin [] g/Cursor
+(fn origin [] g/Cursor
   (new g/Cursor (new lb/Cursor 0 0) (new lb/Cursor 0 0)))
 
-(fn/private scene [(s g/Source) (point g/Cursor) (disabled bool/T :default false)] (v/Frame Msg)
+(fn scene [(s g/Source) (point g/Cursor) (disabled bool/T :default false)] (v/Frame Msg)
   (let control (v/grid 21 "Sales" s 30 100 point (lambda [c] c) :disabled disabled
     :gutter 50 :heading "ID" :sorted 10 :descending true)
     (match (v/arrange (v/pad 2 3 (v/map control (lambda [c] (variant Msg Changed 37 c))))
       (new l/Rect 4 5 254 126))
       ((Ok f) f) (_ (trap)))))
 
-(fn/private grid [(f (v/Frame Msg))] v/Grid
+(fn grid [(f (v/Frame Msg))] v/Grid
   (match (get (get (array/get (get f nodes) 0) info) grid)
     ((Some frame) frame) (_ (trap))))
 
-(fn/private route [(f (v/Frame Msg)) (action g/Event)] (option/T g/Change)
+(fn route [(f (v/Frame Msg)) (action g/Event)] (option/T g/Change)
   (match (v/dispatch f 21 (variant v/Event Cell action))
     ((Some (Changed 37 c)) (variant option/T Some c))
     (_ (variant option/T None))))

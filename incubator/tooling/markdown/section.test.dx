@@ -4,15 +4,15 @@
 (import std/i64)
 (import std/result)
 
-(fn/private part [(title text/T) (level i32/T) (offset i32/T) (rows i32/T) (bytes i32/T)] sections/Section
+(fn part [(title text/T) (level i32/T) (offset i32/T) (rows i32/T) (bytes i32/T)] sections/Section
   (new sections/Section title level offset rows (i64/from-i32 bytes)))
 
-(fn/private items [(lines (array/T text/T)) (expected (array/T sections/Section))] bool/T
+(fn items [(lines (array/T text/T)) (expected (array/T sections/Section))] bool/T
   (match (sections/index lines)
     ((Ok actual) (equal/same actual expected))
     (_ false)))
 
-(fn/private header [(closer i32/T)] (array/T text/T)
+(fn header [(closer i32/T)] (array/T text/T)
   (array/init (+ closer 2) (lambda [i]
     (if (or (= i 0) (= i closer)) "---"
       (if (= i 1) "# F" (if (> i closer) "# OK" ""))))))

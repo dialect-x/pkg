@@ -58,7 +58,7 @@ For example, the following function binds a key and copies the first result befo
 (import std/result)
 (import std/text)
 
-(fn/private first [(s t/resource--statement) (key text/T)] (result/T (option/T t/variant--value) t/record--error)
+(fn first [(s t/resource--statement) (key text/T)] (result/T (option/T t/variant--value) t/record--error)
   (do
     (try/result (db/database--statement--bind-named s ":key" (variant _ case-text key)))
     (match (try/result (db/database--statement--step s))

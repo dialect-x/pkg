@@ -3,11 +3,11 @@
 (import std/jsonrpc)
 (import std/text)
 
-(struct/private NullPatchFixture [(title json/T)] :derive [json/Encode])
-(struct/private BadTimestampFixture [(updatedAt json/T)] :derive [json/Encode])
-(struct/private UnknownFieldFixture [(sessionId text/T) (title text/T) (extra text/T)] :derive [json/Encode])
+(struct NullPatchFixture [(title json/T)] :derive [json/Encode])
+(struct BadTimestampFixture [(updatedAt json/T)] :derive [json/Encode])
+(struct UnknownFieldFixture [(sessionId text/T) (title text/T) (extra text/T)] :derive [json/Encode])
 
-(fn/private params [(req jsonrpc/Request)] json/T
+(fn params [(req jsonrpc/Request)] json/T
   (match (get req params)
     ((Some (Named fields)) (variant _ Object fields))
     (_ (variant _ Null))))

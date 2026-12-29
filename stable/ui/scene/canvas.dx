@@ -4,47 +4,47 @@
 ; Describes the source grid independently of the displayed size.
 ; Owner −1 is idle.
 ; A crosshair highlights the corners of a selection large enough to show them.
-(struct Info [(columns i32/T) (rows i32/T) (owner i32/T :default -1) (crosshair bool/T :default false)])
+(export/struct Info [(columns i32/T) (rows i32/T) (owner i32/T :default -1) (crosshair bool/T :default false)])
 
 ; Identifies an integer source pixel, including either endpoint of a stroke.
-(struct Point [(x i32/T) (y i32/T)])
+(export/struct Point [(x i32/T) (y i32/T)])
 
 ; Carries a pointer identity and local scene coordinates for Start, Move and Finish.
-(enum Event (Start i32/T i32/T i32/T) (Move i32/T i32/T i32/T) (Finish i32/T i32/T i32/T)
+(export/enum Event (Start i32/T i32/T i32/T) (Move i32/T i32/T i32/T) (Finish i32/T i32/T i32/T)
   (Abort i32/T) (Nudge i32/T i32/T))
 
 ; Identifies the topmost layer at Begin, or -1 on empty space.
 ; The application owns the anchor and preview.
 ; Step is an immediate, one-cell keyboard edit.
-(enum Change (Begin i32/T i32/T Point) (Preview i32/T Point) (Commit i32/T Point)
+(export/enum Change (Begin i32/T i32/T Point) (Preview i32/T Point) (Commit i32/T Point)
   (Cancel i32/T) (Step i32/T i32/T))
 
 ; Restricts both source and output axes so products fit in signed 32 bits.
-(fn valid [(grid Info)] bool/T :effects []
+(export/fn valid [(grid Info)] bool/T :effects []
   (and (>= (get grid owner) -1) (sc/supported (get grid columns) (get grid rows))))
 
 ; Rounds a source edge for painting.
 ; Use the same edge on both sides of a seam.
-(fn edge [(n i32/T) (extent i32/T) (units i32/T)] i32/T :effects []
+(export/fn edge [(n i32/T) (extent i32/T) (units i32/T)] i32/T :effects []
   (if (or (! (sc/supported extent units)) (<= n 0)) 0
     (if (>= n units) extent (i32// (+ (* n extent) (i32// units 2)) units))))
 
 ; Finds the last edge that rounds to the requested pixel or earlier, skipping zero-width cells.
 ; Clamp outside motion before multiplication.
 ; Invalid dimensions return zero.
-(fn cell [(pixel i32/T) (extent i32/T) (units i32/T)] i32/T :effects []
+(export/fn cell [(pixel i32/T) (extent i32/T) (units i32/T)] i32/T :effects []
   (if (or (! (sc/supported extent units)) (< pixel 0)) 0
     (if (>= pixel extent) (- units 1)
       (i32// (- (- (* (+ pixel 1) units) 1) (i32// units 2)) extent))))
 
-(fn/private point [(g Info) (w i32/T) (h i32/T) (x i32/T) (y i32/T)] Point
+(fn point [(g Info) (w i32/T) (h i32/T) (x i32/T) (y i32/T)] Point
   (new Point (cell x w (get g columns)) (cell y h (get g rows))))
 
-(fn/private unit-step [(n i32/T)] bool/T (or (= n -1) (= n 1)))
+(fn unit-step [(n i32/T)] bool/T (or (= n -1) (= n 1)))
 
 ; Acquires an idle grid only on a press.
 ; A captured release includes its own coordinates so dropping a motion event cannot change the committed value.
-(fn respond [(grid Info) (frame sc/View) (w i32/T) (h i32/T) (event Event)] (option/T Change) :effects []
+(export/fn respond [(grid Info) (frame sc/View) (w i32/T) (h i32/T) (event Event)] (option/T Change) :effects []
   (let owner (get grid owner)
     (if (or (! (valid grid)) (! (sc/supported w h))) (variant option/T None)
       (if (< owner 0)

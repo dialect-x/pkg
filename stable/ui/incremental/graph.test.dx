@@ -3,11 +3,11 @@
 (import std/option)
 (import std/text)
 
-(fn/private same [(a i32/T) (b i32/T)] bool/T (= a b))
-(fn/private plus [(a i32/T) (b i32/T)] i32/T (+ a b))
-(fn/private truth [(a bool/T) (b bool/T)] bool/T (if a b (bool/! b)))
-(fn/private number [(observer (g/Observer i32/T))] i32/T (option/value-or (g/read observer) -123))
-(fn/private (runs A) [(node (g/T A))] i32/T (i64/low-bits (get (g/stats node) computations)))
+(fn same [(a i32/T) (b i32/T)] bool/T (= a b))
+(fn plus [(a i32/T) (b i32/T)] i32/T (+ a b))
+(fn truth [(a bool/T) (b bool/T)] bool/T (if a b (bool/! b)))
+(fn number [(observer (g/Observer i32/T))] i32/T (option/value-or (g/read observer) -123))
+(fn (runs A) [(node (g/T A))] i32/T (i64/low-bits (get (g/stats node) computations)))
 
 (test "writes wait for demand and a shared diamond refreshes once per batch"
   (let/* [
@@ -109,7 +109,7 @@
     (and (= first 18) (= (number out) 18) (= (runs value) 1)
       (i64/= (get (g/stats (g/watch x)) changes) (i64/from-i32 1)))))
 
-(fn/private chain [(n i32/T) (v (g/T i32/T))] (g/T i32/T)
+(fn chain [(n i32/T) (v (g/T i32/T))] (g/T i32/T)
   (if (= n 0) v (chain (- n 1) (g/map v (lambda [x] (+ x 1)) same))))
 
 (test "deep graphs settle and release without growing the call stack"
@@ -122,7 +122,7 @@
     (_ (g/close out))]
     (and (= first 20001) (= second 20003) (= (get (g/stats (g/watch x)) demand) 0))))
 
-(struct/private Count [(mut joins i32/T)])
+(struct Count [(mut joins i32/T)])
 
 (test "a fixed balanced reduction reuses unchanged ranges"
   (let/* [
@@ -153,7 +153,7 @@
         ((Some v) (text/= (option/value-or (g/read (g/observe v)) "") "east / north / west"))
         (_ false)))))
 
-(fn/private (requests A) [(node (g/T A))] i32/T (get (g/stats node) demand))
+(fn (requests A) [(node (g/T A))] i32/T (get (g/stats node) demand))
 
 (test "an equal nested switch detaches only its own edge while another reader remains live"
   (let/* [

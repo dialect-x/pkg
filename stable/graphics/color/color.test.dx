@@ -18,7 +18,7 @@
   (let value (c/replace (c/replace 11259375 (variant c/Channel Green) -1) (variant c/Channel Red) 500)
     (and (text/= (c/hex value) "#FF00EF") (= (c/level value (variant c/Channel Blue)) 239))))
 
-(fn/private ratio [(rgb i32/T) (expected f64/T)] bool/T
+(fn ratio [(rgb i32/T) (expected f64/T)] bool/T
   (let value (c/contrast rgb 16777215)
     (and (f64/= value (c/contrast 16777215 rgb))
       (f64/< (f64/abs (f64/- value expected)) (f64/literal 0.000000000001)))))

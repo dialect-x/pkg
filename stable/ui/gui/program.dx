@@ -6,16 +6,16 @@
 (import std/option)
 
 ; Allows one transient scope in front of the application page.
-(type/alias (Modal M A) (-> M i32/T i32/T (option/T (v/Dialog A)) :effects []))
+(export/type (Modal M A) (-> M i32/T i32/T (option/T (v/Dialog A)) :effects []))
 
 ; Requests the elapsed milliseconds at the next display refresh.
-(struct (Pulse A) [(tick (-> i32/T A :effects []))])
+(export/struct (Pulse A) [(tick (-> i32/T A :effects []))])
 
 ; Supplies a sample callback only while playback is active.
-(type/alias (Animation M A) (-> M (option/T (Pulse A)) :effects []))
+(export/type (Animation M A) (-> M (option/T (Pulse A)) :effects []))
 
 ; Pairs a headless runtime with a view that responds to the available size.
-(struct (T Model Msg) [
+(export/struct (T Model Msg) [
   (state (r/State Model Msg))
   (view (-> Model i32/T i32/T (v/T Msg) :effects []))
   (dirty (option/T (-> Model bool/T :effects [])) :optional)
@@ -23,7 +23,7 @@
   (animate (option/T (Animation Model Msg)) :optional)])
 
 ; Builds a model-only application without commands or subscriptions.
-(fn (sandbox M A) [(initial M) (update (-> A M M :effects []))
+(export/fn (sandbox M A) [(initial M) (update (-> A M M :effects []))
   (view (-> M i32/T i32/T (v/T A) :effects []))
   (dirty (option/T (-> M bool/T :effects [])) :optional)
   (dialog (option/T (Modal M A)) :optional)
@@ -31,7 +31,7 @@
   (new T (r/sandbox update initial) view dirty dialog animate))
 
 ; Builds an application with an initial command list, update, subscriptions and view.
-(fn (element M A) [(initial (r/Step M A)) (update (-> A M (r/Step M A) :effects []))
+(export/fn (element M A) [(initial (r/Step M A)) (update (-> A M (r/Step M A) :effects []))
   (subscriptions (-> M (array/T (r/Sub A)) :effects []))
   (view (-> M i32/T i32/T (v/T A) :effects []))
   (dirty (option/T (-> M bool/T :effects [])) :optional)
@@ -41,14 +41,14 @@
 
 ; Returns the current animation request, if any.
 ; After a gap, animations receive one sample and timers retain every delivery.
-(fn (animation M A) [(app (T M A))] (option/T (Pulse A)) :effects []
+(export/fn (animation M A) [(app (T M A))] (option/T (Pulse A)) :effects []
   (match (get app animate)
     ((Some request) (request (get (get app state) model)))
     (_ (variant option/T None))))
 
 ; Resolves the page in logical pixels relative to its surface.
 ; A host can provide less space for dialogs when the page extends past the viewport.
-(fn (frame M A) [(app (T M A)) (width i32/T) (height i32/T)
+(export/fn (frame M A) [(app (T M A)) (width i32/T) (height i32/T)
   (dialog-width i32/T :default -1) (dialog-height i32/T :default -1)]
   (result/T (v/Frame A) v/Error) :effects []
   (let/* [
@@ -65,7 +65,7 @@
       (_ (variant result/T Ok page)))))
 
 ; Tells the host when to warn before discarding a draft or an unacknowledged revision.
-(fn (unsaved M A) [(app (T M A))] bool/T :effects []
+(export/fn (unsaved M A) [(app (T M A))] bool/T :effects []
   (match (get app dirty)
     ((Some changed) (changed (get (get app state) model)))
     ((None) false)))

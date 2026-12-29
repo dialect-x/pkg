@@ -4,11 +4,11 @@
 
 ; A signal keeps its typed value and the computation that fills it together.
 ; Its edges point to older signals without storing application values.
-(enum/private Kind (Source) (Formula) (Choice (-> Vertex :effects [])))
+(enum Kind (Source) (Formula) (Choice (-> Vertex :effects [])))
 ; Each live dependency has its own registration, even between the same two vertices.
-(struct/private Edge [(from Vertex) (mut seen i64/T) (mut reader (option/T Vertex))
+(struct Edge [(from Vertex) (mut seen i64/T) (mut reader (option/T Vertex))
   (mut previous (option/T Edge)) (mut next (option/T Edge))])
-(struct/private Vertex [
+(struct Vertex [
   (kind Kind)
   (mut inputs (array/T Edge))
   (mut users (option/T Edge))
@@ -17,35 +17,35 @@
   (mut changes i64/T)
   (mut computations i64/T)
   (compute (-> bool/T :effects []))])
-(struct/private (Box A) [(mut current (option/T A))])
-(struct/private (Pending A) [(mut value A)])
+(struct (Box A) [(mut current (option/T A))])
+(struct (Pending A) [(mut value A)])
 
 ; Represents a typed signal whose dependencies stay active while observed.
-(struct/opaque (T A) [(vertex Vertex) (box (Box A))])
+(export/struct/opaque (T A) [(vertex Vertex) (box (Box A))])
 
 ; Holds the pending immutable value of a writable input.
-(struct/opaque (Input A) [(pending (Pending A)) (signal (T A)) (same (-> A A bool/T :effects []))])
+(export/struct/opaque (Input A) [(pending (Pending A)) (signal (T A)) (same (-> A A bool/T :effects []))])
 
 ; Keeps a signal in use until the consumer closes the observer.
-(struct/opaque (Observer A) [(mut signal (option/T (T A)))])
+(export/struct/opaque (Observer A) [(mut signal (option/T (T A)))])
 
 ; Reports computations, published changes, demand and pending invalidation.
 ; Demand includes direct observers and live input edges.
 ; Changes include the first value.
-(struct Stats [(computations i64/T) (changes i64/T) (demand i32/T) (dirty bool/T)])
+(export/struct Stats [(computations i64/T) (changes i64/T) (demand i32/T) (dirty bool/T)])
 
 ; Inspects a signal without making it live or forcing its value.
-(fn (stats A) [(signal (T A))] Stats :effects []
+(export/fn (stats A) [(signal (T A))] Stats :effects []
   (let v (get signal vertex)
     (new Stats (get v computations) (get v changes) (get v demand) (get v dirty))))
 
-(fn/private edge [(v Vertex)] Edge
+(fn edge [(v Vertex)] Edge
   (new Edge v (i64/from-i32 -1) (variant option/T None) (variant option/T None) (variant option/T None)))
 
-(fn/private (cached A) [(signal (T A))] A
+(fn (cached A) [(signal (T A))] A
   (match (get (get signal box) current) ((Some value) value) ((None) (trap))))
 
-(fn/private (build A) [(kind Kind) (inputs (array/T Edge))
+(fn (build A) [(kind Kind) (inputs (array/T Edge))
   (calculate (-> A :effects [])) (same (-> A A bool/T :effects []))] (T A) :effects []
   (let/* [
     (box (new (Box A) (variant option/T None)))
@@ -58,14 +58,14 @@
     (new T (new Vertex kind inputs (variant option/T None) 0 true zero zero compute) box)))
 
 ; Creates an input with an equality test shared by all its readers.
-(fn (input A) [(initial A) (same (-> A A bool/T :effects []))] (Input A) :effects []
+(export/fn (input A) [(initial A) (same (-> A A bool/T :effects []))] (Input A) :effects []
   (let pending (new Pending initial)
     (new Input pending (build (variant Kind Source) (array/literal _) (lambda [] (get pending value)) same) same)))
 
 ; Exposes the read-only side of an input.
-(fn (watch A) [(source (Input A))] (T A) :effects [] (get source signal))
+(export/fn (watch A) [(source (Input A))] (T A) :effects [] (get source signal))
 
-(fn/private prepend-readers [(cursor (option/T Edge)) (out (list/T Vertex))] (list/T Vertex)
+(fn prepend-readers [(cursor (option/T Edge)) (out (list/T Vertex))] (list/T Vertex)
   (match cursor
     ((None) out)
     ((Some item)
@@ -74,7 +74,7 @@
         ((None) (trap))))))
 
 ; Marks live dependents at most once until their next read.
-(fn/private invalidate [(work (list/T Vertex))] unit/T :effects []
+(fn invalidate [(work (list/T Vertex))] unit/T :effects []
   (match work
     ((Empty) ())
     ((Link v rest)
@@ -83,31 +83,31 @@
 
 ; Queues a replacement.
 ; A read observes only the last pending value.
-(fn (set-input A) [(source (Input A)) (value A)] unit/T :effects []
+(export/fn (set-input A) [(source (Input A)) (value A)] unit/T :effects []
   (let pending (get source pending)
     (if (apply (get source same) (get pending value) value) ()
       (do (set pending value value)
         (invalidate (list/prepend (get (watch source) vertex) (list/empty)))))))
 
 ; Transforms a single signal without reading other graph values.
-(fn (map A B) [(a (T A)) (f (-> A B :effects [])) (same (-> B B bool/T :effects []))]
+(export/fn (map A B) [(a (T A)) (f (-> A B :effects [])) (same (-> B B bool/T :effects []))]
   (T B) :effects []
   (build (variant Kind Formula) (array/literal _ (edge (get a vertex))) (lambda [] (f (cached a))) same))
 
 ; Combines two current signals, which can have different types.
-(fn (map2 A B C) [(a (T A)) (b (T B)) (f (-> A B C :effects [])) (same (-> C C bool/T :effects []))]
+(export/fn (map2 A B C) [(a (T A)) (b (T B)) (f (-> A B C :effects [])) (same (-> C C bool/T :effects []))]
   (T C) :effects []
   (build (variant Kind Formula) (array/literal _ (edge (get a vertex)) (edge (get b vertex)))
     (lambda [] (f (cached a) (cached b))) same))
 
 ; Follows a condition and the selected one of two existing signals.
-(fn (choose A) [(flag (T bool/T)) (yes (T A)) (no (T A)) (same (-> A A bool/T :effects []))]
+(export/fn (choose A) [(flag (T bool/T)) (yes (T A)) (no (T A)) (same (-> A A bool/T :effects []))]
   (T A) :effects []
   (let pick (lambda [] (if (cached flag) yes no))
     (build (variant Kind Choice (lambda [] (get (pick) vertex)))
       (array/literal _ (edge (get flag vertex))) (lambda [] (cached (pick))) same)))
 
-(fn/private (range A) [(items (array/T (T A))) (start i32/T) (count i32/T)
+(fn (range A) [(items (array/T (T A))) (start i32/T) (count i32/T)
   (combine (-> A A A :effects [])) (same (-> A A bool/T :effects []))] (T A)
   (if (= count 1) (array/get items start)
     (let half (i32// count 2)
@@ -116,12 +116,12 @@
 
 ; Combines a fixed sequence in order using a balanced tree and an associative operation.
 ; Returns None for an empty sequence.
-(fn (reduce A) [(items (array/T (T A))) (combine (-> A A A :effects []))
+(export/fn (reduce A) [(items (array/T (T A))) (combine (-> A A A :effects []))
   (same (-> A A bool/T :effects []))] (option/T (T A)) :effects []
   (if (= (array/length items) 0) (variant option/T None)
     (variant option/T Some (range items 0 (array/length items) combine same))))
 
-(fn/private link [(item Edge) (to Vertex) (adding bool/T)] unit/T
+(fn link [(item Edge) (to Vertex) (adding bool/T)] unit/T
   (let parent (get item from)
     (if adding
       (do
@@ -141,7 +141,7 @@
         (set item next (variant option/T None))))))
 
 ; Connects a vertex on its first live demand and disconnects it on its last release.
-(fn/private demand [(work (list/T Vertex)) (adding bool/T)] unit/T :effects []
+(fn demand [(work (list/T Vertex)) (adding bool/T)] unit/T :effects []
   (match work
     ((Empty) ())
     ((Link v rest)
@@ -162,19 +162,19 @@
                 (demand todo adding)))))))))
 
 ; Subscribes without forcing a calculation.
-(fn (observe A) [(signal (T A))] (Observer A) :effects []
+(export/fn (observe A) [(signal (T A))] (Observer A) :effects []
   (do (demand (list/prepend (get signal vertex) (list/empty)) true)
     (new Observer (variant option/T Some signal))))
 
 ; Closes an observer once and releases unused reverse edges.
-(fn (close A) [(root (Observer A))] unit/T :effects []
+(export/fn (close A) [(root (Observer A))] unit/T :effects []
   (match (get root signal)
     ((None) ())
     ((Some signal)
       (do (set root signal (variant option/T None))
         (demand (list/prepend (get signal vertex) (list/empty)) false)))))
 
-(fn/private choose-branch [(v Vertex) (selected Vertex)] unit/T
+(fn choose-branch [(v Vertex) (selected Vertex)] unit/T
   (let/* [
     (inputs (get v inputs))
     (prior (= (array/length inputs) 2))]
@@ -187,7 +187,7 @@
         (link (array/get (get v inputs) 1) v true)
         (demand (list/prepend selected (list/empty)) true)))))
 
-(fn/private update [(v Vertex)] unit/T
+(fn update [(v Vertex)] unit/T
   (let changed (array/fold (get v inputs) false (lambda [acc item]
     (let/* [
       (revision (get (get item from) changes))
@@ -202,7 +202,7 @@
 
 ; Settles the next dirty input before computing its user.
 ; A choice settles its selector before connecting the selected branch.
-(fn/private settle [(work (list/T Vertex))] unit/T :effects []
+(fn settle [(work (list/T Vertex))] unit/T :effects []
   (match work
     ((Empty) ())
     ((Link v rest)
@@ -218,7 +218,7 @@
 
 ; Updates the live dependencies of this observer.
 ; Returns `None` after close.
-(fn (read A) [(root (Observer A))] (option/T A) :effects []
+(export/fn (read A) [(root (Observer A))] (option/T A) :effects []
   (match (get root signal)
     ((None) (variant option/T None))
     ((Some signal)

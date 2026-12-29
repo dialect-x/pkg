@@ -4,50 +4,50 @@
 (import std/array)
 
 ; Describes a rectangle including its left and top edges and excluding its right and bottom edges.
-(struct Box [(x i32/T) (y i32/T) (width i32/T) (height i32/T)])
+(export/struct Box [(x i32/T) (y i32/T) (width i32/T) (height i32/T)])
 
 ; Specifies a preferred length, a share of free space or a fraction in thousandths.
-(enum Basis (Pixels i32/T) (Share i32/T) (Percent i32/T))
+(export/enum Basis (Pixels i32/T) (Share i32/T) (Percent i32/T))
 
 ; Bounds a track's preferred length by inclusive limits.
-(struct Track [(basis Basis) (min i32/T) (max i32/T)])
+(export/struct Track [(basis Basis) (min i32/T) (max i32/T)])
 
 ; Gives the offset from the start of the axis and the assigned length.
-(struct Slot [(at i32/T) (size i32/T)])
+(export/struct Slot [(at i32/T) (size i32/T)])
 
-(fn/private bound [] i32/T 16384)
+(fn bound [] i32/T 16384)
 
 ; Requests a fixed length in the same integer units as the enclosing box.
-(fn pixels [(size i32/T)] Track (new Track (variant Basis Pixels size) 0 (bound)))
+(export/fn pixels [(size i32/T)] Track (new Track (variant Basis Pixels size) 0 (bound)))
 
 ; Requests a positive weight of the space left after preferred lengths.
-(fn share [(weight i32/T)] Track (new Track (variant Basis Share weight) 0 (bound)))
+(export/fn share [(weight i32/T)] Track (new Track (variant Basis Share weight) 0 (bound)))
 
 ; Requests a fraction of the length left after gaps, with 1000 denoting the whole.
-(fn percent [(thousandths i32/T)] Track (new Track (variant Basis Percent thousandths) 0 (bound)))
+(export/fn percent [(thousandths i32/T)] Track (new Track (variant Basis Percent thousandths) 0 (bound)))
 
 ; Returns the track with its lower and upper limits replaced.
-(fn limit [(track Track) (min i32/T) (max i32/T)] Track
+(export/fn limit [(track Track) (min i32/T) (max i32/T)] Track
   (new Track (get track basis) min max))
 
-(fn/private min [(a i32/T) (b i32/T)] i32/T (if (< a b) a b))
-(fn/private max [(a i32/T) (b i32/T)] i32/T (if (> a b) a b))
+(fn min [(a i32/T) (b i32/T)] i32/T (if (< a b) a b))
+(fn max [(a i32/T) (b i32/T)] i32/T (if (> a b) a b))
 
 ; Avoid forming a far edge that might exceed the coordinate range.
 ; A negative difference between ordered endpoints means the distance exceeds any length.
-(fn/private remaining [(start i32/T) (length i32/T) (at i32/T)] i32/T
+(fn remaining [(start i32/T) (length i32/T) (at i32/T)] i32/T
   (let offset (- at start)
     (if (or (< at start) (< offset 0) (>= offset length)) 0 (- length offset))))
 
 ; Tests membership in a half-open rectangle.
 ; A nonpositive extent makes the rectangle empty.
-(fn contains [(box Box) (x i32/T) (y i32/T)] bool/T
+(export/fn contains [(box Box) (x i32/T) (y i32/T)] bool/T
   (and (> (remaining (get box x) (get box width) x) 0)
     (> (remaining (get box y) (get box height) y) 0)))
 
 ; Returns the overlap at the greater origin on each axis.
 ; Disjoint or touching intervals give zero length on that axis.
-(fn intersect [(a Box) (b Box)] Box
+(export/fn intersect [(a Box) (b Box)] Box
   (let/* [
     (x (max (get a x) (get b x)))
     (y (max (get a y) (get b y)))]
@@ -55,26 +55,26 @@
       (min (remaining (get a x) (get a width) x) (remaining (get b x) (get b width) x))
       (min (remaining (get a y) (get a height) y) (remaining (get b y) (get b height) y)))))
 
-(fn/private valid [(t Track)] bool/T
+(fn valid [(t Track)] bool/T
   (and (>= (get t min) 0) (<= (get t min) (get t max)) (<= (get t max) (bound))
     (match (get t basis)
       ((Pixels n) (and (>= n 0) (<= n (bound))))
       ((Share n) (and (> n 0) (<= n (bound))))
       ((Percent n) (and (>= n 0) (<= n 1000))))))
 
-(fn/private preferred [(t Track) (space i32/T)] i32/T
+(fn preferred [(t Track) (space i32/T)] i32/T
   (let n (match (get t basis)
     ((Pixels length) length)
     ((Share _) 0)
     ((Percent amount) (i32// (* space amount) 1000)))
     (min (get t max) (max (get t min) n))))
 
-(fn/private sum [(values (array/T i32/T))] i32/T
+(fn sum [(values (array/T i32/T))] i32/T
   (array/fold values 0 (lambda [a b] (+ a b))))
 
 ; Carry the division remainder so every prefix gets its rounded-down cumulative share.
 ; With at most 16384 tracks and weights, the product and carry are each at most 2^28.
-(fn/private pass [(tracks (array/T Track)) (sizes (array/T i32/T)) (weights (array/T i32/T))
+(fn pass [(tracks (array/T Track)) (sizes (array/T i32/T)) (weights (array/T i32/T))
   (space i32/T) (total i32/T) (i i32/T) (carry i32/T) (unused i32/T)] i32/T
   (if (= i (array/length tracks)) unused
     (let/* [
@@ -88,7 +88,7 @@
         (pass tracks sizes weights space total (+ i 1) (i32/% n total) (+ unused (- wanted size)))))))
 
 ; A pass that returns space removes at least one capped track from the next pass.
-(fn/private distribute [(tracks (array/T Track)) (sizes (array/T i32/T))
+(fn distribute [(tracks (array/T Track)) (sizes (array/T i32/T))
   (weights (array/T i32/T)) (space i32/T)] (array/T i32/T)
   (if (<= space 0) sizes
     (let total (sum weights)
@@ -96,7 +96,7 @@
         (let unused (pass tracks sizes weights space total 0 0 0)
           (distribute tracks sizes weights unused))))))
 
-(fn/private lengths [(tracks (array/T Track)) (space i32/T)] (array/T i32/T)
+(fn lengths [(tracks (array/T Track)) (space i32/T)] (array/T i32/T)
   (let/* [
     (lower (array/map tracks (lambda [t] (get t min))))
     (required (sum lower))]
@@ -114,12 +114,12 @@
               (_ 0))))
             (distribute tracks ideal weights (- space wanted))))))))
 
-(struct/private Cursor [(mut next i32/T)])
+(struct Cursor [(mut next i32/T)])
 
 ; Allocates slots in order after reserving equal gaps.
 ; Shrinks preferred lengths toward their minima, then shrinks impossible minima proportionally.
 ; Traps for negative gaps, invalid tracks or an extent or track count outside 0 through 16384.
-(fn arrange [(tracks (array/T Track)) (extent i32/T) (gap i32/T)] (array/T Slot)
+(export/fn arrange [(tracks (array/T Track)) (extent i32/T) (gap i32/T)] (array/T Slot)
   (let n (array/length tracks)
     (if (or (< extent 0) (> extent (bound)) (< gap 0) (> n (bound)) (! (array/all tracks valid))) (trap)
       (let/* [
@@ -131,12 +131,12 @@
           (let start (get cursor next)
             (do (set cursor next (+ start (+ between size))) (new Slot start size)))))))))
 
-(fn/private advance [(origin i32/T) (offset i32/T)] i32/T
+(fn advance [(origin i32/T) (offset i32/T)] i32/T
   (if (> origin (- 2147483647 offset)) (trap) (+ origin offset)))
 
 ; Places tracks from left to right when horizontal and from top to bottom otherwise.
 ; Preserves the other axis and traps if a slot origin would overflow a signed 32-bit coordinate.
-(fn stack [(box Box) (horizontal bool/T) (tracks (array/T Track)) (gap i32/T)] (array/T Box)
+(export/fn stack [(box Box) (horizontal bool/T) (tracks (array/T Track)) (gap i32/T)] (array/T Box)
   (let slots (arrange tracks (if horizontal (get box width) (get box height)) gap)
     (array/map slots (lambda [s]
       (if horizontal

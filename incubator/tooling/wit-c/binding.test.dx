@@ -5,7 +5,7 @@
 (import std/result)
 (import std/text)
 
-(fn/private document [(types text/T) (names text/T) (functions text/T)] json/T
+(fn document [(types text/T) (names text/T) (functions text/T)] json/T
   (let input (text/format
     "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0}}],"
     "'interfaces':[{'name':'api','package':0,'types':{" names "},'functions':{" functions "}}],"
@@ -14,13 +14,13 @@
       ((Ok value) value)
       (_ (trap)))))
 
-(fn/private header [(input json/T)] (result/T text/T text/T)
+(fn header [(input json/T)] (result/T text/T text/T)
   (binding/header input "demo:sample/api@1.0.0" "demo"))
 
-(fn/private read-call [(output text/T)] text/T
+(fn read-call [(output text/T)] text/T
   (text/format "'read-all':{'name':'read-all','kind':'freestanding','params':[], 'result':" output "}"))
 
-(fn/private rejected [(input json/T) (reason text/T)] bool/T
+(fn rejected [(input json/T) (reason text/T)] bool/T
   (match (header input)
     ((Err e) (text/contains e reason))
     (_ false)))
@@ -64,7 +64,7 @@
           (text/contains h "unsigned long *: ULONG_MAX == UINT64_MAX")))
       (_ false))))
 
-(fn/private integer-error [(types (map/T text/T text/T)) (reason text/T)] bool/T
+(fn integer-error [(types (map/T text/T text/T)) (reason text/T)] bool/T
   (let input (document "" "" (read-call "'s64'"))
     (match (binding/direct-header input "demo:sample/api@1.0.0" "api" :integers types)
       ((Err e) (text/contains e reason))
@@ -95,7 +95,7 @@
               (map/put bad kind "NotAnInteger")
               (integer-error bad "Expected a WIT integer type"))))))))
 
-(fn/private with-outputs [(input json/T) (slots (array/T i32/T))] (result/T text/T text/T)
+(fn with-outputs [(input json/T) (slots (array/T i32/T))] (result/T text/T text/T)
   (let outputs ((map/create text/T (array/T i32/T)))
     (do
       (map/put outputs "api_read_all" slots)
@@ -218,7 +218,7 @@
           (text/contains h "return wit_write_c_string(c, out);")))
       (_ false))))
 
-(fn/private mapped [(source json/T) (name text/T) (symbol text/T)] (result/T text/T text/T)
+(fn mapped [(source json/T) (name text/T) (symbol text/T)] (result/T text/T text/T)
   (let direct ((map/create text/T text/T))
     (do
       (map/put direct name symbol)
@@ -339,7 +339,7 @@
         ((Ok h) (text/contains h "_Generic(&copy_chunk, int32_t (*)(api_file *, api_chunk *, api_file *)"))
         (_ false)))))
 
-(fn/private tagged-direct [(name text/T) (tag text/T)] (result/T text/T text/T)
+(fn tagged-direct [(name text/T) (tag text/T)] (result/T text/T text/T)
   (let/* [
     (input (document (text/format
       "{'name':'store','kind':'resource'},{'kind':{'handle':{'borrow':0}}},"
@@ -417,7 +417,7 @@
           (result/is-err (binding/header source "demo:sample/absent@1.0.0" "demo"))))
       (_ false))))
 
-(fn/private flags [(n i32/T)] json/T
+(fn flags [(n i32/T)] json/T
   (let items (array/init n (lambda [i] (text/format "{'name':'bit" i "'}")))
     (document
       (text/format "{'name':'access','kind':{'flags':{'flags':[" (text/join items ",") "]}}}")
@@ -535,7 +535,7 @@
         (_ false))
       (result/is-err (binding/functions source "demo:sample/api@1.0.1")))))
 
-(fn/private resources [(functions text/T)] json/T
+(fn resources [(functions text/T)] json/T
   (document
     (text/format
       "{'name':'row','kind':'resource'},{'kind':{'handle':{'own':0}}},"
@@ -677,7 +677,7 @@
           (text/contains h "demo_packet demo_read_all(wit_call *c)")))
       (_ false))))
 
-(fn/private imported [(owner text/T) (types text/T) (output text/T :default "3")] json/T
+(fn imported [(owner text/T) (types text/T) (output text/T :default "3")] json/T
   (let raw (text/format
     "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0,'clock':1}}],"
     "'interfaces':[{'name':'api','types':{'at':2,'until':3},'functions':{" (read-call output) "}},"
@@ -709,7 +709,7 @@
 (test "a raw foreign reference needs a use declaration"
   (rejected (imported "{'interface':1}" "'seconds':0,'date':1" "1") "Expected a local WIT type"))
 
-(fn/private shared-clock [(field text/T)] json/T
+(fn shared-clock [(field text/T)] json/T
   (let source (text/format
     "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0,'clock':1,'units':2}}],"
     "'interfaces':[{'name':'api','types':{'when':2},'functions':{" (read-call "2") "}},"
@@ -738,7 +738,7 @@
 (test "anonymous aliases cannot introduce C type names"
   (rejected (document "{'kind':{'type':'s16'}}" "" (read-call "0")) "Expected a named WIT alias"))
 
-(fn/private shared-resource [(owner text/T :default "1") (target text/T :default "3")] json/T
+(fn shared-resource [(owner text/T :default "1") (target text/T :default "3")] json/T
   (let raw (text/format
     "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0}},"
     "{'name':'demo:fs@2.1.0','interfaces':{'store':" owner "}}],"
@@ -752,14 +752,14 @@
     "{'kind':{'handle':{'own':4}}}]}")
     (match (json/read (text/replace raw "'" "\"")) ((Ok value) value) (_ (trap)))))
 
-(fn/private linked [(input json/T) (prefix text/T) (extra bool/T :default false)] (result/T text/T text/T)
+(fn linked [(input json/T) (prefix text/T) (extra bool/T :default false)] (result/T text/T text/T)
   (let sources ((map/create text/T text/T))
     (do
       (map/put sources "demo:fs/store@2.1.0" prefix)
       (if extra (map/put sources "demo:fs/store@2.1.1" "other") ())
       (binding/header input "demo:sample/api@1.0.0" "demo" :providers sources))))
 
-(fn/private shared-result [(owner text/T)] json/T
+(fn shared-result [(owner text/T)] json/T
   (let raw (text/format
     "{'packages':[{'name':'demo:sample@1.0.0','interfaces':{'api':0}},"
     "{'name':'demo:fs@2.1.0','interfaces':{'store':1}}],"

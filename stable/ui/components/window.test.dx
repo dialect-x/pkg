@@ -1,6 +1,6 @@
 (import listbox :as lb)
 
-(fn/private range [(count i32/T) (pitch i32/T) (offset i32/T) (height i32/T)
+(fn range [(count i32/T) (pitch i32/T) (offset i32/T) (height i32/T)
   (first i32/T) (end i32/T)] bool/T
   (let seen (lb/visible count pitch offset height)
     (and (= (get seen first) first) (= (get seen end) end))))

@@ -17,7 +17,7 @@ The next read sees both changes at once.
 (import graph :as g)
 (import std/option)
 
-(fn/private same [(a i32/T) (b i32/T)] bool/T (= a b))
+(fn same [(a i32/T) (b i32/T)] bool/T (= a b))
 
 (test "one report after two edits"
   (let/* [

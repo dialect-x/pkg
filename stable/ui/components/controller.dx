@@ -2,38 +2,38 @@
 
 ; Represents one button, no button or a blocked sample.
 ; Report Blocked for a chord or invalid input.
-(enum Key (Idle) (Up) (Down) (Left) (Right) (Previous) (Next) (First) (Last) (Confirm) (Back) (Blocked)
+(export/enum Key (Idle) (Up) (Down) (Left) (Right) (Previous) (Next) (First) (Last) (Confirm) (Back) (Blocked)
   :derive [equal/Eq])
 
 ; Records a button and axes in the range -1000 to 1000.
 ; Right and down are positive.
 ; Focus and scope identify the current control and dialog, or -1 if absent.
-(struct Sample [(key Key) (x i32/T :default 0) (y i32/T :default 0)
+(export/struct Sample [(key Key) (x i32/T :default 0) (y i32/T :default 0)
   (focus i32/T :default -1) (scope i32/T :default -1)])
 
 ; Tracks one connected controller independently.
-(struct/opaque T [(held Key) (event Key) (delay i32/T) (focus i32/T) (scope i32/T)])
+(export/struct/opaque T [(held Key) (event Key) (delay i32/T) (focus i32/T) (scope i32/T)])
 
 ; Resets the cursor on attachment, disconnection or window deactivation.
-(fn create [] T :effects [] (new T (variant Key Blocked) (variant Key Idle) -1 -1 -1))
+(export/fn create [] T :effects [] (new T (variant Key Blocked) (variant Key Idle) -1 -1 -1))
 
 ; Returns one action from the last sample.
 ; Idle means no action.
-(fn event [(t T)] Key :effects [] (get t event))
+(export/fn event [(t T)] Key :effects [] (get t event))
 
 ; Drops a queued action if focus or the dialog changed before dispatch.
-(fn at [(t T) (focus i32/T) (scope i32/T)] Key :effects []
+(export/fn at [(t T) (focus i32/T) (scope i32/T)] Key :effects []
   (if (and (= focus (get t focus)) (= scope (get t scope))) (get t event) (variant Key Idle)))
 
 ; Returns milliseconds until the next repeat, or -1 when no timer is needed.
-(fn delay [(t T)] i32/T :effects [] (get t delay))
+(export/fn delay [(t T)] i32/T :effects [] (get t delay))
 
-(fn/private direction [(k Key)] bool/T
+(fn direction [(k Key)] bool/T
   (match k ((Up) true) ((Down) true) ((Left) true) ((Right) true) (_ false)))
 
 ; A stick engages at 60% and releases at 35%.
 ; At a diagonal, keep the current direction until the other axis leads it by 15 percentage points.
-(fn/private stick [(held Key) (x i32/T) (y i32/T)] Key
+(fn stick [(held Key) (x i32/T) (y i32/T)] Key
   (let/* [
     (h (if (< x 0) (- 0 x) x))
     (v (if (< y 0) (- 0 y) y))
@@ -46,7 +46,7 @@
       (_ :when (>= v 600) along)
       (_ (variant Key Idle)))))
 
-(fn/private hold [(t T) (ms i32/T)] T
+(fn hold [(t T) (ms i32/T)] T
   (let remaining (get t delay)
     (if (or (< remaining 0) (< ms remaining))
       (with t {event (variant _ Idle) delay (if (< remaining 0) -1 (- remaining ms))})
@@ -55,7 +55,7 @@
 ; Interprets a sample with elapsed milliseconds since the previous sample.
 ; A delayed poll delivers at most one movement and retains the repeat phase.
 ; Changing the focused key or dialog during a hold requires a neutral sample.
-(fn step [(t T) (s Sample) (ms i32/T)] T :effects []
+(export/fn step [(t T) (s Sample) (ms i32/T)] T :effects []
   (let/* [
     (x (get s x))
     (y (get s y))

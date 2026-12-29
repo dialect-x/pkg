@@ -6,27 +6,27 @@
 (import std/text)
 
 ; Each fixed token has an accessible name and a CSS variable.
-(struct Color [(name text/T) (slug text/T) (rgb i32/T) (active bool/T)])
+(export/struct Color [(name text/T) (slug text/T) (rgb i32/T) (active bool/T)])
 
 ; Confirmation does not change the selection until the user accepts.
-(struct Model [(items (array/T Color)) (confirm bool/T)])
+(export/struct Model [(items (array/T Color)) (confirm bool/T)])
 
 ; Select tokens and resolve the clear prompt.
-(enum Msg (Toggle i32/T) (All) (Ask) (Dismiss) (Clear))
+(export/enum Msg (Toggle i32/T) (All) (Ask) (Dismiss) (Clear))
 
 ; Select the first three colors.
-(fn initial [] Model :effects []
+(export/fn initial [] Model :effects []
   (new Model (array/literal _
     (new Color "Blue" "blue" 616922 true)
     (new Color "Green" "green" 1736503 true)
     (new Color "Violet" "violet" 8540383 true)
     (new Color "Red" "red" 11936548 false)) false))
 
-(fn/private select-all [(m Model) (value bool/T)] Model
+(fn select-all [(m Model) (value bool/T)] Model
   (new Model (array/map (get m items) (lambda [item] (with item {active value}))) false))
 
 ; Build a fresh selection so earlier frames keep their values.
-(fn update [(msg Msg) (m Model)] Model :effects []
+(export/fn update [(msg Msg) (m Model)] Model :effects []
   (match msg
     ((Toggle key)
       (with m {items (array/map-indexed (get m items) (lambda [i item]
@@ -36,19 +36,19 @@
     ((Dismiss) (with m {confirm false}))
     ((Clear) (select-all m false))))
 
-(fn/private row [(i i32/T) (color Color)] (v/Slot Msg)
+(fn row [(i i32/T) (color Color)] (v/Slot Msg)
   (let value (get color rgb)
     (v/fill (v/row (array/literal _
       (v/fill (v/toggle (+ 50 i) (get color name) (get color active) (variant Msg Toggle i)))
       (v/fill (v/sample (+ 54 i) (c/hex value) value))) :gap 12))))
 
-(fn/private css [(items (array/T Color))] text/T
+(fn css [(items (array/T Color))] text/T
   (let rows (array/map items (lambda [item]
     (text/format "  --" (get item slug) ": " (c/hex (get item rgb)) ";")))
     (text/format ":root {\n" (text/join rows "\n") "\n}\n")))
 
 ; Show the selection and only enable commands that can change it.
-(fn body [(m Model)] (v/T Msg) :effects []
+(export/fn body [(m Model)] (v/T Msg) :effects []
   (let/* [
     (items (get m items))
     (active (array/filter items (lambda [color] (get color active))))
@@ -65,7 +65,7 @@
           :disabled (= count 0)))) :gap 6))) :gap 10)))
 
 ; Keep Cancel first and handle Escape inside the modal scope.
-(fn dialog [(m Model) (width i32/T) (_ i32/T)] (option/T (v/Dialog Msg)) :effects []
+(export/fn dialog [(m Model) (width i32/T) (_ i32/T)] (option/T (v/Dialog Msg)) :effects []
   (if (! (get m confirm)) (variant option/T None)
     (let/* [
       (title "Clear selection?")
@@ -78,10 +78,10 @@
           (v/fill (v/button 74 "Clear" (variant Msg Clear) :tone (variant v/Tone Danger)))) :gap 8))) :gap 8)))]
       (variant option/T Some (new v/Dialog 70 title size 168 content)))))
 
-(fn/private view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
+(fn view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
   (v/column (array/literal _
     (v/fixed 40 (v/label 1 "Palette" :tone (variant v/Tone Heading)))
     (v/fill (body m))) :gap 12))
 
 ; Mount the stand-alone selection tool.
-(fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view :dialog dialog))
+(export/fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view :dialog dialog))

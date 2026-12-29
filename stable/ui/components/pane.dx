@@ -2,40 +2,40 @@
 (import std/option)
 
 ; Keeps the preferred dock when space forces a temporary layout.
-(enum Side (Left) (Right) (Bottom))
+(export/enum Side (Left) (Right) (Bottom))
 
 ; Specifies minimum content sizes and divider thickness in logical pixels.
-(struct Limits [(main-width i32/T) (main-height i32/T) (panel-width i32/T) (panel-height i32/T) (grip i32/T)])
+(export/struct Limits [(main-width i32/T) (main-height i32/T) (panel-width i32/T) (panel-height i32/T) (grip i32/T)])
 
 ; Retains the committed width and height preferences.
 ; Capture holds just one draft.
-(struct T [(side Side) (width i32/T) (height i32/T) (inspector bool/T) (owner i32/T) (draft i32/T)])
+(export/struct T [(side Side) (width i32/T) (height i32/T) (inspector bool/T) (owner i32/T) (draft i32/T)])
 
 ; Chooses an exclusive compact page or a split with a resolved dock position.
-(enum Mode (Main) (Inspector) (Split Side))
+(export/enum Mode (Main) (Inspector) (Split Side))
 
 ; Measures the divider's leading coordinate from the left or top.
 ; The space field excludes the divider.
-(struct View [(mode Mode) (leading i32/T) (space i32/T) (grip i32/T) (scale (option/T d/Info))])
+(export/struct View [(mode Mode) (leading i32/T) (space i32/T) (grip i32/T) (scale (option/T d/Info))])
 
-(fn/private positive [(n i32/T)] i32/T (if (< n 1) 1 n))
+(fn positive [(n i32/T)] i32/T (if (< n 1) 1 n))
 
 ; Starts on the canvas in compact layouts.
-(fn create [(side Side) (width i32/T) (height i32/T)] T :effects []
+(export/fn create [(side Side) (width i32/T) (height i32/T)] T :effects []
   (new T side (positive width) (positive height) false -1 0))
 
 ; Releases a drag without changing either preference.
-(fn cancel [(state T)] T :effects [] (with state {owner -1 draft 0}))
+(export/fn cancel [(state T)] T :effects [] (with state {owner -1 draft 0}))
 
 ; Selects the preferred inspector edge.
-(fn dock [(state T) (side Side)] T :effects []
+(export/fn dock [(state T) (side Side)] T :effects []
   (with (cancel state) {side side}))
 
 ; Changes which pane is visible when only one can fit.
-(fn switch [(state T)] T :effects []
+(export/fn switch [(state T)] T :effects []
   (with (cancel state) {inspector (! (get state inspector))}))
 
-(fn/private split [(s T) (side Side) (space i32/T) (grip i32/T)
+(fn split [(s T) (side Side) (space i32/T) (grip i32/T)
   (main i32/T) (panel i32/T)] View
   (let/* [
     (left (match side ((Left) true) (_ false)))
@@ -50,7 +50,7 @@
         (variant option/T Some (new d/Info low high 1 leading (get s owner)))))))
 
 ; Tries the requested dock, then the other axis before switching to a single pane.
-(fn layout [(s T) (limits Limits) (w i32/T) (h i32/T)] View :effects []
+(export/fn layout [(s T) (limits Limits) (w i32/T) (h i32/T)] View :effects []
   (let/* [
     (mw (positive (get limits main-width)))
     (mh (positive (get limits main-height)))
@@ -69,14 +69,14 @@
         (new View (if (get s inspector) (variant Mode Inspector) (variant Mode Main))
           0 0 0 (variant option/T None))))))
 
-(fn/private store [(s T) (side Side) (size i32/T)] T
+(fn store [(s T) (side Side) (size i32/T)] T
   (match side
     ((Bottom) (with (cancel s) {height size}))
     (_ (with (cancel s) {width size}))))
 
 ; Lets only the current owner finish a resize.
 ; A keyboard step commits immediately.
-(fn adjust [(s T) (v View) (c d/Change)] T :effects []
+(export/fn adjust [(s T) (v View) (c d/Change)] T :effects []
   (match (get v mode)
     ((Split side)
       (let/* [

@@ -1,7 +1,7 @@
 (import layout)
 
 ; Checks whether the point lies within a half-open rectangle.
-(fn geometry--contains [
+(export/fn geometry--contains [
   (left i32/T)
   (top i32/T)
   (width i32/T)

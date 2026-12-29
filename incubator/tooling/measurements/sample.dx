@@ -9,13 +9,13 @@
 (import std/text)
 
 ; Reports the sample count and the two rounded nearest-rank percentiles.
-(struct Distribution [(samples i32/T) (p50 f64/T) (p95 f64/T)] :derive [json/Encode])
+(export/struct Distribution [(samples i32/T) (p50 f64/T) (p95 f64/T)] :derive [json/Encode])
 
-(fn/private scale [(places i32/T)] (option/T f64/T)
+(fn scale [(places i32/T)] (option/T f64/T)
   (let factor (try/option (f64/of-text (text/format "1e" places)))
     (if (and (f64/is-finite factor) (f64/> factor (f64/literal 0.0))) (variant _ Some factor) (variant _ None))))
 
-(fn/private rounded [(value f64/T) (factor f64/T)] f64/T
+(fn rounded [(value f64/T) (factor f64/T)] f64/T
   (let/* [
     (scaled (f64/* value factor))
     (whole (f64/floor scaled))]
@@ -25,19 +25,19 @@
 
 ; Rounds one value with ties toward positive infinity after binary floating-point scaling.
 ; Returns the original value if the scale or result cannot be represented.
-(fn round [(value f64/T) (places i32/T :default 1)] f64/T
+(export/fn round [(value f64/T) (places i32/T :default 1)] f64/T
   (match (scale places)
     ((Some factor) (let result (rounded value factor)
       (if (f64/is-finite result) result value)))
     (_ value)))
 
-(fn/private compare [(left f64/T) (right f64/T)] order/T
+(fn compare [(left f64/T) (right f64/T)] order/T
   (if (f64/< left right) (variant _ Less)
     (if (f64/> left right) (variant _ Greater) (variant _ Equal))))
 
 ; Summarizes finite nonnegative samples without changing their order.
 ; Returns None for empty or invalid input, an invalid scale or an overflow.
-(fn summarize [(samples (array/T f64/T)) (places i32/T :default 1)] (option/T Distribution)
+(export/fn summarize [(samples (array/T f64/T)) (places i32/T :default 1)] (option/T Distribution)
   (if (and (> (array/length samples) 0)
     (array/all samples (lambda [n] (and (f64/is-finite n) (f64/>= n (f64/literal 0.0))))))
     (let/* [

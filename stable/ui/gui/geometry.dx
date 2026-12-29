@@ -2,42 +2,42 @@
 (import std/equal)
 
 ; Describes a half-open rectangle in signed logical pixels.
-(struct Rect [(x i32/T) (y i32/T) (width i32/T) (height i32/T)] :derive [equal/Eq])
+(export/struct Rect [(x i32/T) (y i32/T) (width i32/T) (height i32/T)] :derive [equal/Eq])
 
 ; Specifies a fixed length or a share of the remaining space.
 ; Fixed tracks keep their length when clipped.
 ; Shares divide the remainder.
-(enum Size (Pixels i32/T) (Share i32/T))
+(export/enum Size (Pixels i32/T) (Share i32/T))
 
-(fn/private high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
+(fn high [(x i32/T) (y i32/T)] i32/T (if (> x y) x y))
 
-(struct/private Budget [(pixels i64/T) (shares i64/T)])
+(struct Budget [(pixels i64/T) (shares i64/T)])
 
-(fn/private reserve [(total Budget) (size Size)] Budget
+(fn reserve [(total Budget) (size Size)] Budget
   (match size
     ((Pixels n) (with total {pixels (i64/+ (get total pixels) (i64/from-i32 (high 0 n)))}))
     ((Share n) (with total {shares (i64/+ (get total shares) (i64/from-i32 (high 0 n)))}))))
 
-(fn/private costs [(sizes (array/T Size)) (gap i32/T)] Budget
+(fn costs [(sizes (array/T Size)) (gap i32/T)] Budget
   (let between (i64/* (i64/from-i32 (high 0 (- (array/length sizes) 1))) (i64/from-i32 gap))
     (array/fold sizes (new Budget between (i64/from-i32 0)) reserve)))
 
 ; Includes fixed overflow in the logical span so a parent can clip it.
-(fn minimum [(sizes (array/T Size)) (gap i32/T)] i64/T :effects []
+(export/fn minimum [(sizes (array/T Size)) (gap i32/T)] i64/T :effects []
   (get (costs sizes gap) pixels))
 
-(struct/private Cursor [(mut at i64/T) (mut carry i64/T)])
+(struct Cursor [(mut at i64/T) (mut carry i64/T)])
 
 ; Carry each remainder into the next numerator.
 ; This rounds cumulative boundaries without multiplying a potentially wide sum of weights by the span.
-(fn/private share [(cursor Cursor) (room i64/T) (n i32/T) (total i64/T)] i32/T
+(fn share [(cursor Cursor) (room i64/T) (n i32/T) (total i64/T)] i32/T
   (if (<= n 0) 0
     (let raw (i64/+ (i64/* room (i64/from-i32 n)) (get cursor carry))
       (do (set cursor carry (i64/% raw total)) (i64/low-bits (i64// raw total))))))
 
 ; Places the tracks in order.
 ; Never wrap an offscreen origin back into the view.
-(fn stack [(r Rect) (across bool/T) (sizes (array/T Size)) (gap i32/T)] (array/T Rect) :effects []
+(export/fn stack [(r Rect) (across bool/T) (sizes (array/T Size)) (gap i32/T)] (array/T Rect) :effects []
   (let/* [
     (zero (i64/from-i32 0))
     (extent (i64/from-i32 (if across (get r width) (get r height))))

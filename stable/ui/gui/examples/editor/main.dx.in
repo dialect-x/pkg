@@ -6,16 +6,16 @@
 (import std/text)
 
 ; A local checkpoint lasts for this session. Export writes the current text.
-(struct Model [(draft text/T) (kept text/T) (selection (option/T prose/Range)) (request i32/T)])
+(export/struct Model [(draft text/T) (kept text/T) (selection (option/T prose/Range)) (request i32/T)])
 
 ; Editing publishes the whole text, including newlines.
-(enum Msg (Edit text/T) (Keep) (Revert) (Changes))
+(export/enum Msg (Edit text/T) (Keep) (Revert) (Changes))
 
 ; Start on a blank page.
-(fn initial [] Model :effects [] (new Model "" "" (variant option/T None) 0))
+(export/fn initial [] Model :effects [] (new Model "" "" (variant option/T None) 0))
 
 ; Keep or restore a snapshot without changing it on subsequent keystrokes.
-(fn update [(msg Msg) (m Model)] Model :effects []
+(export/fn update [(msg Msg) (m Model)] Model :effects []
   (match msg
     ((Edit s) (with m {draft s selection (variant option/T None)}))
     ((Keep) (with m {kept (get m draft) selection (variant option/T None)}))
@@ -23,7 +23,7 @@
     ((Changes) (with m {selection (prose/changes (get m kept) (get m draft)) request (- 1 (get m request))}))))
 
 ; Embed the editor in another program using v/map.
-(fn body [(m Model)] (v/T Msg) :effects []
+(export/fn body [(m Model)] (v/T Msg) :effects []
   (let/* [
     (s (get m draft))
     (words (prose/word-count s))
@@ -44,10 +44,10 @@
         (v/fixed 88 (v/download 86 "Save .txt" (variant v/Format Plain) (lambda [] s) :disabled (text/= s ""))))
         :gap 6))) :gap 8)))
 
-(fn/private view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
+(fn view [(m Model) (_ i32/T) (_ i32/T)] (v/T Msg) :effects []
   (v/column (array/literal _
     (v/fixed 40 (v/label 1 "Editor" :tone (variant v/Tone Heading)))
     (v/fill (body m))) :gap 12))
 
 ; Mount the stand-alone plain-text editor.
-(fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view))
+(export/fn program [] (p/T Model Msg) :effects [] (p/sandbox (initial) update view))

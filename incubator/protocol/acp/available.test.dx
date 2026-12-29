@@ -4,12 +4,12 @@
 (import std/jsonrpc)
 (import std/text)
 
-(struct/private InputFixture [(name text/T) (description text/T) (input json/T)] :derive [json/Encode])
-(struct/private MissingInputFixture [(name text/T) (description text/T)] :derive [json/Encode])
-(struct/private MissingDescriptionFixture [(name text/T)] :derive [json/Encode])
-(struct/private BadHint [(hint i32/T)] :derive [json/Encode])
+(struct InputFixture [(name text/T) (description text/T) (input json/T)] :derive [json/Encode])
+(struct MissingInputFixture [(name text/T) (description text/T)] :derive [json/Encode])
+(struct MissingDescriptionFixture [(name text/T)] :derive [json/Encode])
+(struct BadHint [(hint i32/T)] :derive [json/Encode])
 
-(fn/private payload [(req jsonrpc/Request)] json/T
+(fn payload [(req jsonrpc/Request)] json/T
   (match (get req params)
     ((Some (Named fields))
       (let data (variant json/T Object fields)
@@ -90,7 +90,7 @@
     ((Err _) true)
     ((Ok _) false)))
 
-(struct/private Menu [(sessionUpdate text/T) (availableCommands (array/T json/T))] :derive [json/Encode])
+(struct Menu [(sessionUpdate text/T) (availableCommands (array/T json/T))] :derive [json/Encode])
 
 (test "a malformed hint rejects the whole menu"
   (let menu (new Menu "available_commands_update" (array/literal _

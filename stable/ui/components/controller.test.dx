@@ -1,11 +1,11 @@
 (import controller :as c)
 (import std/equal)
 
-(fn/private button [(k c/Key)] c/Sample (new c/Sample {key k}))
-(fn/private stick [(x i32/T) (y i32/T)] c/Sample (new c/Sample {key (variant _ Idle) x x y y}))
-(fn/private ready [] c/T (c/step (c/create) (stick 0 0) 0))
-(fn/private sent [(t c/T) (k c/Key)] bool/T (equal/same (c/event t) k))
-(fn/private silent [(t c/T)] bool/T (sent t (variant _ Idle)))
+(fn button [(k c/Key)] c/Sample (new c/Sample {key k}))
+(fn stick [(x i32/T) (y i32/T)] c/Sample (new c/Sample {key (variant _ Idle) x x y y}))
+(fn ready [] c/T (c/step (c/create) (stick 0 0) 0))
+(fn sent [(t c/T) (k c/Key)] bool/T (equal/same (c/event t) k))
+(fn silent [(t c/T)] bool/T (sent t (variant _ Idle)))
 
 (test "queued input belongs to one focused key in one scope"
   (let action (c/step (ready) (new c/Sample {key (variant _ Confirm) focus 4 scope 17}) 1)
@@ -60,7 +60,7 @@
       (silent (c/step huge sample 0))
       (sent (c/step waiting sample 1) (variant _ Down)))))
 
-(fn/private once [(k c/Key)] bool/T
+(fn once [(k c/Key)] bool/T
   (let/* [
     (s (button k))
     (first (c/step (ready) s 1))
@@ -74,7 +74,7 @@
   (and (once (variant _ Confirm)) (once (variant _ Back))
     (once (variant _ First)) (once (variant _ Last)) (once (variant _ Next)) (once (variant _ Previous))))
 
-(fn/private blocked [(s c/Sample) (ms i32/T)] bool/T
+(fn blocked [(s c/Sample) (ms i32/T)] bool/T
   (let/* [
     (t (c/step (ready) s ms))
     (pressed (button (variant _ Confirm)))]
@@ -97,7 +97,7 @@
       (sent (c/step t s 400) (variant _ Left)))))
 
 ; Compare an irregular poll stream with a fixed series of absolute deadlines.
-(fn/private sweep [(t c/T) (now i32/T) (due i32/T) (n i32/T)] bool/T
+(fn sweep [(t c/T) (now i32/T) (due i32/T) (n i32/T)] bool/T
   (if (= n 0) true
     (let/* [
       (span (i32/% (* n 307) 823))

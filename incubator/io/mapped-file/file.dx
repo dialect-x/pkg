@@ -2,4 +2,4 @@
 (import view)
 
 ; Borrows the whole file that the application mapped for this instance.
-(fn mapped [] view/T (view/of-source (host/size) host/find host/copy))
+(export/fn mapped [] view/T (view/of-source (host/size) host/find host/copy))

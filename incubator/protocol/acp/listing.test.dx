@@ -4,13 +4,13 @@
 (import std/jsonrpc :as rpc)
 (import std/text)
 
-(struct/private Extra [(sessionId text/T) (cwd text/T) (title json/T) (updatedAt json/T)
+(struct Extra [(sessionId text/T) (cwd text/T) (title json/T) (updatedAt json/T)
   (additionalDirectories (array/T text/T)) (_meta json/T)] :derive [json/Encode])
-(struct/private Response [(sessions (array/T json/T)) (nextCursor json/T)] :derive [json/Encode])
-(struct/private Query [(cwd json/T) (cursor json/T)] :derive [json/Encode])
-(struct/private Incomplete [(sessionId text/T)] :derive [json/Encode])
+(struct Response [(sessions (array/T json/T)) (nextCursor json/T)] :derive [json/Encode])
+(struct Query [(cwd json/T) (cursor json/T)] :derive [json/Encode])
+(struct Incomplete [(sessionId text/T)] :derive [json/Encode])
 
-(fn/private params [(req rpc/Request)] json/T
+(fn params [(req rpc/Request)] json/T
   (match (get req params)
     ((Some (Named fields)) (variant _ Object fields))
     (_ (variant _ Null))))
@@ -50,7 +50,7 @@
         ((Ok {sessions (:array) nextCursor (None)}) true)
         (_ false)))))
 
-(fn/private extra [(title json/T)] json/T
+(fn extra [(title json/T)] json/T
   (json/of (new Extra "s1" "/work" title (variant _ Null)
     (array/literal _ "/other") (json/of (new Incomplete "metadata")))))
 

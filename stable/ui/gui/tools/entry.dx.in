@@ -19,13 +19,13 @@
 (import std/utf16)
 
 ; Bump on incompatible changes to the private host record format.
-(fn bridge-version [] i32/T 8)
+(export/fn bridge-version [] i32/T 8)
 
 ; Mount another independent program instance.
-(fn init [(w i32/T) (h i32/T)] host/T (host/create (app/program) w h))
+(export/fn init [(w i32/T) (h i32/T)] host/T (host/create (app/program) w h))
 
 ; Updates page dimensions and the space available for a dialog.
-(fn resize [(app host/T) (w i32/T) (h i32/T) (dw i32/T) (dh i32/T)] bool/T
+(export/fn resize [(app host/T) (w i32/T) (h i32/T) (dw i32/T) (dh i32/T)] bool/T
   (host/resize app w h :dialog-width dw :dialog-height dh))
 (export "advance" host/advance)
 (export "animating" host/animating)
@@ -38,7 +38,7 @@
 ; Optional gamepad samples belong to the host. A neutral sample arms the device.
 (export "pad-start" pad/create)
 (export "pad-delay" pad/delay)
-(fn pad-step [(state pad/T) (code i32/T) (x i32/T) (y i32/T)
+(export/fn pad-step [(state pad/T) (code i32/T) (x i32/T) (y i32/T)
   (focus i32/T) (scope i32/T) (ms i32/T)] pad/T
   (let button (match code
     (0 (variant pad/Key Idle))
@@ -50,42 +50,42 @@
     (_ (variant pad/Key Blocked)))
     (pad/step state (new pad/Sample button x y focus scope) ms)))
 
-(fn pad-event [(state pad/T)] bool/T
+(export/fn pad-event [(state pad/T)] bool/T
   (match (pad/event state) ((Idle) false) (_ true)))
 
 ; A nonnegative result requests focus. -1 does nothing. -2 requests paint.
-(fn pad-send [(app host/T) (state pad/T) (focus i32/T)] i32/T
+(export/fn pad-send [(app host/T) (state pad/T) (focus i32/T)] i32/T
   (let scope (match (host/dialog app) ((Some modal) (get modal key)) (_ -1))
     (match (nav/handle app focus (pad/at state focus scope))
       ((Changed) -2) ((Ignored) -1) ((Focus key) key))))
 
 ; Native activation, editor changes and optional field actions.
-(fn activate [(app host/T) (key i32/T)] bool/T (host/send app key (variant v/Event Activate)))
-(fn submit [(app host/T) (key i32/T)] bool/T (host/send app key (variant v/Event Submit)))
-(fn escape [(app host/T) (key i32/T)] bool/T (host/send app key (variant v/Event Escape)))
+(export/fn activate [(app host/T) (key i32/T)] bool/T (host/send app key (variant v/Event Activate)))
+(export/fn submit [(app host/T) (key i32/T)] bool/T (host/send app key (variant v/Event Submit)))
+(export/fn escape [(app host/T) (key i32/T)] bool/T (host/send app key (variant v/Event Escape)))
 
 ; Resolve the command against the current key and accelerator together.
-(fn invoke [(app host/T) (key i32/T) (shortcut u16-array/T)] bool/T
+(export/fn invoke [(app host/T) (key i32/T) (shortcut u16-array/T)] bool/T
   (match (utf16/decode shortcut)
     ((Ok s) (host/send app key (variant v/Event Invoke s)))
     (_ false)))
 
 ; Modal controls use the ordinary node bridge with their own origin.
-(fn dialog [(app host/T)] (Nullable v/Window)
+(export/fn dialog [(app host/T)] (Nullable v/Window)
   (match (host/dialog app) ((Some w) (ref/nullable w)) (_ (ref/null v/Window))))
-(fn dialog-key [(w v/Window)] i32/T (get w key))
-(fn title [(w v/Window)] text/T (get w title))
-(fn dialog-width [(w v/Window)] i32/T (get w width))
-(fn dialog-height [(w v/Window)] i32/T (get w height))
-(fn dismiss [(w v/Window)] i32/T (get w dismiss))
-(fn background [(w v/Window)] (array/T v/Node) (get w background))
+(export/fn dialog-key [(w v/Window)] i32/T (get w key))
+(export/fn title [(w v/Window)] text/T (get w title))
+(export/fn dialog-width [(w v/Window)] i32/T (get w width))
+(export/fn dialog-height [(w v/Window)] i32/T (get w height))
+(export/fn dismiss [(w v/Window)] i32/T (get w dismiss))
+(export/fn background [(w v/Window)] (array/T v/Node) (get w background))
 
 ; The list receives typed input, including both parts of the pressed identity.
-(fn scroll [(app host/T) (key i32/T) (offset i32/T)] bool/T
+(export/fn scroll [(app host/T) (key i32/T) (offset i32/T)] bool/T
   (host/send app key (variant v/Event Browse (variant lb/Event Scroll offset))))
-(fn pick [(app host/T) (key i32/T) (index i32/T) (id i32/T)] bool/T
+(export/fn pick [(app host/T) (key i32/T) (index i32/T) (id i32/T)] bool/T
   (host/send app key (variant v/Event Browse (variant lb/Event Pick index id))))
-(fn navigate [(app host/T) (key i32/T) (code i32/T)] bool/T
+(export/fn navigate [(app host/T) (key i32/T) (code i32/T)] bool/T
   (if (or (< code 0) (> code 6)) false
     (host/send app key (variant v/Event Browse (match code
       (0 (variant lb/Event Up)) (1 (variant lb/Event Down))
@@ -93,11 +93,11 @@
       (4 (variant lb/Event Home)) (5 (variant lb/Event End)) (_ (variant lb/Event Open)))))))
 
 ; A grid pick must still refer to the same row and column in the current view.
-(fn grid-scroll [(app host/T) (key i32/T) (x i32/T) (y i32/T)] bool/T
+(export/fn grid-scroll [(app host/T) (key i32/T) (x i32/T) (y i32/T)] bool/T
   (host/send app key (variant v/Event Cell (variant g/Event Scroll x y))))
-(fn grid-pick [(app host/T) (key i32/T) (r i32/T) (c i32/T) (row-key i32/T) (col-key i32/T)] bool/T
+(export/fn grid-pick [(app host/T) (key i32/T) (r i32/T) (c i32/T) (row-key i32/T) (col-key i32/T)] bool/T
   (host/send app key (variant v/Event Cell (variant g/Event Pick r c row-key col-key))))
-(fn grid-move [(app host/T) (key i32/T) (code i32/T)] bool/T
+(export/fn grid-move [(app host/T) (key i32/T) (code i32/T)] bool/T
   (if (or (< code 0) (> code 10)) false
     (host/send app key (variant v/Event Cell (match code
       (0 (variant g/Event Up)) (1 (variant g/Event Down))
@@ -107,14 +107,14 @@
       (9 (variant g/Event First)) (_ (variant g/Event Last)))))))
 
 ; Direct tab selection uses the page's stable key.
-(fn select-tab [(app host/T) (key i32/T) (code i32/T) (id i32/T)] bool/T
+(export/fn select-tab [(app host/T) (key i32/T) (code i32/T) (id i32/T)] bool/T
   (if (or (< code 0) (> code 4)) false
     (host/send app key (variant v/Event Select (match code
       (0 (variant tab/Event Pick id)) (1 (variant tab/Event First)) (2 (variant tab/Event Last))
       (3 (variant tab/Event Previous)) (_ (variant tab/Event Next)))))))
 
 ; Absolute slider values keep coalesced motion independent of sample rate.
-(fn slide [(app host/T) (key i32/T) (code i32/T) (id i32/T) (n i32/T)] bool/T
+(export/fn slide [(app host/T) (key i32/T) (code i32/T) (id i32/T) (n i32/T)] bool/T
   (if (or (< code 0) (> code 10)) false
     (host/send app key (variant v/Event Slide (match code
       (0 (variant d/Event Start id n)) (1 (variant d/Event Move id n))
@@ -124,7 +124,7 @@
       (8 (variant d/Event PageUp)) (9 (variant d/Event First)) (_ (variant d/Event Last)))))))
 
 ; Pointer coordinates are signed so a captured stroke can leave the scene.
-(fn pointer [(app host/T) (key i32/T) (code i32/T) (id i32/T) (x i32/T) (y i32/T)] bool/T
+(export/fn pointer [(app host/T) (key i32/T) (code i32/T) (id i32/T) (x i32/T) (y i32/T)] bool/T
   (if (or (< code 0) (> code 4)) false
     (host/send app key (variant v/Event Pointer (match code
       (0 (variant c/Event Start id x y)) (1 (variant c/Event Move id x y))
@@ -132,49 +132,49 @@
       (_ (variant c/Event Nudge x y)))))))
 
 ; Export data stays lazy until the user activates a visible download.
-(fn download [(app host/T) (key i32/T)] (Nullable v/File)
+(export/fn download [(app host/T) (key i32/T)] (Nullable v/File)
   (match (host/file app key) ((Some f) (ref/nullable f)) (_ (ref/null v/File))))
-(fn/private suffix [(format v/Format)] text/T
+(fn suffix [(format v/Format)] text/T
   (match format ((Css) "css") ((Csv) "csv") ((Json) "json") ((Svg) "svg") ((Plain) "txt")))
-(fn format [(file v/File)] text/T (suffix (get file format)))
-(fn/private accept [(n v/Node)] text/T (suffix (get (get n info) accept)))
-(fn upload [(app host/T) (key i32/T) (ok bool/T) (data u16-array/T)] bool/T
+(export/fn format [(file v/File)] text/T (suffix (get file format)))
+(fn accept [(n v/Node)] text/T (suffix (get (get n info) accept)))
+(export/fn upload [(app host/T) (key i32/T) (ok bool/T) (data u16-array/T)] bool/T
   (host/send app key (variant v/Event Load
     (if (and ok (<= (u16-array/length data) 262144))
       (match (utf16/decode data) ((Ok s) (variant option/T Some s)) (_ (variant option/T None)))
       (variant option/T None)))))
-(fn payload [(file v/File)] text/T (get file contents))
+(export/fn payload [(file v/File)] text/T (get file contents))
 
-(fn edit [(app host/T) (key i32/T) (data u16-array/T)] bool/T
+(export/fn edit [(app host/T) (key i32/T) (data u16-array/T)] bool/T
   (match (utf16/decode data)
     ((Ok value) (host/send app key (variant v/Event Edit value)))
     (_ false)))
 
 ; One fixed 64 KiB scratch page. Finish each synchronous copy before another
 ; call. Validate UTF-16 only after assembling all pages of an input.
-(memory scratch 1 1)
+(export/memory scratch 1 1)
 (export "textPage" (memory scratch))
 
-(fn buffer [(length i32/T)] u16-array/T (u16-array/repeat 0 length))
+(export/fn buffer [(length i32/T)] u16-array/T (u16-array/repeat 0 length))
 
-(fn/private copy-input [(data u16-array/T) (start i32/T) (i i32/T) (n i32/T)] unit/T
+(fn copy-input [(data u16-array/T) (start i32/T) (i i32/T) (n i32/T)] unit/T
   (if (>= i n) ()
     (do
       (u16-array/set data (+ start i) (memory/load-u16 scratch (* 2 i)))
       (copy-input data start (+ 1 i) n))))
 
 ; Read a page of units supplied by the host.
-(fn ingest [(data u16-array/T) (start i32/T) (count i32/T)] unit/T
+(export/fn ingest [(data u16-array/T) (start i32/T) (count i32/T)] unit/T
   (copy-input data start 0 count))
 
-(fn/private copy-output [(dest i32/T) (s text/T) (start i32/T) (i i32/T) (n i32/T)] unit/T
+(fn copy-output [(dest i32/T) (s text/T) (start i32/T) (i i32/T) (n i32/T)] unit/T
   (if (>= i n) ()
     (do
       (memory/store-i16 scratch (+ dest (* 2 i)) (text/code-unit-at s (+ start i)))
       (copy-output dest s start (+ 1 i) n))))
 
 ; Fill the scratch page and return the number of units copied.
-(fn extract [(s text/T) (start i32/T)] i32/T
+(export/fn extract [(s text/T) (start i32/T)] i32/T
   (let/* [
     (left (- (text/code-unit-length s) start))
     (count (if (> left 32768) 32768 left))]
@@ -182,13 +182,13 @@
 
 ; Read one chunk from a retained display list. A shape carries an additional
 ; layer key before its clipped x, y, width, height and packed RGBA bytes.
-(fn scene [(n v/Node)] sc/View
+(export/fn scene [(n v/Node)] sc/View
   (match (get (get n info) scene) ((Some frame) frame) (_ (trap))))
-(fn layer [(f sc/View)] i32/T (get f selected))
-(fn inspect [(app host/T) (key i32/T) (x i32/T) (y i32/T)] bool/T
+(export/fn layer [(f sc/View)] i32/T (get f selected))
+(export/fn inspect [(app host/T) (key i32/T) (x i32/T) (y i32/T)] bool/T
   (host/send app key (variant v/Event Inspect x y)))
 
-(fn/private copy-shapes [(items (array/T sc/Rect)) (start i32/T) (i i32/T)] i32/T
+(fn copy-shapes [(items (array/T sc/Rect)) (start i32/T) (i i32/T)] i32/T
   (if (or (= i 2048) (>= (+ start i) (array/length items))) i
     (let/* [
       (item (array/get items (+ start i)))
@@ -203,27 +203,27 @@
         (memory/store-i32 scratch (+ at 20) (get item rgba))
         (copy-shapes items start (+ i 1))))))
 
-(fn shapes [(f sc/View) (start i32/T)] i32/T
+(export/fn shapes [(f sc/View) (start i32/T)] i32/T
   (if (or (< start 0) (>= start (array/length (get f items)))) 0
     (copy-shapes (get f items) start 0)))
 
 ; One record per call, decoded immediately by web/program.js. All integer
 ; fields precede text. A text field starts with its UTF-16 length. At the first
 ; overflow stop packing and let the reader page in that field and the suffix.
-(struct/private Writer [(mut at i32/T)])
+(struct Writer [(mut at i32/T)])
 
-(fn/private number [(w Writer) (n i32/T)] unit/T
+(fn number [(w Writer) (n i32/T)] unit/T
   (do
     (memory/store-i32 scratch (get w at) n)
     (set w at (+ (get w at) 4))))
 
-(fn/private flag [(w Writer) (b bool/T)] unit/T
+(fn flag [(w Writer) (b bool/T)] unit/T
   (number w (if b 1 0)))
 
-(fn/private rectangle [(w Writer) (r layout/Rect)] unit/T
+(fn rectangle [(w Writer) (r layout/Rect)] unit/T
   (do (number w (get r x)) (number w (get r y)) (number w (get r width)) (number w (get r height))))
 
-(fn/private field [(w Writer) (s text/T)] unit/T
+(fn field [(w Writer) (s text/T)] unit/T
   (let at (get w at)
     (if (> at 65532) ()
       (let n (text/code-unit-length s)
@@ -235,24 +235,24 @@
             (set w at (+ (get w at) (* 2 n)))))))))
 
 ; Long or trailing strings can still use the full page through extract.
-(fn name [(n v/Node)] text/T (get (get n info) name))
-(fn value [(n v/Node)] text/T (get (get n info) text))
-(fn hint [(n v/Node)] text/T (get (get n info) hint))
-(fn shortcut [(n v/Node)] text/T (get (get n info) shortcut))
-(fn tabs [(n v/Node)] tab/View (match (get (get n info) tabs) ((Some data) data) (_ (trap))))
-(fn tab-count [(data tab/View)] i32/T (array/length (get data items)))
-(fn tab-selected [(data tab/View)] i32/T (get data selected))
-(fn tab [(data tab/View) (i i32/T)] tab/Item (array/get (get data items) i))
-(fn tab-id [(item tab/Item)] i32/T (get item key))
-(fn tab-label [(item tab/Item)] text/T (get item label))
-(fn tab-disabled [(item tab/Item)] bool/T (get item disabled))
+(export/fn name [(n v/Node)] text/T (get (get n info) name))
+(export/fn value [(n v/Node)] text/T (get (get n info) text))
+(export/fn hint [(n v/Node)] text/T (get (get n info) hint))
+(export/fn shortcut [(n v/Node)] text/T (get (get n info) shortcut))
+(export/fn tabs [(n v/Node)] tab/View (match (get (get n info) tabs) ((Some data) data) (_ (trap))))
+(export/fn tab-count [(data tab/View)] i32/T (array/length (get data items)))
+(export/fn tab-selected [(data tab/View)] i32/T (get data selected))
+(export/fn tab [(data tab/View) (i i32/T)] tab/Item (array/get (get data items) i))
+(export/fn tab-id [(item tab/Item)] i32/T (get item key))
+(export/fn tab-label [(item tab/Item)] text/T (get item label))
+(export/fn tab-disabled [(item tab/Item)] bool/T (get item disabled))
 
 ; Only visible rows are marshalled, in absolute index order.
-(fn listing [(n v/Node)] lb/View
+(export/fn listing [(n v/Node)] lb/View
   (match (get (get n info) listing) ((Some list) list) (_ (trap))))
-(fn unchanged [(old lb/View) (current lb/View)] bool/T (equal/same old current))
+(export/fn unchanged [(old lb/View) (current lb/View)] bool/T (equal/same old current))
 
-(fn list-window [(list lb/View)] i32/T
+(export/fn list-window [(list lb/View)] i32/T
   (let w (new Writer 0)
     (do
       (number w (get list count))
@@ -263,7 +263,7 @@
       (number w (get list height))
       (array/length (get list items)))))
 
-(fn item [(list lb/View) (i i32/T)] lb/Item
+(export/fn item [(list lb/View) (i i32/T)] lb/Item
   (let/* [
     (w (new Writer 0))
     (row (array/get (get list items) i))]
@@ -273,47 +273,47 @@
       (field w (get row label))
       (field w (get row detail))
       row)))
-(fn item-label [(row lb/Item)] text/T (get row label))
-(fn item-detail [(row lb/Item)] text/T (get row detail))
+(export/fn item-label [(row lb/Item)] text/T (get row label))
+(export/fn item-detail [(row lb/Item)] text/T (get row detail))
 
-(fn grid [(n v/Node)] v/Grid
+(export/fn grid [(n v/Node)] v/Grid
   (match (get (get n info) grid) ((Some frame) frame) (_ (trap))))
-(fn grid-heading [(frame v/Grid)] text/T (get frame heading))
-(fn grid-gutter [(frame v/Grid)] i32/T (get frame gutter))
-(fn grid-sorted [(frame v/Grid)] i32/T (get frame sorted))
-(fn grid-descending [(frame v/Grid)] bool/T (get frame descending))
-(fn grid-rows [(frame v/Grid)] lb/View (get (get frame data) rows))
-(fn grid-columns [(frame v/Grid)] lb/View (get (get frame data) columns))
+(export/fn grid-heading [(frame v/Grid)] text/T (get frame heading))
+(export/fn grid-gutter [(frame v/Grid)] i32/T (get frame gutter))
+(export/fn grid-sorted [(frame v/Grid)] i32/T (get frame sorted))
+(export/fn grid-descending [(frame v/Grid)] bool/T (get frame descending))
+(export/fn grid-rows [(frame v/Grid)] lb/View (get (get frame data) rows))
+(export/fn grid-columns [(frame v/Grid)] lb/View (get (get frame data) columns))
 ; Pack cell text in row-major order. The first field that does not fit
 ; and its successors are retrieved separately through grid-value.
-(fn grid-cells [(frame v/Grid)] unit/T
+(export/fn grid-cells [(frame v/Grid)] unit/T
   (let w (new Writer 0)
     (array/for-each (get (get frame data) cells) (lambda [row]
       (array/for-each row (lambda [value] (field w value)))))))
 
-(fn grid-value [(frame v/Grid) (r i32/T) (c i32/T)] text/T
+(export/fn grid-value [(frame v/Grid) (r i32/T) (c i32/T)] text/T
   (array/get (array/get (get (get frame data) cells) r) c))
 
 ; Stable host strings independent of enum order.
-(fn/private role [(n v/Node)] text/T
+(fn role [(n v/Node)] text/T
   (match (get (get n info) role)
     ((Label) "label") ((Button) "button") ((Toggle) "toggle") ((Field) "field") ((Meter) "meter")
     ((Editor) "editor") ((Grid) "grid")
     ((Listbox) "listbox") ((Sample) "sample") ((Download) "download") ((Upload) "upload") ((Slider) "slider") ((Scene) "scene")
     ((Tabs) "tabs") ((Separator) "separator")))
-(fn/private tone [(n v/Node)] text/T
+(fn tone [(n v/Node)] text/T
   (match (get (get n info) tone)
     ((Normal) "normal") ((Muted) "muted") ((Heading) "heading") ((Readout) "readout")
     ((Subheading) "subheading") ((Caption) "caption") ((Completed) "completed") ((Stacked) "stacked")
     ((Accent) "accent") ((Quiet) "quiet") ((Danger) "danger") ((Selected) "selected") ((Status) "status")))
-(fn/private feedback [(n v/Node)] text/T
+(fn feedback [(n v/Node)] text/T
   (match (get (get n info) feedback)
     ((Neutral) "neutral") ((Success) "success") ((Attention) "attention") ((Error) "error")))
 
 ; Read a retained frame in paint order. Nested tables and scenes have their
 ; own records. Finish reading this record before calling any other writer.
-(fn count [(nodes (array/T v/Node))] i32/T (array/length nodes))
-(fn node [(nodes (array/T v/Node)) (index i32/T)] v/Node
+(export/fn count [(nodes (array/T v/Node))] i32/T (array/length nodes))
+(export/fn node [(nodes (array/T v/Node)) (index i32/T)] v/Node
   (let/* [
     (w (new Writer 0))
     (n (array/get nodes index))
@@ -367,24 +367,24 @@
       n)))
 
 ; Jobs expose only an operation on the one document the host chose to grant.
-(fn take [(app host/T)] (Nullable e/Job)
+(export/fn take [(app host/T)] (Nullable e/Job)
   (match (host/take app) ((Some job) (ref/nullable job)) (_ (ref/null e/Job))))
-(fn token [(job e/Job)] i64/T (get job token))
-(fn job-key [(job e/Job)] i32/T (get job key))
-(fn writing [(job e/Job)] bool/T (match (get job operation) ((Write _ _) true) (_ false)))
-(fn expected [(job e/Job)] (Nullable text/T)
+(export/fn token [(job e/Job)] i64/T (get job token))
+(export/fn job-key [(job e/Job)] i32/T (get job key))
+(export/fn writing [(job e/Job)] bool/T (match (get job operation) ((Write _ _) true) (_ false)))
+(export/fn expected [(job e/Job)] (Nullable text/T)
   (match (get job operation)
     ((Write (Some value) _) (ref/nullable value)) (_ (ref/null text/T))))
-(fn contents [(job e/Job)] text/T (match (get job operation) ((Write _ value) value) (_ "")))
+(export/fn contents [(job e/Job)] text/T (match (get job operation) ((Write _ value) value) (_ "")))
 
 ; Decode the full host value before delivering a positive read receipt.
-(fn found [(app host/T) (token i64/T) (data u16-array/T)] bool/T
+(export/fn found [(app host/T) (token i64/T) (data u16-array/T)] bool/T
   (host/complete app token
     (match (utf16/decode data)
       ((Ok value) (variant e/Reply Found value))
       (_ (variant e/Reply Failed)))))
-(fn missing [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Missing)))
-(fn stored [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Stored)))
-(fn conflict [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Conflict)))
-(fn denied [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Denied)))
-(fn failed [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Failed)))
+(export/fn missing [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Missing)))
+(export/fn stored [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Stored)))
+(export/fn conflict [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Conflict)))
+(export/fn denied [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Denied)))
+(export/fn failed [(app host/T) (token i64/T)] bool/T (host/complete app token (variant e/Reply Failed)))

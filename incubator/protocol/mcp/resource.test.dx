@@ -3,14 +3,14 @@
 (import std/array)
 (import std/json)
 
-(struct/private Numbered [(uri i32/T)] :derive [json/Encode])
-(struct/private Blob [(uri text/T) (blob text/T)] :derive [json/Encode])
-(struct/private Tagged [(uri text/T) (text text/T) (mimeType i32/T)] :derive [json/Encode])
-(struct/private Item [(uri text/T) (text text/T)] :derive [json/Encode])
-(struct/private Many [(contents (array/T json/T))] :derive [json/Encode])
-(struct/private OutItem [(uri text/T) (mimeType text/T) (text text/T)] :derive [json/Decode])
-(struct/private Out [(contents (array/T OutItem))] :derive [json/Decode])
-(struct/private BlobItem [(uri text/T) (text text/T) (blob json/T)] :derive [json/Encode])
+(struct Numbered [(uri i32/T)] :derive [json/Encode])
+(struct Blob [(uri text/T) (blob text/T)] :derive [json/Encode])
+(struct Tagged [(uri text/T) (text text/T) (mimeType i32/T)] :derive [json/Encode])
+(struct Item [(uri text/T) (text text/T)] :derive [json/Encode])
+(struct Many [(contents (array/T json/T))] :derive [json/Encode])
+(struct OutItem [(uri text/T) (mimeType text/T) (text text/T)] :derive [json/Decode])
+(struct Out [(contents (array/T OutItem))] :derive [json/Decode])
+(struct BlobItem [(uri text/T) (text text/T) (blob json/T)] :derive [json/Encode])
 
 (test "response has the expected shape"
   (match ((json/decode Out) (resource/text-result "mem:a" "text/plain" "hello"))

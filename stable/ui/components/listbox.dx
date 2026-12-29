@@ -4,19 +4,19 @@
 (import std/option)
 
 ; Describes a half-open interval of mounted list items.
-(struct Window [(first i32/T) (end i32/T)])
+(export/struct Window [(first i32/T) (end i32/T)])
 
-(fn/private clamp [(value i32/T) (limit i32/T)] i32/T
+(fn clamp [(value i32/T) (limit i32/T)] i32/T
   (if (< value 0) 0 (if (> value limit) limit value)))
 
 ; Checks whether the complete scroll extent fits a signed logical coordinate.
-(fn valid [(count i32/T) (pitch i32/T)] bool/T :effects []
+(export/fn valid [(count i32/T) (pitch i32/T)] bool/T :effects []
   (and (>= count 0) (> pitch 0) (<= count (i32// 2147483647 pitch))))
 
 ; Mounts partially visible rows, excluding a flush successor.
 ; Invalid extents return an empty range for low-level layout.
 ; Window reports them as errors.
-(fn visible [(count i32/T) (pitch i32/T) (offset i32/T) (height i32/T)] Window :effects []
+(export/fn visible [(count i32/T) (pitch i32/T) (offset i32/T) (height i32/T)] Window :effects []
   (if (valid count pitch)
     (let/* [
       (extent (* count pitch))
@@ -27,7 +27,7 @@
     (new Window 0 0)))
 
 ; Scrolls by the smallest distance needed to show the selected row.
-(fn reveal [(index i32/T) (pitch i32/T) (offset i32/T) (height i32/T)] i32/T :effects []
+(export/fn reveal [(index i32/T) (pitch i32/T) (offset i32/T) (height i32/T)] i32/T :effects []
   (let/* [
     (top (* index pitch))
     (bottom (+ top pitch))]
@@ -36,31 +36,31 @@
 
 ; Records selection as an absolute row index.
 ; Offset is measured in logical pixels.
-(struct Cursor [(index i32/T) (offset i32/T)] :derive [equal/Eq])
+(export/struct Cursor [(index i32/T) (offset i32/T)] :derive [equal/Eq])
 
 ; Identifies a logical item by a key within the list.
 ; A negative RGB omits the chip.
-(struct Item [(key i32/T) (label text/T) (detail text/T :default "") (rgb i32/T :default -1)]
+(export/struct Item [(key i32/T) (label text/T) (detail text/T :default "") (rgb i32/T :default -1)]
   :derive [equal/Eq])
 
 ; Sends only visible items across the host boundary.
-(struct View [(count i32/T) (pitch i32/T) (height i32/T) (cursor Cursor)
+(export/struct View [(count i32/T) (pitch i32/T) (height i32/T) (cursor Cursor)
   (first i32/T) (items (array/T Item))] :derive [equal/Eq])
 
 ; Describes a list interaction.
 ; Pick carries both the absolute position and the identity seen when pressed.
-(enum Event (Scroll i32/T) (Pick i32/T i32/T) (Open)
+(export/enum Event (Scroll i32/T) (Pick i32/T i32/T) (Open)
   (Up) (Down) (Home) (End) (PageUp) (PageDown))
 
 ; Distinguishes scrolling, selection and activation.
 ; Scrolling alone preserves the selection and has no item key.
-(enum Kind (Scrolled) (Selected) (Opened))
+(export/enum Kind (Scrolled) (Selected) (Opened))
 
 ; Supplies a new cursor to install.
 ; Only Opened asks to perform the item's primary action.
-(struct Change [(kind Kind) (cursor Cursor) (key i32/T)])
+(export/struct Change [(kind Kind) (cursor Cursor) (key i32/T)])
 
-(fn/private maximum [(count i32/T) (pitch i32/T) (height i32/T)] i32/T
+(fn maximum [(count i32/T) (pitch i32/T) (height i32/T)] i32/T
   (let value (- (* count pitch) height) (if (< value 0) 0 value)))
 
 ; Checks that the scroll domain fits a signed 32-bit logical coordinate.
@@ -68,7 +68,7 @@
 ; Follow the selection after a keyboard move or a resize.
 ; Clear follow on free scroll to allow a selected item to move outside the viewport.
 ; Reject more than limit mounted items before invoking make.
-(fn window [(count i32/T) (pitch i32/T) (height i32/T) (cursor Cursor)
+(export/fn window [(count i32/T) (pitch i32/T) (height i32/T) (cursor Cursor)
   (make (-> i32/T Item :effects [])) (follow bool/T :default false)
   (limit i32/T :default 2147483647)] (option/T View) :effects []
   (if (or (bool/! (valid count pitch)) (< height 0))
@@ -91,13 +91,13 @@
             (variant option/T Some (new View count pitch height (new Cursor index offset) first items))
             (variant option/T None)))))))
 
-(fn/private mounted [(view View) (index i32/T)] (option/T Item)
+(fn mounted [(view View) (index i32/T)] (option/T Item)
   (let first (get view first)
     (if (or (< index first) (>= index (+ first (array/length (get view items)))))
       (variant option/T None)
       (variant option/T Some (array/get (get view items) (- index first))))))
 
-(fn/private choose [(view View) (index i32/T) (item Item) (open bool/T) (reselect bool/T)] (option/T Change)
+(fn choose [(view View) (index i32/T) (item Item) (open bool/T) (reselect bool/T)] (option/T Change)
   (let/* [
     (current (get view cursor))
     (offset (reveal index (get view pitch) (get current offset) (get view height)))]
@@ -107,7 +107,7 @@
       (variant option/T Some (new Change
         (if open (variant Kind Opened) (variant Kind Selected)) (new Cursor index offset) (get item key))))))
 
-(fn/private move [(action Event) (index i32/T) (last i32/T) (page i32/T)] i32/T
+(fn move [(action Event) (index i32/T) (last i32/T) (page i32/T)] i32/T
   (match action
     ((Home) 0)
     ((End) last)
@@ -121,7 +121,7 @@
 ; A key movement outside the window needs at most one extra row lookup.
 ; A stale pointer event never calls make.
 ; Opt in to reselect when picking the current item confirms a provisional selection.
-(fn respond [(view View) (make (-> i32/T Item :effects [])) (action Event)
+(export/fn respond [(view View) (make (-> i32/T Item :effects [])) (action Event)
   (open-on-pick bool/T :default false) (reselect bool/T :default false)] (option/T Change) :effects []
   (let/* [
     (cursor (get view cursor))

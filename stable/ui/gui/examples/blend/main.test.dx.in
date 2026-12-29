@@ -6,14 +6,14 @@
 (import std/option)
 (import std/text)
 
-(fn/private shows [(app host/T) (hex text/T)] bool/T
+(fn shows [(app host/T) (hex text/T)] bool/T
   (array/any (host/nodes app) (lambda [n]
     (and (= (get n key) 30) (text/= (get (get n info) text) hex)))))
 
-(fn/private slide [(app host/T) (event d/Event)] bool/T
+(fn slide [(app host/T) (event d/Event)] bool/T
   (host/send app 36 (variant v/Event Slide event)))
 
-(fn/private press [(app host/T) (key i32/T)] bool/T
+(fn press [(app host/T) (key i32/T)] bool/T
   (host/send app key (variant v/Event Activate)))
 
 (test "preview stays private and undo treats a drag as one opacity change"
