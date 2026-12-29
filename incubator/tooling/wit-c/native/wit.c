@@ -475,30 +475,47 @@ wit_val wit_write_string(wit_call *call, wit_string s) {
   return checked_string(call, s, "Expected UTF-8 in WIT string");
 }
 
+// Returns the width of the next non-ASCII scalar or zero for invalid UTF-8.
+static size_t multibyte_size(const unsigned char *s, size_t n) {
+  if (n < 2) return 0;
+  unsigned first = s[0];
+  if (first < 0xc2 || first > 0xf4) return 0;
+  unsigned second = s[1];
+  if ((second & 0xc0) != 0x80) return 0;
+  if (first < 0xe0) return 2;
+  if (n < 3 || (s[2] & 0xc0) != 0x80) return 0;
+  // The second byte rules out overlong encodings, surrogates and values above U+10FFFF.
+  if (first < 0xf0) {
+    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0)) return 0;
+    return 3;
+  }
+  if ((first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) return 0;
+  if (n < 4 || (s[3] & 0xc0) != 0x80) return 0;
+  return 4;
+}
+
 bool wit_valid_text(wit_string text) {
   if (!text.data) return !text.size;
   const unsigned char *s = (const unsigned char *)text.data;
-  // Skip whole ASCII words without assuming alignment or reading beyond the slice.
   size_t i = 0;
-  while (text.size - i >= sizeof(uint64_t)) {
-    uint64_t word;
-    memcpy(&word, s + i, sizeof word);
-    if (word & UINT64_C(0x8080808080808080)) break;
-    i += sizeof word;
-  }
-  for (; i < text.size;) {
-    unsigned first = s[i++];
-    if (first < 0x80) continue;
-    if (first < 0xc2 || first > 0xf4) return false;
-    size_t extra = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
-    if (extra > text.size - i) return false;
-    if ((first == 0xe0 && s[i] < 0xa0) || (first == 0xed && s[i] >= 0xa0) ||
-        (first == 0xf0 && s[i] < 0x90) || (first == 0xf4 && s[i] >= 0x90)) return false;
-    while (extra--) {
-      if ((s[i++] & 0xc0) != 0x80) return false;
+  for (;;) {
+    // Skip complete ASCII words without assuming alignment or reading beyond the slice.
+    while (text.size - i >= sizeof(uint64_t)) {
+      uint64_t word;
+      memcpy(&word, s + i, sizeof word);
+      if (word & UINT64_C(0x8080808080808080)) break;
+      i += sizeof word;
     }
+    while (i < text.size && s[i] < 0x80) ++i;
+    if (i == text.size) return true;
+
+    // Stay in the scalar loop until the next ASCII run.
+    do {
+      size_t size = multibyte_size(s + i, text.size - i);
+      if (!size) return false;
+      i += size;
+    } while (i < text.size && s[i] >= 0x80);
   }
-  return true;
 }
 
 const char *wit_terminate(wit_call *call, wit_string s) {

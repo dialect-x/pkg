@@ -42,14 +42,18 @@ static bool path_piece(wit_call *c, uint8_t mode, wit_string *out, wit_bytes *er
     case 1: *error = (wit_bytes){data, sizeof data}; return false;
     case 2: *out = (wit_string){0}; return true;
     case 3: *error = (wit_bytes){0}; return false;
-    case 4: *out = (wit_string){"a\0\x80", 3}; return true;
+    case 4: {
+      static const char invalid[] = "\xc3\xa9\0abcdefghi\x80jklmnop";
+      *out = (wit_string){invalid, sizeof invalid - 1};
+      return true;
+    }
     case 5: *out = (wit_string){NULL, 1}; return true;
     case 6: *error = (wit_bytes){NULL, 1}; return false;
     default: abort();
   }
 }
 
-// Checks every four-byte scalar alignment after an ASCII prefix containing a NUL.
+// Checks UTF-8 alignment, scalar boundaries and truncated input.
 static bool check_text(void) {
   char data[29];
   char *p = data + 1;
@@ -63,6 +67,18 @@ static bool check_text(void) {
     if (wit_valid_text((wit_string){p, n + 3})) return false;
     p[n + 1] = 'A';
     if (wit_valid_text((wit_string){p, n + 4})) return false;
+  }
+  // Check a second run after adjacent scalars, including the boundaries of each restricted range.
+  static const char valid[] =
+    "\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf"
+    "\0abcdefghijklmnop\xe2\x82\xac";
+  if (!wit_valid_text((wit_string){valid, sizeof valid - 1})) return false;
+  static const char *const invalid[] = {
+    "\xc3\xa9\x80", "\xc1\xbf", "\xe0\x9f\xbf", "\xed\xa0\x80", "\xf0\x8f\xbf\xbf", "\xf4\x90\x80\x80",
+    "\xf5\x80\x80\x80", "\xc2", "\xe0\xa0", "\xf0\x90\x80", "\xe1\x80!", "\xf1\x80\x80!"
+  };
+  for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+    if (wit_valid_text(wit_text(invalid[i]))) return false;
   }
   return true;
 }
