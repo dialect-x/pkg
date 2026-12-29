@@ -27,6 +27,9 @@ interface database {
   /// Distinguishes an available row from successful completion.
   enum state { row, done }
 
+  /// Returns the values of the next row or indicates that the statement finished.
+  variant step-result { row(list<value>), done }
+
   /// Names the per-statement counters available through sqlite3_stmt_status.
   enum counter {
     fullscan-step, sort, autoindex, vm-step, reprepare, run, filter-miss, filter-hit, memused,
@@ -66,6 +69,8 @@ interface database {
     bind-zeroblob: func(slot: u32, size: u64) -> result<_, error>;
     /// Advances to the next row or completion.
     step: func() -> result<state, error>;
+    /// Advances once and copies the whole row in result order when available.
+    next-row: func() -> result<step-result, error>;
     /// Returns the number of columns in the result even before the first step.
     column-count: func() -> result<u32, error>;
     /// Returns the number of columns in the current row or zero outside a row.

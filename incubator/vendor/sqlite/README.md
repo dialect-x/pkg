@@ -76,6 +76,34 @@ Inspect the final component with `wasm-tools component wit guest/app.wasm` to se
 The native host runs the `wasi:cli/run` export and supplies the SQLite imports.
 Plain `dx run` does not supply this provider.
 
+## Read a complete row
+
+Use `step` and `column` for a single value or a subset of columns.
+For a scan that uses every column, `next-row` performs one [SQLite step](https://www.sqlite.org/c3ref/step.html) and copies the current values in one host call.
+The result is a `case-row` containing an array in column order or `case-done` when the statement finishes.
+A [zero-column row](https://www.sqlite.org/c3ref/data_count.html) from `PRAGMA incremental_vacuum` still counts as a row.
+
+```lisp
+(import incoming :as db)
+(import wit-type :as t)
+(import std/array)
+(import std/result)
+
+; Visits every remaining row of a prepared statement.
+(fn scan [(s t/resource--statement) (visit (-> (array/T t/variant--value) unit/T))]
+  (result/T unit/T t/record--error)
+  (match (try/result (db/database--statement--next-row s))
+    ((case-done) (variant _ Ok ()))
+    ((case-row values) (do (visit values) (scan s visit)))))
+```
+
+The caller owns the statement and can retain the returned arrays after advancing or finalizing it.
+Both `next-row` and `step` advance the cursor.
+Use `column` to inspect the current row again.
+If conversion fails, for example on malformed UTF-8, the statement stays on that row.
+Stop at `case-done` and reset explicitly before rerunning a statement.
+Build the host and regenerate the guest adapters from a revision that provides `next-row`.
+
 ## Map SQLite calls to WIT
 
 | SQLite operations | Guest contract |
