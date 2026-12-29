@@ -3,6 +3,7 @@
 (import mapping)
 (import output)
 (import std/array)
+(import std/ascii)
 (import std/json)
 (import std/map)
 (import std/option)
@@ -113,9 +114,13 @@
 
 (fn enumeration [(name text/T) (parts (array/T def/Part))] text/T
   (let/* [
-    (tags (array/map parts (lambda [part] (text/format name "_" (def/ident (get part name))))))
+    (cases (array/map parts (lambda [part] (def/ident (get part name)))))
+    (tags (array/map cases (lambda [suffix] (text/format name "_" suffix))))
+    (values (array/map-indexed cases (lambda [i suffix]
+      (text/format "  [" (array/get tags i) "] = prefix##" (ascii/uppercase suffix) ", \\\n"))))
     (n (array/length parts))]
     (text/format "typedef enum { " (text/join tags ", ") " } " name ";\n"
+      "#define wcb_values_" name "(prefix) { \\\n" (text/join values "") "}\n"
       (names name parts)
       "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
       "  return (" name ")wit_case(c, v, false, wcb_names_" name ", " n ");\n}\n"

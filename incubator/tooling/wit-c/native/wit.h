@@ -22,6 +22,10 @@ typedef struct { const uint8_t *data; size_t size; } wit_bytes;
 // Describes a generated interface and its functions.
 typedef struct wit_interface wit_interface;
 
+// Initializes a table indexed by a generated WIT enum using prefixed C constants.
+// Each suffix is the uppercase case name with hyphens replaced by underscores.
+#define WIT_ENUM_VALUES(type, prefix) wcb_values_##type(prefix)
+
 // Defines a resource method with no arguments and a WIT result.
 // The guard receives the borrowed receiver and error output.
 // Only a successful guard evaluates the value expression with the receiver named self.
