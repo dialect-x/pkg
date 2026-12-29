@@ -359,12 +359,15 @@ The [host builder](../../../tools/build-host.sh) uses this command for SQLite.
 
 ```sh
 wasm-tools component wit "$root/../../vendor/sqlite/wit" --json |
-  dx run "$root/main.dx" dx:sqlite/database@0.1.0 sql \
+  dx run "$root/main.dx" --integer s64=sqlite3_int64 --out sqlite3_status64=1,2 \
+    dx:sqlite/database@0.1.0 sql \
     version=sqlite3_libversion version-number=sqlite3_libversion_number \
-    source-id=sqlite3_sourceid threadsafe=sqlite3_threadsafe error-string=sqlite3_errstr > sqlite.h
+    source-id=sqlite3_sourceid threadsafe=sqlite3_threadsafe error-string=sqlite3_errstr \
+    memory-used=sqlite3_memory_used memory-highwater=sqlite3_memory_highwater status64=sqlite3_status64 > sqlite.h
 ```
 
 From dX, pass the same name pairs to `binding/header` as a map using `:direct`.
+For `sqlite3_status64`, supply the [integer typedef](#use-a-librarys-integer-typedefs) and [output positions](#return-scalar-output-parameters) using `:integers` and `:outputs`.
 Use each WIT function name exactly once and spell the C name as an ASCII identifier starting with a letter.
 The prefixes `wit_` and `wcb_` belong to the runtime and generator.
 The named function must have a visible declaration.

@@ -645,6 +645,19 @@
       (must (db/database--connection--exec c "BEGIN IMMEDIATE;ROLLBACK"))
       (t/drop--connection c))))
 
+; SQLITE_STATUS_MEMORY_USED reports the same byte counts as the dedicated memory calls.
+(fn memory-stats [] unit/T
+  (let/* [
+    (current (db/database--memory-used))
+    (peak (db/database--memory-highwater 0))
+    (stats (db/database--status64 0 1))]
+    (do
+      (check "Memory status" (= (get stats item-0) 0))
+      (check "Memory in use" (and (i64/>= current (i64/from-i32 0)) (i64/= current (get stats item-1))))
+      (check "Previous peak" (and (i64/>= peak current) (i64/= peak (get stats item-2))))
+      (check "Reset memory peak" (i64/= (db/database--memory-highwater 0) current))
+      (check "Unknown status code" (!= (get (db/database--status64 -1 0) item-0) 0)))))
+
 (fn library [(c t/resource--connection)] unit/T
   (let s (must (db/database--connection--prepare c "SELECT sqlite_version(), sqlite_source_id()"))
     (do
@@ -654,6 +667,7 @@
       (t/drop--statement s)
       (check "Version number" (>= (db/database--version-number) 3037000))
       (check "Thread mode" (>= (db/database--threadsafe) 0))
+      (memory-stats)
       (check "Error name" (> (text/code-unit-length (db/database--error-string 19)) 0))
       (check "Complete" (must (db/database--complete "SELECT 1;")))
       (check "Incomplete" (bool/= false (must (db/database--complete "SELECT 1"))))

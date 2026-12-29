@@ -37,9 +37,11 @@ for provider in "$@"; do
     sqlite)
       package=$root/incubator/vendor/sqlite
       header=sqlite.h
-      binding=(dx:sqlite/database@0.1.0 sql
+      binding=(--integer s64=sqlite3_int64 --out sqlite3_status64=1,2
+        dx:sqlite/database@0.1.0 sql
         version=sqlite3_libversion version-number=sqlite3_libversion_number
-        source-id=sqlite3_sourceid threadsafe=sqlite3_threadsafe error-string=sqlite3_errstr)
+        source-id=sqlite3_sourceid threadsafe=sqlite3_threadsafe error-string=sqlite3_errstr
+        memory-used=sqlite3_memory_used memory-highwater=sqlite3_memory_highwater status64=sqlite3_status64)
       flags+=(-DHOST_SQLITE)
       links+=(-lsqlite3)
       ;;

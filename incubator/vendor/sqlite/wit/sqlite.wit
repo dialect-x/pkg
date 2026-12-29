@@ -212,6 +212,15 @@ interface database {
   source-id: func() -> string;
   /// Returns the SQLITE_THREADSAFE value selected at compile time.
   threadsafe: func() -> s32;
+  /// Returns the number of bytes currently allocated by SQLite across all connections.
+  memory-used: func() -> s64;
+  /// Returns SQLite's peak allocation in bytes before an optional reset to the current usage.
+  /// A nonzero reset affects the entire SQLite library.
+  memory-highwater: func(reset: s32) -> s64;
+  /// Returns the sqlite3_status64 result code, current value and high-water mark in that order.
+  /// The SQLITE_STATUS operation determines which counts are meaningful on success.
+  /// A nonzero reset requests a library-wide reset of this operation's high-water mark.
+  status64: func(operation: s32, reset: s32) -> tuple<s32, s64, s64>;
   /// Tests whether a script ends with a complete statement without preparing it.
   complete: func(sql: string) -> result<bool, error>;
   /// Returns SQLite's generic description of a result code.

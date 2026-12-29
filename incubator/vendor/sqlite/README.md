@@ -8,8 +8,8 @@ The interface uses the [WebAssembly Component Model](https://component-model.byt
 This package defines the SQLite contract.
 The [WIT C generator](../../tooling/wit-c) and dX derive both sides of the interface from it.
 The [native provider](native/provider.c) calls the [SQLite C API](https://www.sqlite.org/c3ref/intro.html) and manages its pointers.
-The [host builder](../../../tools/build-host.sh) binds the version string and number, source ID, thread mode and error string [directly to SQLite](../../tooling/wit-c/README.md#call-existing-c-functions-directly).
-When upgrading a custom host, regenerate `sqlite.h` with the same five symbol mappings and include `sqlite3.h` first.
+The [host builder](../../../tools/build-host.sh) binds library diagnostics and [memory statistics](#inspect-sqlite-memory-use) directly to SQLite.
+When upgrading a custom host, regenerate `sqlite.h` with the [symbol, integer and output mappings](../../tooling/wit-c/README.md#call-existing-c-functions-directly) and include `sqlite3.h` first.
 For a core Wasm application with an existing host connection, see [the embedded adapter](embedded.md).
 
 ## Run a file-backed command
@@ -218,6 +218,31 @@ Keep shared cache disabled so another connection cannot access the same destinat
 You can still use the source between steps.
 On `SQLITE_BUSY` or `SQLITE_LOCKED`, retry the step after resolving the contention or finish to cancel.
 Finishing or dropping an incomplete backup rolls back its writes.
+
+## Inspect SQLite memory use
+
+[SQLite memory statistics](https://www.sqlite.org/c3ref/memory_highwater.html) cover the entire SQLite library in the host process.
+They include all connections.
+Use `(db/database--memory-used)` for the current allocation in bytes and `(db/database--memory-highwater 0)` for its peak.
+A nonzero argument returns the previous peak and resets it to the current usage.
+
+For other counters, pass a [status code](https://www.sqlite.org/c3ref/c_status_malloc_count.html) and a reset flag to [`status64`](https://www.sqlite.org/c3ref/status.html).
+The tuple contains the result code, current value and high-water mark.
+Check the code before reading either count.
+Some operations define only one count and a nonzero flag resets the peak only where supported.
+Use zero when other clients share the library and need its history.
+
+```dx
+(import incoming :as db)
+(import std/result)
+
+; Reads the peak allocated bytes with SQLITE_STATUS_MEMORY_USED.
+(fn peak-bytes [] (result/T i64/T i32/T)
+  (let/* [
+    (stats (db/database--status64 0 0))
+    (code (get stats item-0))]
+    (if (= code 0) (variant _ Ok (get stats item-2)) (variant _ Err code))))
+```
 
 ## Map SQLite calls to WIT
 
