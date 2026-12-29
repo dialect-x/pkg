@@ -7,7 +7,7 @@ The containing directory is the path you give `dx fetch`.
 ## Find a package
 
 Use the current dX release to test the [stable packages](stable) together.
-This collection was checked with [dX v0.20.0](https://github.com/dialect-x/dx/releases/tag/v0.20.0).
+This collection was checked with [dX v0.21.0](https://github.com/dialect-x/dx/releases/tag/v0.21.0).
 The [incubator](incubator) holds newer APIs.
 Check each package’s README for the compiler version it needs.
 The next directory groups related work so you can test a whole subject or a single package.
@@ -17,12 +17,12 @@ The next directory groups related work so you can test a whole subject or a sing
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
 | Format | [SVG](stable/format/svg) writes static images from frame rectangles. | [YAML](incubator/format/yaml) reads one document or a stream and writes individual configurations using ordered JSON values. |
 | Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
-| I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | [Line reader](incubator/io/line-reader) reads bounded UTF-8 lines across chunks. [Mapped file](incubator/io/mapped-file) searches, borrows records and reads ranges using 64-bit offsets. |
-| Protocol | | [ACP](incubator/protocol/acp) handles session setup, lists, title changes, prompt turns and permission replies. [MCP](incubator/protocol/mcp) handles request metadata, discovery, tool results and text resources. |
+| I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | [Line reader](incubator/io/line-reader) encodes bounded UTF-8 lines and reads them across chunks. [Mapped file](incubator/io/mapped-file) searches, borrows records and reads ranges using 64-bit offsets. |
+| Protocol | | [ACP](incubator/protocol/acp) handles session setup, lists, command menus, title changes, prompt turns and permission replies. [MCP](incubator/protocol/mcp) handles request metadata, discovery, tool calls, results and text resources. |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. [Markdown](incubator/tooling/markdown) selects complete sections by row and byte budget. [Measurements](incubator/tooling/measurements) reports nearest-rank percentiles. |
 | [UI](stable/ui) | [Components](stable/ui/components), [Editing](stable/ui/editing), [Runtime](stable/ui/runtime) and [Scene](stable/ui/scene) support standalone use and [GUI](stable/ui/gui) programs. [Incremental](stable/ui/incremental) updates derived values on demand. | [Terminal](incubator/ui/terminal) collects bounded multiline drafts and completes slash commands. |
-| Vendor | | [SQLite](incubator/vendor/sqlite) returns tables, visits rows or runs a prepared statement over a stream of inputs. |
+| Vendor | | [SQLite](incubator/vendor/sqlite) returns tables, visits rows and runs batches inside optional nested transactions. |
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
 ### List packages offline
@@ -245,6 +245,57 @@ Move the exported packages aside after the restore to check that the receiving p
 The pixel test should pass without Git and `cmp` should print nothing.
 Each project now has its own copy of the two packages.
 See the [warehouse example](https://github.com/dialect-x/dx/blob/v0.18.0/releases/v0.18.0.md) to transfer a package along with its own dependency.
+
+### Send just the new package
+
+With [dX v0.21.0](https://github.com/dialect-x/dx/releases/tag/v0.21.0) or later, keep the receiving project from the previous step.
+Add [Color](stable/graphics/color) to the sending project's `lib.dx` inside the `library` form.
+
+```lisp
+(depend palette
+  (git "https://github.com/dialect-x/pkg.git" "3cd95ad1b32ddfb4e50120cffcd4705518c59afc9decd3199c8773017217128a"
+    "stable/graphics/color"))
+```
+
+Save this as `color.test.dx` in the sending project.
+
+```lisp
+(import palette/color)
+
+(test "the panel swatch has a blue level of 170"
+  (match (color/parse "#005AAA")
+    ((Some swatch) (= (color/level swatch (variant color/Channel Blue)) 170))
+    (_ false)))
+```
+
+Prepare the new lock and check that the only addition is Color.
+
+```sh
+dx fetch --print-lock > "$transfer/color.lock"
+dx deps --compare-lock dx.lock --candidate "$transfer/color.lock"
+```
+
+After reviewing the proposal, use the [receiver's previous lock](https://github.com/dialect-x/dx/blob/v0.21.0/docs/guide/package-updates.md#send-only-new-snapshots) to skip the two snapshots it already has.
+
+```sh
+dx fetch --accept-lock "$transfer/color.lock" &&
+  dx fetch --locked --export "$transfer/update" --since-lock "$transfer/panels/dx.lock"
+```
+
+The command lists all three packages and copies just the Color snapshot.
+Deliver the new manifest, lock and test alongside the update.
+
+```sh
+cp lib.dx dx.lock color.test.dx "$transfer/panels/" &&
+  (
+    cd "$transfer/panels" &&
+      dx fetch --locked --from ../update &&
+      mv ../update ../delivered &&
+      dx test panels.test.dx color.test.dx
+  ) && cmp dx.lock "$transfer/panels/dx.lock"
+```
+
+If the receiver no longer has one of the earlier snapshots, send a [full export](#move-the-reviewed-packages-offline) without `--since-lock`.
 
 ## Test the collection
 
