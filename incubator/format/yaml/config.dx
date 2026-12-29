@@ -364,43 +364,63 @@
         (raise (error p at (variant _ DuplicateKey name)))
         (do (advance p) (variant _ Ok name))))))
 
-(fn/private separator [(p Reader) (close i32/T)] (result/T unit/T Error)
-  (if (= (peek p) close) (variant _ Ok ())
-    (if (= (peek p) 44) (do (advance p) (variant _ Ok ()))
-      (raise (error p (get p at) (variant _ Syntax))))))
+; A continuation belongs to the outer block even inside nested flow collections.
+; Keep the previous location if the input ends before the next token.
+(fn/private flow-break [(p Reader) (minimum i32/T)] (result/T unit/T Error)
+  (let/* [
+    (line (get p line))
+    (at (get p at))
+    (_ (try/result (finish p)))]
+    (if (end p) (raise (new Error line (+ at 1) (variant _ Syntax)))
+      (if (< (get p at) minimum) (raise (error p (get p at) (variant _ Indentation)))
+        (if (boundary p) (raise (error p (get p at) (variant _ Syntax)))
+          (variant _ Ok ()))))))
 
-(fn/private flow-array [(p Reader) (depth i32/T) (items (vector/T json/T))]
+(fn/private separator [(p Reader) (minimum i32/T) (close i32/T)] (result/T unit/T Error)
+  (match (peek p)
+    (44 (do (advance p) (variant _ Ok ())))
+    ((:or -1 35) (do (try/result (flow-break p minimum)) (separator p minimum close)))
+    ((:as _ c)
+      (if (= c close) (variant _ Ok ())
+        (raise (error p (get p at) (variant _ Syntax)))))))
+
+(fn/private flow-array [(p Reader) (depth i32/T) (minimum i32/T) (items (vector/T json/T))]
   (result/T json/T Error)
-  (if (= (peek p) 93)
-    (do (advance p) (variant _ Ok (variant _ Array (array/of-vector items))))
-    (let value (try/result (inline p depth))
+  (match (peek p)
+    (93 (do (advance p) (variant _ Ok (variant _ Array (array/of-vector items)))))
+    ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-array p depth minimum items)))
+    (_ (let value (try/result (inline p depth minimum))
       (do
         (vector/push items value)
-        (try/result (separator p 93))
-        (flow-array p depth items)))))
+        (try/result (separator p minimum 93))
+        (flow-array p depth minimum items))))))
 
-(fn/private flow-map [(p Reader) (depth i32/T) (items (vector/T json/Member)) (seen (set/T text/T))]
+(fn/private flow-map [(p Reader) (depth i32/T) (minimum i32/T)
+  (items (vector/T json/Member)) (seen (set/T text/T))]
   (result/T json/T Error)
-  (if (= (peek p) 125)
-    (do (advance p) (variant _ Ok (variant _ Object (array/of-vector items))))
-    (let/* [
-      (at (get p at))
-      (token (try/result (word p true)))
-      (name (try/result (key p seen at token true)))
-      (value (try/result (inline p depth)))]
-      (do
-        (vector/push items (new json/Member name value))
-        (try/result (separator p 125))
-        (flow-map p depth items seen)))))
+  (match (peek p)
+    (125 (do (advance p) (variant _ Ok (variant _ Object (array/of-vector items)))))
+    ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-map p depth minimum items seen)))
+    (_
+      (let/* [
+        (at (get p at))
+        (token (try/result (word p true)))
+        (name (try/result (key p seen at token true)))
+        (value (try/result (inline p depth minimum)))]
+        (do
+          (vector/push items (new json/Member name value))
+          (try/result (separator p minimum 125))
+          (flow-map p depth minimum items seen))))))
 
-(fn/private inline [(p Reader) (depth i32/T)] (result/T json/T Error)
+(fn/private inline [(p Reader) (depth i32/T) (minimum i32/T)] (result/T json/T Error)
   (match (peek p)
     (91
       (let child (try/result (enter p (get p at) depth))
-        (do (advance p) (flow-array p child ((vector/create json/T))))))
+        (do (advance p) (flow-array p child minimum ((vector/create json/T))))))
     (123
       (let child (try/result (enter p (get p at) depth))
-        (do (advance p) (flow-map p child ((vector/create json/Member)) ((set/create text/T))))))
+        (do (advance p) (flow-map p child minimum ((vector/create json/Member)) ((set/create text/T))))))
+    ((:or -1 35) (do (try/result (flow-break p minimum)) (inline p depth minimum)))
     (_ (variant _ Ok (scalar (try/result (word p true)))))))
 
 (fn/private line-value [(p Reader) (depth i32/T) (margin i32/T)] (result/T json/T Error)
@@ -408,7 +428,7 @@
     ((:or 62 124) (multiline p margin))
     (_ (let value (try/result
       (if (or (= (peek p) 91) (= (peek p) 123))
-        (inline p depth)
+        (inline p depth (if (= depth 0) 0 (+ margin 1)))
         (variant _ Ok (scalar (try/result (word p false))))))
       (do (try/result (finish p)) (variant _ Ok value))))))
 

@@ -55,6 +55,33 @@
     "list: [first, {name: 'a, ] }', \"flag\":true}, [1, 2,],] # end\n"
     "{\"list\":[\"first\",{\"name\":\"a, ] }\",\"flag\":true},[1,2]]}"))
 
+(test "flow collections can continue across lines at the document root"
+  (and
+    (reads "[a,\n b]" "[\"a\",\"b\"]")
+    (reads "[\n1,\n{\"port\":\n8080,\n\"tags\": []\n}\n]" "[1,{\"port\":8080,\"tags\":[]}]")
+    (reads " [\r\n# note\r\n]\r\n" "[]")
+    (reads "{ # empty\r}" "{}")))
+
+(test "a flow collection can break on both sides of a separator"
+  (reads
+    "tags: [ # start\r  a#b # first\r# between\r  , # next\r\r  'a, b' # second\r  ,\r  ] # done\rmore: true"
+    "{\"tags\":[\"a#b\",\"a, b\"],\"more\":true}"))
+
+(test "nested flow collections use the surrounding block margin"
+  (reads
+    "- values: {\n    a: # note\n   [1, {\n   b: 2}\n   ],\n   c: 3\n   }\n  ready: true\n- []"
+    "[{\"values\":{\"a\":[1,{\"b\":2}],\"c\":3},\"ready\":true},[]]"))
+
+(test "a flow value below its key resumes at the next sibling"
+  (reads
+    "items:\n    [\n  a,\n {name:\n  b,\n tags: [\n ]}\n ]\nother: 2"
+    "{\"items\":[\"a\",{\"name\":\"b\",\"tags\":[]}],\"other\":2}"))
+
+(test "flow keys retain their original line and UTF-16 column"
+  (match (config/read "{\r\n  a: [1,\r\n  2],\r\n  🙂: 3, 'a': 4\r\n}")
+    ((Err {line 4 column 10 kind (DuplicateKey "a")}) true)
+    (_ false)))
+
 (test "keeps source order and numeric spelling without narrowing to a host number"
   (reads
     "{big: 123456789012345678901, small: -0.123E+15, untyped: 001, date: 2026-12-28}"
@@ -201,7 +228,67 @@
 (test "flow collections reject misplaced separators and missing values"
   (and
     (rejects "[1,,2]") (rejects "[,]") (rejects "{a: }")
-    (rejects "{a: 1 b: 2}") (rejects "{a: [1}") (rejects "[a,\n b]") (rejects "[x] y")))
+    (rejects "{a: 1 b: 2}") (rejects "{a: [1}") (rejects "[x] y")))
+
+(test "all tokens continuing a flow value need indentation past its block"
+  (and
+    (rejects "items: [\n1]")
+    (rejects "items: [1,\n2]")
+    (rejects "items: {a:\n1}")
+    (rejects "items: [1\n, 2]")
+    (rejects "items: [1\n]")
+    (rejects "- [\n\ttrue]")
+    (match (config/read "- tags: [1,\n  2]")
+      ((Err {line 2 column 3 kind (Indentation)}) true)
+      (_ false))))
+
+(test "a line break cannot replace a separator or divide a key or scalar"
+  (and
+    (rejects "[a\n b]")
+    (rejects "[a,\n ,b]")
+    (rejects "{a: 1\n b: 2}")
+    (rejects "{a:\n }")
+    (rejects "{a\n : b}")
+    (rejects "['a\n b']")
+    (rejects "[\"a\n b\"]")
+    (rejects "[a,\n b}")))
+
+(test "comments in flow collections need separation and cannot hide invalid input"
+  (and
+    (rejects "[# start\n]")
+    (rejects "[a,# next\n b]")
+    (rejects "{\"a\":# value\n 1}")
+    (rejects "[\"a\"# stop\n]")
+    (rejects "[[]# stop\n]")
+    (match (config/read (text/format "[1, # more\n#" (ref/cast text/T (units/literal 1)) "\n 2]"))
+      ((Err {line 2 column 2 kind (Syntax)}) true)
+      (_ false))))
+
+(test "a flow collection cannot cross a document boundary"
+  (and
+    (rejects "[\n---\n]")
+    (rejects "[a,\n...\n]")
+    (reads "[\n---a,\n...b\n]" "[\"---a\",\"...b\"]")))
+
+(test "an unterminated flow collection reports its last expected token"
+  (and
+    (match (config/read "[1,\n  2\n# missing close")
+      ((Err {line 2 column 4 kind (Syntax)}) true)
+      (_ false))
+    (match (config/read "{a: [ # missing\n")
+      ((Err {line 1 column 7 kind (Syntax)}) true)
+      (_ false))))
+
+(test "breaking a line does not reset the nesting budget"
+  (let/* [
+    (opens (text/repeat "[\n" 64))
+    (closes (text/repeat "\n]" 64))]
+    (and
+      (reads (text/format opens "0" closes)
+        (text/format (text/repeat "[" 64) "0" (text/repeat "]" 64)))
+      (match (config/read (text/format opens "[]" closes))
+        ((Err {line 65 column 1 kind (DepthLimit)}) true)
+        (_ false)))))
 
 (test "rejects directives, tags, anchors, aliases and extra documents"
   (and

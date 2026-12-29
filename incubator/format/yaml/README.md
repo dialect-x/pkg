@@ -97,7 +97,7 @@ You can delimit one document with `---` and `...` on their own lines.
 - Use spaces for indentation and keep siblings aligned.
   A sequence value can start at the same indentation as its key.
   A sequence item can start a mapping or another sequence on the same line.
-- Use brackets and braces for single-line collections, including nested ones.
+- Use brackets and braces for [flow collections](#flow-collections), including nested ones.
   A trailing comma is allowed.
   Inline mappings need an explicit value for each key.
   Separate a plain key from its value with a colon and a space as in `{ports: [80, 443]}`.
@@ -121,6 +121,25 @@ You can delimit one document with `---` and `...` on their own lines.
 Both readers reject directives, tags, anchors, aliases and complex keys.
 Plain and quoted scalars must fit on one line.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
+
+## Flow collections
+
+Break a line after an opening bracket, brace or colon, on either side of a comma or before a closing bracket or brace.
+Indent each continuation past its enclosing block key or dash.
+A flow collection at the document root can continue in the first column.
+Keep each mapping key on the same line as its colon.
+
+Use a flow collection to group related settings across lines.
+The brackets belong to the value of `ports`, so the closing bracket stays indented.
+
+```dx
+(import config)
+
+(test "read a port list with comments"
+  (match (config/read "ports: [\n  80, # public\n  8080,\n  ]")
+    ((Ok (Object (:array {key "ports" value (Array (:array (Number "80") (Number "8080")))}))) true)
+    (_ false)))
+```
 
 ## Double-quoted text
 
