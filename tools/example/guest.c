@@ -6,6 +6,24 @@ static bool sqlite_failure(dx_sqlite_database_error_t *error) {
   return false;
 }
 
+static bool batch(dx_sqlite_database_borrow_statement_t stmt, app_list_u8_t bytes) {
+  dx_sqlite_database_error_t error;
+  dx_sqlite_database_row_batch_t b;
+  if (!dx_sqlite_database_method_statement_reset(stmt, &error)) return sqlite_failure(&error);
+  if (!dx_sqlite_database_method_statement_next_rows(stmt, 3, &b, &error)) return sqlite_failure(&error);
+  const dx_sqlite_database_value_t *v = b.cells.ptr;
+  bool ok = b.done && b.rows == 2 && b.columns == 2 && b.cells.len == 4 &&
+    v && v[0].tag == DX_SQLITE_DATABASE_VALUE_BLOB &&
+    v[0].val.blob.len == bytes.len && v[0].val.blob.ptr &&
+    bytes.ptr && memcmp(v[0].val.blob.ptr, bytes.ptr, bytes.len) == 0 &&
+    v[1].tag == DX_SQLITE_DATABASE_VALUE_INTEGER && v[1].val.integer == 7 &&
+    v[2].tag == DX_SQLITE_DATABASE_VALUE_BLOB && v[2].val.blob.len == 2 &&
+    v[2].val.blob.ptr && memcmp(v[2].val.blob.ptr, "\x00\xff", 2) == 0 &&
+    v[3].tag == DX_SQLITE_DATABASE_VALUE_INTEGER && v[3].val.integer == -2;
+  dx_sqlite_database_row_batch_free(&b);
+  return ok;
+}
+
 static bool query(dx_sqlite_database_borrow_statement_t stmt, app_list_u8_t bytes) {
   dx_sqlite_database_error_t error;
   dx_sqlite_database_value_t input = {.tag = DX_SQLITE_DATABASE_VALUE_BLOB, .val.blob = bytes};
@@ -18,13 +36,13 @@ static bool query(dx_sqlite_database_borrow_statement_t stmt, app_list_u8_t byte
   bool equal = output.tag == DX_SQLITE_DATABASE_VALUE_BLOB && output.val.blob.len == bytes.len &&
     !memcmp(output.val.blob.ptr, bytes.ptr, bytes.len);
   dx_sqlite_database_value_free(&output);
-  return equal;
+  return equal && batch(stmt, bytes);
 }
 
 static bool round_trip(app_list_u8_t bytes) {
   app_string_t path, sql;
   app_string_set(&path, ":memory:");
-  app_string_set(&sql, "SELECT ?");
+  app_string_set(&sql, "SELECT ?1, 7 UNION ALL SELECT X'00ff', -2");
   dx_sqlite_database_own_connection_t db;
   dx_sqlite_database_error_t error;
   if (!dx_sqlite_database_open(&path, DX_SQLITE_DATABASE_MODE_CREATE, &db, &error)) return sqlite_failure(&error);

@@ -578,6 +578,11 @@ static bool sql_statement_column(wit_call *c, sql_statement *s, uint32_t index, 
   return true;
 }
 
+static bool read_row(wit_call *c, sql_statement *s, sql_value *values, size_t count, sql_error *error) {
+  for (size_t i = 0; i < count; ++i)
+    if (!sql_statement_column(c, s, (uint32_t)i, &values[i], error)) return false;
+  return true;
+}
 
 static bool sql_statement_next_row(wit_call *c, sql_statement *s, sql_step_result *out, sql_error *error) {
   sql_state state = sql_state_done;
@@ -589,10 +594,74 @@ static bool sql_statement_next_row(wit_call *c, sql_statement *s, sql_step_resul
   int n = sqlite3_data_count(s->stmt);
   sql_value *values = wit_alloc(c, (size_t)n * sizeof *values);
   if (!values) return false;
-  for (int i = 0; i < n; ++i)
-    if (!sql_statement_column(c, s, (uint32_t)i, &values[i], error)) return false;
+  if (!read_row(c, s, values, (size_t)n, error)) return false;
   out->tag = sql_step_result_row;
   out->of.f_row = (sql_list_value){values, (size_t)n};
+  return true;
+}
+
+// The next SQLite step invalidates the current row's text and blob pointers.
+// Stop at a large value so the final row can borrow its storage until the callback returns.
+static bool retain_payloads(wit_call *c, sql_value *values, size_t count, size_t *room) {
+  for (size_t i = 0; i < count; ++i) {
+    sql_value *v = &values[i];
+    bool text = v->tag == sql_value_text;
+    if (!text && v->tag != sql_value_blob) continue;
+    size_t n = text ? v->of.f_text.size : v->of.f_blob.size;
+    if (n >= *room) {
+      *room = 0;
+      break;
+    }
+    void *copy = NULL;
+    if (n) {
+      copy = wit_alloc(c, n);
+      if (!copy) return false;
+      const void *source = text ? (const void *)v->of.f_text.data : (const void *)v->of.f_blob.data;
+      memcpy(copy, source, n);
+      *room -= n;
+    }
+    if (text) v->of.f_text.data = copy;
+    else v->of.f_blob.data = copy;
+  }
+  return true;
+}
+
+static bool sql_statement_next_rows(wit_call *c, sql_statement *s, uint32_t limit,
+                                    sql_row_batch *out, sql_error *error) {
+  if (!active(s, error)) return false;
+  if (!limit) return failure(error, SQLITE_RANGE, "Expected a positive row limit");
+  sql_value *values = NULL;
+  // Bound retained payloads and cell storage independently of the guest's limit.
+  enum { batch_cells = 1024, payload_bytes = 4096 };
+  size_t width = 0, room = payload_bytes;
+  uint32_t n = 0;
+  bool done = false;
+  while (n < limit && room) {
+    sql_state state = sql_state_done;
+    if (!sql_statement_step(c, s, &state, error)) return false;
+    if (state == sql_state_done) {
+      done = true;
+      if (!n) width = (size_t)sqlite3_column_count(s->stmt);
+      break;
+    }
+    size_t columns = (size_t)sqlite3_data_count(s->stmt);
+    if (!n) {
+      // SQLite may recompile a statement on its first step after a schema change.
+      width = columns;
+      size_t capacity = batch_cells / (width ? width : 1);
+      if (limit > capacity) limit = capacity ? (uint32_t)capacity : 1;
+      values = wit_alloc(c, limit * width * sizeof *values);
+      if (!values) return false;
+    }
+    if (columns != width) return failure(error, SQLITE_SCHEMA, "Column count changed during scan");
+    sql_value *row = values + n * width;
+    if (!read_row(c, s, row, width, error)) return false;
+    ++n;
+    if (n < limit && !retain_payloads(c, row, width, &room)) return false;
+  }
+  *out = (sql_row_batch){
+    .f_rows = n, .f_columns = (uint32_t)width, .f_cells = {values, n * width}, .f_done = done
+  };
   return true;
 }
 

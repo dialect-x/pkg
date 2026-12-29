@@ -164,6 +164,162 @@
               (equal/same bytes (byte-array/literal 0 1 255))))
           (_ false))))))
 
+(fn/private batches [(c t/resource--connection)] unit/T
+  (let/* [
+    (query (text/format "SELECT 9007199254740993,-0.125,'a'||char(0)||'🍋',X'0001ff',NULL "
+      "UNION ALL SELECT -1,1.5,'',X'',NULL UNION ALL SELECT 3,4.0,'tail',X'77',NULL"))
+    (s (must (db/database--connection--prepare c query)))
+    (_ (fails (db/database--statement--next-rows s 0) 25))
+    (first (must (db/database--statement--next-rows s 2)))]
+    (do
+      (check "Batch stops on the last returned row" (match (column s 2) ((case-text "") true) (_ false)))
+      (check "Partial final batch"
+        (match (must (db/database--statement--next-rows s 2))
+          ({rows 1 columns 5 done true cells (:array _ _ (case-text "tail") _ _)} true)
+          (_ false)))
+      (must (db/database--statement--reset s))
+      (row s)
+      (check "Batch follows a step"
+        (match (must (db/database--statement--next-rows s 2))
+          ({rows 2 columns 5 done false} true)
+          (_ false)))
+      (check "Completion after a full batch"
+        (match (must (db/database--statement--next-rows s 2))
+          ({rows 0 columns 5 done true cells (:array)} true)
+          (_ false)))
+      (must (db/database--statement--finalize s))
+      (fails (db/database--statement--next-rows s 1) 21)
+      (t/drop--statement s)
+      (check "Batch values survive later steps and finalization"
+        (match first
+          ({rows 2 columns 5 done false cells (:array
+            (case-integer i) (case-real r) (case-text "a\u0000🍋") (case-blob bytes) (case-null)
+            (case-integer j) (case-real x) (case-text "") (case-blob empty) (case-null))}
+            (and (i64/= i (i64/literal "9007199254740993")) (f64/= r (f64/literal -0.125))
+              (equal/same bytes (byte-array/literal 0 1 255))
+              (i64/= j (i64/from-i32 -1)) (f64/= x (f64/literal 1.5)) (= (byte-array/length empty) 0)))
+          (_ false))))))
+
+(fn/private computed-batches [(c t/resource--connection)] unit/T
+  (let/* [
+    (s (must (db/database--connection--prepare c (text/format
+      "WITH seq(n) AS (VALUES(1),(2),(3)) "
+      "SELECT printf('item%d',n), CAST(printf('b%d',n) AS BLOB) FROM seq"))))
+    (batch (must (db/database--statement--next-rows s 4)))]
+    (do
+      (t/drop--statement s)
+      (check "Computed text and blobs survive the next step"
+        (match batch
+          ({rows 3 columns 2 done true cells (:array
+            (case-text "item1") (case-blob a) (case-text "item2") (case-blob b) (case-text "item3") (case-blob d))}
+            (and (equal/same a (byte-array/literal 98 49)) (equal/same b (byte-array/literal 98 50))
+              (equal/same d (byte-array/literal 98 51))))
+          (_ false))))))
+
+(fn/private batch-limits [(c t/resource--connection)] unit/T
+  (let/* [
+    (s (must (db/database--connection--prepare c
+      "SELECT 'x',zeroblob(4096) UNION ALL SELECT 'next',X'01'")))
+    (batch (must (db/database--statement--next-rows s -1)))]
+    (do
+      (check "Batch leaves the next row unread at the payload limit"
+        (match (must (db/database--statement--next-row s))
+          ((case-row (:array (case-text "next") _)) true)
+          (_ false)))
+      (t/drop--statement s)
+      (check "Large row stays intact"
+        (match batch
+          ({rows 1 columns 2 done false cells (:array (case-text "x") (case-blob b))}
+            (= (byte-array/length b) 4096))
+          (_ false)))
+      (let q (must (db/database--connection--prepare c
+        "SELECT zeroblob(2048) UNION ALL SELECT printf('%02048d',1) UNION ALL SELECT 2"))
+        (do
+          (check "Payload limit adds text and blob bytes across rows"
+            (match (must (db/database--statement--next-rows q 3))
+              ({rows 2 columns 1 done false} true)
+              (_ false)))
+          (check "A short batch leaves the next row available"
+            (match (must (db/database--statement--next-rows q 3))
+              ({rows 1 done true cells (:array (case-integer n))} (i64/= n (i64/from-i32 2)))
+              (_ false)))
+          (t/drop--statement q)))
+      (let q (must (db/database--connection--prepare c
+        "WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<1024) SELECT i FROM seq"))
+        (let full (must (db/database--statement--next-rows q -1))
+          (do
+            (check "Cell limit" (and (= (get full rows) 1024) (= (array/length (get full cells)) 1024)))
+            (check "One row after the cell limit"
+              (match (must (db/database--statement--next-rows q -1))
+                ({rows 1 done true cells (:array (case-integer n))} (i64/= n (i64/from-i32 1024)))
+                (_ false)))
+            (t/drop--statement q)))))))
+
+(fn/private batch-width [(c t/resource--connection)] unit/T
+  (let/* [
+    (s (must (db/database--connection--prepare c (text/format
+      "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 342) "
+      "SELECT 3*n - 2, 3*n - 1, 3*n FROM seq ORDER BY n"))))
+    (at (lambda [(b t/record--row-batch) (i i32/T) (expected i32/T)]
+      (match (array/get (get b cells) i)
+        ((case-integer n) (i64/= n (i64/from-i32 expected)))
+        (_ false))))
+    (a (must (db/database--statement--next-rows s 500)))
+    (b (must (db/database--statement--next-rows s 500)))]
+    (do
+      (check "Three columns fit 341 rows below the cell limit" (and (= (get a rows) 341) (= (get a columns) 3)
+        (! (get a done)) (= (array/length (get a cells)) 1023)))
+      (check "One full row remains after the cell limit" (and (= (get b rows) 1) (= (get b columns) 3)
+        (get b done) (= (array/length (get b cells)) 3)))
+      (check "Last row of the first batch"
+        (and (at a 1020 1021) (at a 1021 1022) (at a 1022 1023)))
+      (check "First row of the next batch"
+        (and (at b 0 1024) (at b 1 1025) (at b 2 1026)))
+      (t/drop--statement s))))
+
+(fn/private batch-columns [(c t/resource--connection)] unit/T
+  (let/* [
+    (_ (must (db/database--connection--exec c "CREATE TABLE grow(i); INSERT INTO grow VALUES(7)")))
+    (s (must (db/database--connection--prepare c "SELECT * FROM grow")))
+    (_ (must (db/database--connection--exec c "ALTER TABLE grow ADD COLUMN v TEXT DEFAULT 'new'")))]
+    (do
+      (check "Batch uses the recompiled column count"
+        (match (must (db/database--statement--next-rows s 2))
+          ({rows 1 columns 2 done true cells (:array (case-integer _) (case-text "new"))} true)
+          (_ false)))
+      (t/drop--statement s)
+      (let empty (must (db/database--connection--prepare c "SELECT * FROM grow WHERE 0"))
+        (do
+          (check "Empty result keeps the column count"
+            (match (must (db/database--statement--next-rows empty 1))
+              ({rows 0 columns 2 done true cells (:array)} true)
+              (_ false)))
+          (t/drop--statement empty)))
+      (if (> (must (db/database--connection--limit c (variant _ case-column) -1)) 1024)
+        (let/* [
+          (query (text/format "SELECT " (text/repeat "0," 1024) "1"))
+          (q (must (db/database--connection--prepare c query)))
+          (batch (must (db/database--statement--next-rows q 2)))]
+          (do
+            (check "A wide row still makes progress"
+              (and (= (get batch rows) 1) (= (get batch columns) 1025)
+                (= (array/length (get batch cells)) 1025)))
+            (t/drop--statement q)))
+        ()))))
+
+(fn/private batch-errors [(c t/resource--connection)] unit/T
+  (let/* [
+    (bad (must (db/database--connection--prepare c "SELECT 'ok' UNION ALL SELECT CAST(X'80' AS TEXT)")))
+    (overflow (must (db/database--connection--prepare c "SELECT 1 UNION ALL SELECT abs(-9223372036854775808)")))]
+    (do
+      (fails (db/database--statement--next-rows bad 3) 20)
+      (done bad)
+      (t/drop--statement bad)
+      (fails (db/database--statement--next-rows overflow 3) 1)
+      (fails (db/database--statement--reset overflow) 1)
+      (row overflow)
+      (t/drop--statement overflow))))
+
 ; Incremental vacuum can yield rows with zero columns before completion.
 (fn/private empty-rows [] unit/T
   (let/* [
@@ -177,6 +333,11 @@
         (match (must (db/database--statement--next-row s)) ((case-row (:array)) true) (_ false)))
       (check "Vacuum done"
         (match (must (db/database--statement--next-row s)) ((case-done) true) (_ false)))
+      (must (db/database--statement--reset s))
+      (check "Batch preserves the zero-column row"
+        (match (must (db/database--statement--next-rows s 2))
+          ({rows 1 columns 0 done true cells (:array)} true)
+          (_ false)))
       (t/drop--statement s)
       (t/drop--connection c))))
 
@@ -489,6 +650,12 @@
       (metadata c)
       (storage c)
       (rows c)
+      (batches c)
+      (computed-batches c)
+      (batch-limits c)
+      (batch-width c)
+      (batch-columns c)
+      (batch-errors c)
       (empty-rows)
       (resets c)
       (blobs c)
