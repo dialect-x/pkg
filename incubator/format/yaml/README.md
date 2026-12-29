@@ -124,6 +124,7 @@ You can use the same [document markers](#read-several-documents) for a single va
 `config/read` rejects multiple documents.
 Both readers reject directives, tags, anchors, aliases and complex keys.
 Keep each mapping key on one line.
+The colon must follow the start of the key within 1,024 Unicode characters, including quotes, escapes and spaces before the colon.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
 
 ## Flow collections
@@ -132,6 +133,22 @@ Break a line after an opening bracket, brace or colon, on either side of a comma
 Indent each continuation past its enclosing block key or dash.
 A flow collection at the document root can continue in the first column.
 Keep each mapping key on the same line as its colon.
+
+A [single pair](https://yaml.org/spec/1.2.2/#742-flow-mappings) in a sequence can omit its braces.
+Each pair is a separate mapping and counts as one collection toward the nesting limit.
+For example, `[name: api, port: 8080]` has two items and `[{name: api, port: 8080}]` has one.
+Colons inside a plain scalar such as `09:45` stay in the text.
+
+```dx
+(import config)
+
+(test "read a sequence of one-entry mappings"
+  (match (config/read "[start: 09:45, start: 10:00]")
+    ((Ok (Array (:array
+      (Object (:array {key "start" value (String "09:45")}))
+      (Object (:array {key "start" value (String "10:00")}))))) true)
+    (_ false)))
+```
 
 Use a flow collection to group related settings across lines.
 The brackets belong to the value of `ports`, so the closing bracket stays indented.
