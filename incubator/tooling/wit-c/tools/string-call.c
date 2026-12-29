@@ -19,6 +19,11 @@ static const char *out(const char *value) {
   return slash ? slash + 1 : value;
 }
 
+// Uses a default for absent input and still returns NULL for a missing name.
+static const char *optional_name(const char *value) {
+  return value ? out(value) : "default";
+}
+
 // A library can expose both a function and a function-like macro of the same name.
 #define out(value) "macro"
 #include "path.h"

@@ -116,14 +116,18 @@ Use `--direct` when each function in an interface already has a matching C proto
 The generated callbacks check each declaration with C11 `_Generic` and call the function without a `wit_call *` argument.
 Use `binding/direct-header` for the same operation from dX.
 
-For example, this interface selects two functions from the [SQLite C API](https://www.sqlite.org/c3ref/funclist.html).
+For example, this interface selects four functions from the [SQLite C API](https://www.sqlite.org/c3ref/funclist.html).
+Use a build with [compile option diagnostics](https://www.sqlite.org/c3ref/compileoption_get.html) enabled.
 
 ```wit
 package demo:sqlite@1.0.0;
 
 interface build {
+  type option-index = s32;
   libversion-number: func() -> s32;
   threadsafe: func() -> s32;
+  compileoption-get: func(index: option-index) -> option<string>;
+  compileoption-used: func(name: string) -> s32;
 }
 ```
 
@@ -151,10 +155,15 @@ int main(int argc, char **argv) {
 Link the host with SQLite, Wasmtime and the two [runtime](native) source files.
 The compiler checks that `sqlite3_libversion_number` and `sqlite3_threadsafe` return a type compatible with `int32_t` on the target.
 The [thread safety function](https://www.sqlite.org/c3ref/threadsafe.html) reports the library's compile-time setting.
+Call `compileoption-get` with successive indices from zero until `sqlite3_compileoption_get` returns `NULL`.
+The guest receives `none` at that point.
+Use `compileoption-used` to check one name directly.
 
-Direct mode accepts Boolean, integer, floating-point, character and string parameters and at most one such return value.
+Direct mode accepts Boolean, integer, floating-point, character, string and optional string parameters and at most one such return value.
 It also accepts byte lists as inputs.
-The whole-interface `--direct` mode requires an interface with no type declarations.
+Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
+In whole-interface `--direct` mode every type must have a direct representation.
+The generator leaves C type declarations to the library header.
 
 For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function that should call C directly.
 The remaining operations use the usual typed callbacks.
@@ -191,7 +200,11 @@ The binding copies the input to a NUL-terminated buffer for the call and traps o
 The result must be a borrowed, NUL-terminated UTF-8 string valid through the return conversion.
 It can point into the input.
 The binding copies the result before releasing the arguments and traps on a null return or invalid UTF-8.
-Use a typed callback for nullable results, memory that requires a release or text that can contain NUL.
+For a nullable `const char *` parameter or result, use `option<string>`.
+Only `NULL` maps to `none`.
+A non-null pointer to an empty string maps to `some("")`.
+Present strings follow the same copying and validation rules as required strings.
+Use a typed callback for memory that requires a release, text that can contain NUL or any other option type.
 
 The [Layout example](../../../tools/README.md#use-the-same-c-function-on-the-host-and-in-wasm) uses a single C implementation with both generators.
 

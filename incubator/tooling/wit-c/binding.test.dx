@@ -71,6 +71,58 @@
       (map/put direct name symbol)
       (binding/header source "demo:sample/api@1.0.0" "api" :direct direct))))
 
+(test "direct optional strings use nullable pointers and keep typed siblings unchanged"
+  (let source (document "{'kind':{'option':'string'}}" "" (text/format
+    "'lookup':{'kind':'freestanding','params':[{'name':'key','type':0}],'result':0},"
+    (read-call "0")))
+    (and
+      (match (binding/direct-header source "demo:sample/api@1.0.0" "api")
+        ((Ok h)
+          (and
+            (text/contains h "_Generic(&api_lookup, const char *(*)(const char *)")
+            (text/contains h "const char *a0 = wit_read_nullable_c_string(c, &args[0]);")
+            (text/contains h "const char *out = (api_lookup)(a0);")
+            (text/contains h "return wit_write_nullable_c_string(c, out);")))
+        (_ false))
+      (match (mapped source "lookup" "lookup_name")
+        ((Ok h)
+          (and
+            (text/contains h "(*const wcb_target_api_lookup)(const char *) = &lookup_name;")
+            (text/contains h "static api_option_string api_read_all(wit_call *c);")))
+        (_ false)))))
+
+(test "direct prototypes follow aliases through named strings, byte lists and numbers"
+  (let input (document
+    (text/format
+      "{'name':'label','kind':{'type':'string'}},"
+      "{'name':'hint','kind':{'option':0}},"
+      "{'name':'fallback','kind':{'type':1}},"
+      "{'name':'count','kind':{'type':'u64'}},"
+      "{'name':'packet','kind':{'list':'u8'}}")
+    "'fallback':2,'hint':1,'label':0,'count':3,'packet':4"
+    (text/format "'lookup':{'kind':'freestanding','params':[{'name':'label','type':0},"
+      "{'name':'data','type':4},{'name':'size','type':3}],'result':2}"))
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "api")
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&api_lookup, const char *(*)(const char *, const uint8_t *, size_t, uint64_t)")
+          (text/contains h "wit_read_c_string(c, &args[0])")
+          (text/contains h "(api_lookup)(a0, a1.data, a1.size, a2)")
+          (text/contains h "wit_write_nullable_c_string(c, out)")
+          (! (text/contains h "typedef"))))
+      (_ false))))
+
+(test "direct options require a single optional string even through aliases"
+  (array/all (array/literal _
+    (document "{'name':'option-string','kind':{'option':'u32'}}" "'option-string':0" (read-call "0"))
+    (document "{'kind':{'option':'string'}},{'kind':{'option':0}}" "" (read-call "1"))
+    (document "{'name':'bytes','kind':{'list':'u8'}},{'name':'packet','kind':{'type':0}}"
+      "'bytes':0,'packet':1" (read-call "1")))
+    (lambda [input]
+      (and (result/is-ok (header input))
+        (result/is-err (mapped input "read-all" "value"))
+        (result/is-err (binding/direct-header input "demo:sample/api@1.0.0" "api"))))))
+
 (test "direct byte lists expand in place without changing the number of WIT arguments"
   (let input (document "{'kind':{'list':'u8'}}" "" (text/format
     "'matches':{'kind':'freestanding','params':[{'name':'data','type':0},"

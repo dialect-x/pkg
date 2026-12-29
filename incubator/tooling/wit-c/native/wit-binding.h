@@ -108,6 +108,12 @@ const char *wit_read_c_string(wit_call *, const wit_val *);
 // Copies a borrowed C result and traps on NULL or malformed UTF-8.
 wit_val wit_write_c_string(wit_call *, const char *);
 
+// Reads a nullable C argument and preserves a present empty string.
+const char *wit_read_nullable_c_string(wit_call *, const wit_val *);
+
+// Copies a borrowed UTF-8 result or encodes NULL as an absent string.
+wit_val wit_write_nullable_c_string(wit_call *, const char *);
+
 // Represents an optional UTF-8 slice.
 typedef struct { bool present; wit_string value; } wit_option_string;
 

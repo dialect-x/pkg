@@ -522,6 +522,15 @@ wit_val wit_write_c_string(wit_call *call, const char *s) {
   return checked_string(call, wit_text(s), "Expected UTF-8 from C string");
 }
 
+const char *wit_read_nullable_c_string(wit_call *call, const wit_val *v) {
+  const wit_val *item = wit_option_value(call, v);
+  return item ? wit_read_c_string(call, item) : NULL;
+}
+
+wit_val wit_write_nullable_c_string(wit_call *call, const char *s) {
+  return wit_option(s ? wit_write_c_string(call, s) : wit_unit());
+}
+
 wit_bytes wit_read_bytes(wit_call *call, const wit_val *v) {
   uint8_t *data = wit_list_storage(call, v, sizeof *data);
   if (!data) return (wit_bytes){0};
