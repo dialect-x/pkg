@@ -1,7 +1,9 @@
 (import database :as db)
 (import host)
 (import std/array)
+(import std/byte-array)
 (import std/equal)
+(import std/iter)
 (import std/option)
 
 (fn/private sample-table [] db/Table
@@ -28,6 +30,26 @@
       (match (db/field sample 2 "name") ((None) true) (_ false))
       (match (db/field (new db/Table (array/literal _ "name") (array/literal _)) 0 "name")
         ((None) true) (_ false)))))
+
+(fn/private sample [(i i32/T)] i32/T (+ 1 (* 13 i)))
+
+(test "staging preserves byte order and stops before the first unused byte"
+  (iter/all (iter/range 0 18) (lambda [n]
+    (let data (byte-array/of-array (array/init n sample))
+      (do
+        (memory/fill host/scratch 0 0 20)
+        (and
+          (host/stage data)
+          (= (memory/load-byte host/scratch n) 0)
+          (iter/all (iter/range 0 n) (lambda [i] (= (memory/load-byte host/scratch i) (sample i))))))))))
+
+(test "snapshots start after the header and preserve each partial group"
+  (do
+    (iter/for-each (iter/range 0 18) (lambda [i] (memory/store-byte host/scratch (+ 8 i) (sample i))))
+    (iter/all (iter/range 0 18) (lambda [n]
+      (do
+        (memory/store-i32 host/scratch 4 n)
+        (equal/same (host/bytes) (byte-array/of-array (array/init n sample))))))))
 
 (test "a staged parameter can cross a page and outlive its source"
   (let bytes (byte-array/repeat 137 65537)
