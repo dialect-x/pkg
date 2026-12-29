@@ -82,13 +82,10 @@ A missing or non-string URI or text gives `InvalidText`.
 
 ## Listing and calling tools
 
-Use `tool/List` and `tool/Page` for the parameters and result of
-[`tools/list`](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+Use `tool/List` and `tool/Page` for the parameters and result of [`tools/list`](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 Use `tool/Call` for the parameters of `tools/call`.
-A page keeps each descriptor as a JSON value so you can select the
-tools you allow before decoding their schemas.
-The caller checks the revision metadata and result type, limits
-the number of pages and handles repeated cursors.
+A page keeps each descriptor as a JSON value so you can select the tools you allow before decoding their schemas.
+The caller checks the revision metadata and result type, limits the number of pages and handles repeated cursors.
 
 ```dx
 (import tool)
@@ -127,9 +124,8 @@ the number of pages and handles repeated cursors.
 `None` omits a cursor or the arguments field.
 Use `None` for the first request and for the last page.
 For a call, distinguish absent arguments from an explicit empty object.
-The record preserves a supplied JSON value. Check that it is an
-object, validate it against the tool schema and check permission
-before running any code.
+The record preserves any supplied JSON value, including an explicit `null`.
+Check that the value is an object, validate it against the tool schema and check permission before running any code.
 
 ## Exchanging tool results
 

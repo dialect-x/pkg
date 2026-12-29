@@ -17,8 +17,8 @@
   [(tools (array/T json/T)) (nextCursor (option/T text/T) :json/optional)]
   :derive [json/Encode json/Decode])
 
-; Carries a tool name and optional opaque arguments. Callers check that
-; supplied arguments are an object before binding or dispatch.
+; Carries a tool name and optional opaque arguments.
+; Callers check that supplied arguments are an object before binding or dispatch.
 (struct Call
   [(name text/T) (arguments (option/T json/T) :json/optional)]
   :derive [json/Encode json/Decode])

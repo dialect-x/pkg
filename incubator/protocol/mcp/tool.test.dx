@@ -80,7 +80,8 @@
     (new json/Member "name" (json/of "inspect"))
     (new json/Member "arguments" (variant _ Null))))
     (match ((json/decode tool/Call) value)
-      ((Ok {arguments (Some (Null))}) true)
+      ((Ok (:as {arguments (Some (Null))} call))
+        (match (json/field (json/of call) "arguments") ((Some (Null)) true) (_ false)))
       (_ false))))
 
 (test "tools cannot hide an invalid next cursor"
