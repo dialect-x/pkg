@@ -13,14 +13,25 @@
       ((:or 9 10 13 32) at)
       (_ (end s (+ at 1))))))
 
-; Returns case-sensitive matches in menu order, including repeated entries.
-; Only the first word of each LF-delimited row is eligible.
-; A double slash escapes the row or prefix.
-(fn commands [(menu text/T) (prefix text/T)] (array/T text/T)
+(fn/private matching [(menu text/T) (prefix text/T) (project (-> text/T text/T))] (array/T text/T)
   (if (and (slash prefix) (= (end prefix 1) (text/code-unit-length prefix)))
     (array/filter-map (text/split menu "\n")
       (lambda [row]
         (if (and (slash row) (text/starts-with row prefix))
-          (variant _ Some (text/slice-code-units row 0 (end row (text/code-unit-length prefix))))
+          (variant _ Some (apply project row))
           (variant _ None))))
     (array/literal text/T)))
+
+; Returns case-sensitive matches in menu order, including repeated entries.
+; Only the first word of each LF-delimited row is eligible.
+; A double slash escapes the row or prefix.
+(fn commands [(menu text/T) (prefix text/T)] (array/T text/T)
+  (matching menu prefix
+    (lambda [row]
+      (text/slice-code-units row 0 (end row (text/code-unit-length prefix))))))
+
+; Returns matching LF-delimited rows in menu order, including repeated entries.
+; Keeps tabs and CR but omits the LF delimiter.
+; A double slash escapes the row or prefix.
+(fn rows [(menu text/T) (prefix text/T)] (array/T text/T)
+  (matching menu prefix (lambda [row] row)))
