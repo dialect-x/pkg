@@ -123,47 +123,14 @@ static bool sql_connection_exec(wit_call *c, sql_connection *conn, wit_string sq
   return source && status(c, conn->db, sqlite3_exec(conn->db, source, NULL, NULL, NULL), error);
 }
 
-static bool sql_connection_changes(wit_call *c, sql_connection *conn, int64_t *out, sql_error *error) {
-  (void)c;
-  if (!connected(conn, error)) return false;
-  *out = sqlite3_changes64(conn->db);
-  return true;
-}
-
-static bool sql_connection_total_changes(wit_call *c, sql_connection *conn, int64_t *out, sql_error *error) {
-  (void)c;
-  if (!connected(conn, error)) return false;
-  *out = sqlite3_total_changes64(conn->db);
-  return true;
-}
-
-static bool sql_connection_last_insert_rowid(wit_call *c, sql_connection *conn, int64_t *out, sql_error *error) {
-  (void)c;
-  if (!connected(conn, error)) return false;
-  *out = sqlite3_last_insert_rowid(conn->db);
-  return true;
-}
-
-static bool sql_connection_autocommit(wit_call *c, sql_connection *conn, bool *out, sql_error *error) {
-  (void)c;
-  if (!connected(conn, error)) return false;
-  *out = sqlite3_get_autocommit(conn->db) != 0;
-  return true;
-}
-
-static bool sql_connection_error_code(wit_call *c, sql_connection *conn, int32_t *out, sql_error *error) {
-  (void)c;
-  if (!connected(conn, error)) return false;
-  *out = sqlite3_errcode(conn->db) & 255;
-  return true;
-}
-
-static bool sql_connection_extended_error_code(wit_call *c, sql_connection *conn, int32_t *out, sql_error *error) {
-  (void)c;
-  if (!connected(conn, error)) return false;
-  *out = sqlite3_extended_errcode(conn->db);
-  return true;
-}
+WIT_GETTER(sql_connection, changes, int64_t, sql_error, connected, sqlite3_changes64(self->db))
+WIT_GETTER(sql_connection, total_changes, int64_t, sql_error, connected, sqlite3_total_changes64(self->db))
+WIT_GETTER(sql_connection, last_insert_rowid, int64_t, sql_error, connected,
+           sqlite3_last_insert_rowid(self->db))
+WIT_GETTER(sql_connection, autocommit, bool, sql_error, connected, sqlite3_get_autocommit(self->db) != 0)
+WIT_GETTER(sql_connection, error_code, int32_t, sql_error, connected, sqlite3_errcode(self->db) & 255)
+WIT_GETTER(sql_connection, extended_error_code, int32_t, sql_error, connected,
+           sqlite3_extended_errcode(self->db))
 
 static bool sql_connection_error_message(wit_call *c, sql_connection *conn, wit_string *out, sql_error *error) {
   (void)c;
@@ -296,19 +263,8 @@ static bool sql_backup_step(wit_call *c, sql_backup *b, int32_t pages, sql_backu
   return true;
 }
 
-static bool sql_backup_remaining(wit_call *c, sql_backup *b, int32_t *out, sql_error *error) {
-  (void)c;
-  if (!copying(b, error)) return false;
-  *out = sqlite3_backup_remaining(b->copy);
-  return true;
-}
-
-static bool sql_backup_page_count(wit_call *c, sql_backup *b, int32_t *out, sql_error *error) {
-  (void)c;
-  if (!copying(b, error)) return false;
-  *out = sqlite3_backup_pagecount(b->copy);
-  return true;
-}
+WIT_GETTER(sql_backup, remaining, int32_t, sql_error, copying, sqlite3_backup_remaining(self->copy))
+WIT_GETTER(sql_backup, page_count, int32_t, sql_error, copying, sqlite3_backup_pagecount(self->copy))
 
 static bool sql_backup_finish(wit_call *c, sql_backup *b, sql_error *error) {
   if (!copying(b, error)) return false;
@@ -423,40 +379,14 @@ static bool sql_statement_step(wit_call *c, sql_statement *s, sql_state *out, sq
   return true;
 }
 
-static bool sql_statement_parameter_count(wit_call *c, sql_statement *s, uint32_t *out, sql_error *error) {
-  (void)c;
-  if (!active(s, error)) return false;
-  *out = (uint32_t)sqlite3_bind_parameter_count(s->stmt);
-  return true;
-}
-
-static bool sql_statement_column_count(wit_call *c, sql_statement *s, uint32_t *out, sql_error *error) {
-  (void)c;
-  if (!active(s, error)) return false;
-  *out = (uint32_t)sqlite3_column_count(s->stmt);
-  return true;
-}
-
-static bool sql_statement_data_count(wit_call *c, sql_statement *s, uint32_t *out, sql_error *error) {
-  (void)c;
-  if (!active(s, error)) return false;
-  *out = (uint32_t)sqlite3_data_count(s->stmt);
-  return true;
-}
-
-static bool sql_statement_read_only(wit_call *c, sql_statement *s, bool *out, sql_error *error) {
-  (void)c;
-  if (!active(s, error)) return false;
-  *out = sqlite3_stmt_readonly(s->stmt) != 0;
-  return true;
-}
-
-static bool sql_statement_busy(wit_call *c, sql_statement *s, bool *out, sql_error *error) {
-  (void)c;
-  if (!active(s, error)) return false;
-  *out = sqlite3_stmt_busy(s->stmt) != 0;
-  return true;
-}
+WIT_GETTER(sql_statement, parameter_count, uint32_t, sql_error, active,
+           (uint32_t)sqlite3_bind_parameter_count(self->stmt))
+WIT_GETTER(sql_statement, column_count, uint32_t, sql_error, active,
+           (uint32_t)sqlite3_column_count(self->stmt))
+WIT_GETTER(sql_statement, data_count, uint32_t, sql_error, active,
+           (uint32_t)sqlite3_data_count(self->stmt))
+WIT_GETTER(sql_statement, read_only, bool, sql_error, active, sqlite3_stmt_readonly(self->stmt) != 0)
+WIT_GETTER(sql_statement, busy, bool, sql_error, active, sqlite3_stmt_busy(self->stmt) != 0)
 
 static bool sql_statement_parameter_name(wit_call *c, sql_statement *s, uint32_t slot,
                                          wit_option_string *out, sql_error *error) {
@@ -731,12 +661,7 @@ static bool sql_blob_handle_reopen(wit_call *c, sql_blob_handle *handle, int64_t
   return opened(handle, error) && status(c, handle->owner->db, sqlite3_blob_reopen(handle->blob, rowid), error);
 }
 
-static bool sql_blob_handle_bytes(wit_call *c, sql_blob_handle *handle, uint32_t *out, sql_error *error) {
-  (void)c;
-  if (!opened(handle, error)) return false;
-  *out = (uint32_t)sqlite3_blob_bytes(handle->blob);
-  return true;
-}
+WIT_GETTER(sql_blob_handle, bytes, uint32_t, sql_error, opened, (uint32_t)sqlite3_blob_bytes(self->blob))
 
 static bool sql_blob_handle_read(wit_call *c, sql_blob_handle *handle, uint32_t offset, uint32_t length,
                                  wit_bytes *out, sql_error *error) {

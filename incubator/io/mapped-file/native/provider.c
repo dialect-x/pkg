@@ -185,19 +185,8 @@ static bool mm_region_unmap(wit_call *c, mm_region *r, mm_system_error *error) {
   return true;
 }
 
-static bool mm_region_length(wit_call *c, mm_region *r, uint64_t *out, mm_system_error *error) {
-  (void)c;
-  if (!live(r, error)) return false;
-  *out = r->length;
-  return true;
-}
-
-static bool mm_region_access(wit_call *c, mm_region *r, mm_protection *out, mm_system_error *error) {
-  (void)c;
-  if (!live(r, error)) return false;
-  *out = r->access;
-  return true;
-}
+WIT_GETTER(mm_region, length, uint64_t, mm_system_error, live, self->length)
+WIT_GETTER(mm_region, access, mm_protection, mm_system_error, live, self->access)
 
 static bool mm_region_split(wit_call *c, mm_region *r, uint64_t offset, mm_region **out, mm_system_error *error) {
   if (!offset || offset >= r->length || offset % mm_page_size(c)) return fail(error, EINVAL);

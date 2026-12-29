@@ -365,6 +365,22 @@ Set `*out` to a new resource and return `true` on success.
 Set `*error` and return `false` to report an ordinary failure without transferring a resource.
 The generator checks the constructor's owner against its return type and rejects a C name collision before writing the header.
 
+### Check a resource before reading it
+
+Use `WIT_GETTER` for a resource method with no explicit parameters and a WIT `result` with two payload types.
+For example, the [SQLite provider](../../vendor/sqlite/native/provider.c) reads the last insert row ID only while its connection is open and available.
+
+```c
+WIT_GETTER(sql_connection, last_insert_rowid, int64_t, sql_error, connected,
+           sqlite3_last_insert_rowid(self->db))
+```
+
+The first two arguments name the generated resource and method.
+The next two give the C types of the success and error payloads.
+The guard receives `self` and the error pointer and fills the error on failure.
+Only on success does the method evaluate the last expression once.
+Use a full callback if reading the value can itself fail.
+
 ## Choose a host
 
 The [command helper](native/wit-command.h) accepts a component path followed by the guest arguments.

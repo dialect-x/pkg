@@ -37,6 +37,15 @@
         (check "Missing diagnostic" (> (text/code-unit-length (get e message)) 0))))
     (_ (do (report (text/format "Missing SQLite error " code)) (trap)))))
 
+(fn/private unavailable [(c t/resource--connection) (code i32/T)] unit/T
+  (do
+    (fails (db/database--connection--changes c) code)
+    (fails (db/database--connection--total-changes c) code)
+    (fails (db/database--connection--last-insert-rowid c) code)
+    (fails (db/database--connection--autocommit c) code)
+    (fails (db/database--connection--error-code c) code)
+    (fails (db/database--connection--extended-error-code c) code)))
+
 (fn/private row [(s t/resource--statement)] unit/T
   (check "Expected a row" (match (must (db/database--statement--step s)) ((case-row) true) (_ false))))
 
@@ -89,6 +98,11 @@
       (row s)
       (check "Cleared binding" (match (column s 0) ((case-null) true) (_ false)))
       (must (db/database--statement--finalize s))
+      (fails (db/database--statement--parameter-count s) 21)
+      (fails (db/database--statement--column-count s) 21)
+      (fails (db/database--statement--data-count s) 21)
+      (fails (db/database--statement--read-only s) 21)
+      (fails (db/database--statement--busy s) 21)
       (fails (db/database--statement--step s) 21)
       (fails (db/database--statement--finalize s) 21)
       (t/drop--statement s))))
@@ -395,6 +409,7 @@
       (check "New size" (= 2 (must (db/database--blob-handle--bytes b))))
       (check "New row" (equal/same (byte-array/literal 0 255) (must (db/database--blob-handle--read b 0 2))))
       (must (db/database--blob-handle--close b))
+      (fails (db/database--blob-handle--bytes b) 21)
       (fails (db/database--blob-handle--read b 0 0) 21)
       (t/drop--blob-handle b)
       (let read (must (db/database--connection--blob-open c "main" "payload" "b" one false))
@@ -536,7 +551,7 @@
           (must (db/database--connection--exec src "SELECT * FROM live.data"))
           (t/drop--connection src)
           (copy-all copy)
-          (fails (db/database--connection--error-code dst) 5)
+          (unavailable dst 5)
           (must (db/database--backup--finish copy))
           (t/drop--backup copy)))
       (fails (db/database--connection--exec dst "SELECT * FROM snapshot.old") 1)
@@ -729,7 +744,7 @@
       (scripts)
       (must (db/database--connection--close c))
       (fails (db/database--connection--prepare-next c "SELECT 1" (t/empty--prepare-flags)) 21)
-      (fails (db/database--connection--changes c) 21)
+      (unavailable c 21)
       (backups c)
       (t/drop--connection c))))
 

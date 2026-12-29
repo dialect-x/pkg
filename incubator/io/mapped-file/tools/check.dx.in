@@ -123,6 +123,7 @@
       (must (mm/mapping--region--unmap r))
       (fails (mm/mapping--region--unmap r) "EINVAL")
       (fails (mm/mapping--region--length r) "EINVAL")
+      (fails (mm/mapping--region--access r) "EINVAL")
       (fails (mm/mapping--region--lock r zero page) "EINVAL")
       (fails (mm/mapping--region--unlock r zero page) "EINVAL")
       (fails (mm/mapping--region--read r zero 0) "EINVAL")
