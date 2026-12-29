@@ -1,9 +1,15 @@
 package wasi:cli@0.2.6;
 
-/// Declares the argument operation used by the example.
+/// Provides the environment for a command.
 interface environment {
+  /// Reads environment names and values.
+  get-environment: func() -> list<tuple<string, string>>;
+
   /// Reads the command name and arguments.
   get-arguments: func() -> list<string>;
+
+  /// Reads the initial working directory when available.
+  initial-cwd: func() -> option<string>;
 }
 
 /// Declares the WASI command entry point.

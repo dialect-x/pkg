@@ -4,6 +4,7 @@
 (import std/byte-array)
 (import std/equal)
 (import std/option)
+(import std/pair)
 (import std/result)
 
 (fn/private snapshots [] bool/T
@@ -44,9 +45,26 @@
     (result/is-err (host/buffer--check (byte-array/create 0)))
     (match (host/buffer--echo (variant _ case-empty)) ((case-empty) true) (_ false))))
 
+(fn/private round-trip [(pairs (array/T (pair/T text/T text/T)))] bool/T
+  (match (host/buffer--echo (variant _ case-labels pairs))
+    ((case-labels out) (equal/same pairs out))
+    (_ false)))
+
+(fn/private profile [] bool/T
+  (let pairs (host/environment--get-environment)
+    (and
+      (match (host/environment--initial-cwd) ((Some "/work") true) (_ false))
+      (match pairs
+        ((:array {first "EMPTY" second ""} {first "LABEL" second "café=🍋"}) true)
+        (_ false))
+      (round-trip pairs)
+      (round-trip (array/literal _))
+      (round-trip (array/literal _ (pair/make "key" "left\u0000right"))))))
+
 ; Checks host calls and leaves one owned snapshot for store teardown.
 (fn run--run [] (result/T unit/T unit/T)
   (match (host/environment--get-arguments)
+    ((:array "demo" "" "two words") (if (profile) (variant _ Ok ()) (raise ())))
     ((:array _ "round trip")
       (if (and (snapshots) (ranges) (values))
         (do (host/buffer--copy (byte-array/create 0)) (variant _ Ok ()))

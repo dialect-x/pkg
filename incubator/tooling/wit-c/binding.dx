@@ -35,22 +35,41 @@
   (text/format "static const char *const wcb_names_" name "[] = {"
     (text/join (array/map parts (lambda [part] (text/format "\"" (get part name) "\""))) ", ") "};\n"))
 
-(fn/private record [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
+(fn/private product [(p text/T) (name text/T) (parts (array/T def/Part)) (tuple bool/T)] text/T
   (let/* [
     (n (array/length parts))
     (fields (text/join (array/map parts (lambda [part] (field p part))) " "))
     (reads (array/map-indexed parts (lambda [i part]
-      (read p (get part item) (text/format "&v->of.record.data[" i "].val")))))
+      (read p (get part item) (if tuple (text/format "&v->of.tuple.data[" i "]")
+        (text/format "&v->of.record.data[" i "].val"))))))
     (writes (array/map parts (lambda [part]
-      (write p (get part item) (text/format "v.f_" (def/ident (get part name)))))))]
+      (write p (get part item) (text/format "v.f_" (def/ident (get part name)))))))
+    (check (if tuple "wit_arity(c, v, " (text/format "wit_fields(c, v, wcb_names_" name ", ")))
+    (build (if tuple "wit_tuple(" (text/format "wit_record(wcb_names_" name ", ")))]
     (text/format "typedef struct { " fields " } " name ";\n"
-      (names name parts)
+      (if tuple "" (names name parts))
       "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
-      "  if (!wit_fields(c, v, wcb_names_" name ", " n ")) return (" name "){0};\n"
+      "  if (!" check n ")) return (" name "){0};\n"
       "  return (" name "){" (text/join reads ", ") "};\n}\n"
       "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
       "  (void)c;\n  wit_val fields[] = {" (text/join writes ", ") "};\n"
-      "  return wit_record(wcb_names_" name ", fields, " n ");\n}\n")))
+      "  return " build "fields, " n ");\n}\n")))
+
+(fn/private sequence [(p text/T) (name text/T) (item def/Type)] text/T
+  (let t (native p item)
+    (text/format "typedef struct { const " t " *data; size_t size; } " name ";\n"
+      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
+      "  " t " *data = wit_list_storage(c, v, sizeof *data);\n"
+      "  if (!data) return (" name "){0};\n"
+      "  for (size_t i = 0; i < v->of.list.size; ++i) {\n"
+      "    data[i] = " (read p item "&v->of.list.data[i]") ";\n"
+      "    if (!wit_valid(c)) return (" name "){0};\n  }\n"
+      "  return (" name "){data, v->of.list.size};\n}\n"
+      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
+      "  wit_val out = wit_list(c, v.data, v.size);\n"
+      "  for (size_t i = 0; i < out.of.list.size; ++i)\n"
+      "    out.of.list.data[i] = " (write p item "v.data[i]") ";\n"
+      "  return out;\n}\n")))
 
 (fn/private has-value [(t def/Type)] bool/T
   (match t ((Unit) false) (_ true)))
@@ -65,7 +84,7 @@
       "  return (" name ")wit_case(c, v, false, wcb_names_" name ", " n ");\n}\n"
       "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
       "  if ((size_t)v < " n ") return wit_enum(wcb_names_" name "[v]);\n"
-      "  wit_fail(c, \"Invalid " name "\");\n  return wit_unit();\n}\n")))
+      "  return wit_invalid(c, \"Invalid " name "\");\n}\n")))
 
 (fn/private variant-type [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
   (let/* [
@@ -92,7 +111,7 @@
       (text/join reads "") "  }\n  return out;\n}\n"
       "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
       "  switch (v.tag) {\n" (text/join writes "") "  }\n"
-      "  wit_fail(c, \"Invalid " name "\");\n  return wit_unit();\n}\n")))
+      "  return wit_invalid(c, \"Invalid " name "\");\n}\n")))
 
 (fn/private definition [(p text/T) (d def/Definition)] text/T
   (let/* [
@@ -104,9 +123,15 @@
         (text/format "typedef struct " t " " t ";\n"
           "static void " p "_drop_" name "(" t " *value);\n"
           "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))
-      ("record" (record p t parts))
+      ("record" (product p t parts false))
+      ("tuple" (product p t parts true))
+      ("list"
+        (match (get (array/get parts 0) item)
+          ((Scalar "u8" _) (text/format "typedef wit_bytes " t ";\n"))
+          (_ (sequence p t (get (array/get parts 0) item)))))
       ("enum" (enumeration t parts))
-      (_ (variant-type p t parts)))))
+      ("variant" (variant-type p t parts))
+      (_ (trap)))))
 
 (fn/private output-param [(p text/T) (t def/Type) (name text/T)] text/T
   (if (has-value t) (text/format ", " (native p t) " *" name) ""))

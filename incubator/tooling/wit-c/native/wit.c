@@ -236,6 +236,12 @@ static bool matches(const wasm_name_t *name, const char *s) {
   return name->size == strlen(s) && !memcmp(name->data, s, name->size);
 }
 
+wit_val wit_invalid(wit_call *call, const char *message) {
+  wit_fail(call, message);
+  // A containing list or record still needs a valid value for Wasmtime to drop.
+  return wit_write_bool(false);
+}
+
 // The sentinel is consumed locally before values enter Wasmtime.
 wit_val wit_unit(void) { return (wit_val){.kind = UINT8_MAX}; }
 
@@ -260,6 +266,37 @@ wit_val wit_variant(const char *name, wit_val value) {
 wit_val wit_enum(const char *name) {
   wit_val out = {.kind = WASMTIME_COMPONENT_ENUM};
   out.of.enumeration = name_of(name);
+  return out;
+}
+
+bool wit_arity(wit_call *call, const wit_val *v, size_t n) {
+  if (v && v->kind == WASMTIME_COMPONENT_TUPLE && v->of.tuple.size == n) return true;
+  wit_fail(call, "Unexpected WIT tuple");
+  return false;
+}
+
+wit_val wit_tuple(wit_val *values, size_t n) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_TUPLE};
+  wasmtime_component_valtuple_new_uninit(&out.of.tuple, n);
+  for (size_t i = 0; i < n; ++i) out.of.tuple.data[i] = values[i];
+  return out;
+}
+
+void *wit_list_storage(wit_call *call, const wit_val *v, size_t width) {
+  if (!v || v->kind != WASMTIME_COMPONENT_LIST || !width || v->of.list.size > SIZE_MAX / width) {
+    wit_fail(call, "Expected a WIT list that fits in memory");
+    return NULL;
+  }
+  return wit_alloc(call, v->of.list.size * width);
+}
+
+wit_val wit_list(wit_call *call, const void *data, size_t n) {
+  wit_val out = {.kind = WASMTIME_COMPONENT_LIST};
+  if (!wit_valid(call) || (n && !data) || n > UINT32_MAX || n > PTRDIFF_MAX / sizeof(wit_val)) {
+    wit_fail(call, "Invalid WIT list");
+    n = 0;
+  }
+  wasmtime_component_vallist_new_uninit(&out.of.list, n);
   return out;
 }
 
@@ -337,13 +374,9 @@ wit_val wit_write_string(wit_string s) {
 }
 
 wit_bytes wit_read_bytes(wit_call *call, const wit_val *v) {
-  if (!v || v->kind != WASMTIME_COMPONENT_LIST) {
-    wit_fail(call, "Expected WIT byte list");
-    return (wit_bytes){0};
-  }
-  size_t n = v->of.list.size;
-  uint8_t *data = wit_alloc(call, n ? n : 1);
+  uint8_t *data = wit_list_storage(call, v, sizeof *data);
   if (!data) return (wit_bytes){0};
+  size_t n = v->of.list.size;
   for (size_t i = 0; i < n; ++i) {
     data[i] = wit_read_u8(call, &v->of.list.data[i]);
     if (!wit_valid(call)) return (wit_bytes){0};

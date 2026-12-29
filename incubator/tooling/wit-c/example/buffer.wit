@@ -18,7 +18,7 @@ interface buffer {
   enum fault { start, end }
 
   /// Preserves the payload's storage type.
-  variant payload { text(string), bytes(list<u8>), empty }
+  variant payload { text(string), bytes(list<u8>), labels(list<tuple<string, string>>), empty }
 
   /// Owns one snapshot of a byte list.
   resource snapshot {

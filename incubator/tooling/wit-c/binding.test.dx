@@ -108,11 +108,95 @@
     (document "{'name':'row','kind':'resource'},{'kind':{'handle':{'borrow':0}}}" "'row':0" (read-call "1"))
     "Expected own resource"))
 
-(test "only byte lists cross the supported list boundary"
-  (let source (document "{'kind':{'list':'u8'}}" "" (read-call "0"))
-    (and
-      (match (header source) ((Ok h) (text/contains h "wit_bytes demo_read_all")) (_ false))
-      (rejected (document "{'kind':{'list':'u32'}}" "" (read-call "0")) "list<u8>"))))
+(test "byte lists keep the byte slice while other lists expose their element type"
+  (and
+    (match (header (document "{'kind':{'list':'u8'}}" "" (read-call "0")))
+      ((Ok h) (text/contains h "wit_bytes demo_read_all"))
+      (_ false))
+    (match (header (document "{'kind':{'list':'u32'}}" "" (read-call "0")))
+      ((Ok h)
+        (and
+          (text/contains h "typedef struct { const uint32_t *data; size_t size; } demo_list_u32;")
+          (text/contains h "static demo_list_u32 demo_read_all(wit_call *c);")
+          (text/contains h "wit_write_u32(v.data[i])")))
+      (_ false))))
+
+(test "a named byte list is a C alias that stays compatible with nested byte slices"
+  (let source (document
+    "{'name':'octets','kind':{'list':'u8'}},{'kind':{'list':0}}"
+    "'octets':0" (read-call "1"))
+    (match (header source)
+      ((Ok h)
+        (and
+          (text/contains h "typedef wit_bytes demo_octets;")
+          (text/contains h "const wit_bytes *data; size_t size; } demo_list_bytes;")
+          (text/contains h "wit_read_bytes(c, &v->of.list.data[i])")))
+      (_ false))))
+
+(test "a shared list of tuples has one declaration for both parameters and results"
+  (let source (document
+    "{'kind':{'tuple':{'types':['string','u32','s64']}}},{'kind':{'list':0}}"
+    ""
+    (text/format "'echo':{'kind':'freestanding','params':[{'name':'rows','type':1}],'result':1},"
+      (read-call "1")))
+    (match (header source)
+      ((Ok h)
+        (and
+          (= (array/length (text/split h "} demo_tuple_string_u32_s64;")) 2)
+          (= (array/length (text/split h "} demo_list_tuple_string_u32_s64;")) 2)
+          (text/contains h "wit_string f_0; uint32_t f_1; int64_t f_2;")
+          (text/contains h "demo_echo(wit_call *c, demo_list_tuple_string_u32_s64 arg_rows)")
+          (text/contains h "wit_read_u32(c, &v->of.tuple.data[1])")
+          (text/contains h "wit_write_s64(v.f_2)")))
+      (_ false))))
+
+(test "named lists and tuples can reference records declared later in the interface"
+  (let source (document
+    (text/format
+      "{'name':'rows','kind':{'list':1}},"
+      "{'name':'entry','kind':{'tuple':{'types':['string',2]}}},"
+      "{'name':'row','kind':{'record':{'fields':[{'name':'id','type':'u32'}]}}}")
+    "'rows':0,'entry':1,'row':2"
+    (read-call "0"))
+    (match (header source)
+      ((Ok h)
+        (match (text/split h "} demo_entry;")
+          ((:array before after)
+            (and
+              (text/contains before "} demo_row;")
+              (text/contains before "demo_row f_1;")
+              (text/contains after "const demo_entry *data; size_t size; } demo_rows;")
+              (text/contains after "demo_rows demo_read_all")))
+          (_ false)))
+      (_ false))))
+
+(test "an anonymous list cannot hide a native function of the same name"
+  (rejected
+    (document "{'kind':{'list':'string'}}" ""
+      "'list-string':{'kind':'freestanding','params':[],'result':0}")
+    "Duplicate C name list_string"))
+
+(test "malformed or recursive aggregates fail before emitting a header"
+  (and
+    (rejected
+      (document "{'kind':{'list':'u32'}},{'kind':{'option':0}}" "" (read-call "1"))
+      "Expected an optional scalar")
+    (rejected (document "{'kind':{'list':8}}" "" (read-call "0")) "Unknown WIT index 8")
+    (rejected (document "{'kind':{'tuple':{'types':[]}}}" "" (read-call "0")) "Empty definition tuple")
+    (rejected
+      (document "{'kind':{'list':1}},{'kind':{'tuple':{'types':['u32',0]}}}" "" (read-call "0"))
+      "Recursive WIT type")
+    (rejected
+      (document "{'kind':{'list':1}},{'name':'foreign','kind':{'list':'u32'}}" "" (read-call "0"))
+      "Expected a local WIT type")
+    (rejected
+      (document "{'name':'row','kind':'resource'},{'kind':{'list':0}}" "'row':0" (read-call "1"))
+      "Expected a WIT handle")
+    (rejected
+      (document
+        "{'name':'row','kind':'resource'},{'kind':{'handle':{'own':0}}},{'kind':{'list':1}}"
+        "'row':0" (read-call "2"))
+      "Unsupported WIT definition handle")))
 
 (test "unknown type indices and unsupported functions are errors"
   (and
