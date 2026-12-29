@@ -1,0 +1,141 @@
+(import cache)
+(import std/equal)
+(import std/text)
+
+(test "hits promote, both limits evict from the oldest end"
+  (let c ((cache/create i32/T text/T) 3 6)
+    (do
+      (cache/put c 1 "a" 2)
+      (cache/put c 2 "b" 2)
+      (cache/put c 3 "c" 2)
+      (cache/lookup c 1)
+      (cache/put c 4 "d" 2)
+      (and (= (cache/size c) 3)
+        (match (cache/lookup c 2) ((None) true) (_ false))
+        (match (cache/lookup c 1) ((Some "a") true) (_ false))
+        (cache/put c 5 "e" 4)
+        (= (cache/size c) 2)
+        (= (cache/used c) 6)
+        (match (cache/lookup c 1) ((Some "a") true) (_ false))))))
+
+(test "overweight replacement leaves the old value intact"
+  (let c ((cache/create text/T i32/T) 1 4)
+    (do (cache/put c "one" 1 1)
+      (and (! (cache/put c "one" 2 5))
+        (! (cache/put c "one" 3 -1))
+        (match (cache/lookup c "one") ((Some 1) true) (_ false))
+        (cache/put c "one" 4 4)
+        (= (cache/used c) 4)
+        (do (cache/remove c "one") (= (cache/size c) 0))))))
+
+(test "rejecting a replacement keeps the old entry in its original position"
+  (let c ((cache/create i32/T text/T) 4 5)
+    (do
+      (cache/put c 1 "older" 2)
+      (cache/put c 2 "newer" 2)
+      (and
+        (! (cache/put c 1 "rejected" 6))
+        (= (cache/size c) 2)
+        (= (cache/used c) 4)
+        (cache/put c 3 "third" 2)
+        (= (cache/size c) 2)
+        (match (cache/lookup c 1) ((None) true) (_ false))
+        (match (cache/lookup c 2) ((Some "newer") true) (_ false))
+        (match (cache/lookup c 3) ((Some "third") true) (_ false))))))
+
+(test "a zero budget admits zero weights and still limits the number of keys"
+  (let c ((cache/create i32/T text/T) 2 0)
+    (and
+      (cache/put c 1 "free-a" 0)
+      (cache/put c 2 "free-b" 0)
+      (cache/put c 3 "free-c" 0)
+      (= (cache/size c) 2)
+      (= (cache/used c) 0)
+      (match (cache/lookup c 1) ((None) true) (_ false))
+      (match (cache/lookup c 2) ((Some "free-b") true) (_ false))
+      (match (cache/lookup c 3) ((Some "free-c") true) (_ false)))))
+
+(test "nonpositive capacity or a negative budget prevents even free insertions"
+  (let blocked (lambda [(capacity i32/T) (budget i32/T)] bool/T
+    (let c ((cache/create i32/T text/T) capacity budget)
+      (and
+        (! (cache/put c 1 "disabled" 0))
+        (= (cache/size c) 0)
+        (= (cache/used c) 0)
+        (match (cache/lookup c 1) ((None) true) (_ false)))))
+    (and (apply blocked 0 10) (apply blocked -1 0) (apply blocked 2 -1))))
+
+(test "replacing near the signed limit evicts the oldest entry without overflow"
+  (let c ((cache/create i32/T text/T) 4 2147483647)
+    (and
+      (cache/put c 1 "large-a" 2147483645)
+      (cache/put c 2 "large-b" 1)
+      (= (cache/used c) 2147483646)
+      (cache/put c 1 "replacement" 2147483646)
+      (= (cache/used c) 2147483647)
+      (cache/put c 3 "new" 1)
+      (= (cache/used c) 2147483647)
+      (= (cache/size c) 2)
+      (match (cache/lookup c 1) ((Some "replacement") true) (_ false))
+      (match (cache/lookup c 2) ((None) true) (_ false))
+      (match (cache/lookup c 3) ((Some "new") true) (_ false)))))
+
+(test "a replacement in the middle keeps the order of every other entry"
+  (let c ((cache/create i32/T i32/T) 4 8)
+    (and
+      (cache/put c 1 11 1)
+      (cache/put c 2 22 1)
+      (cache/put c 3 33 1)
+      (cache/put c 4 44 1)
+      (cache/put c 3 55 6)
+      (= (cache/size c) 3)
+      (= (cache/used c) 8)
+      (cache/put c 5 66 1)
+      (match (cache/lookup c 1) ((None) true) (_ false))
+      (match (cache/lookup c 2) ((None) true) (_ false))
+      (match (cache/lookup c 3) ((Some 55) true) (_ false))
+      (match (cache/lookup c 4) ((Some 44) true) (_ false)))))
+
+(struct/private Key [(file text/T) (offset i32/T)] :derive [equal/Eq])
+
+(test "eviction drops the entire oldest suffix even when it contains a free entry"
+  (let/* [
+    (c ((cache/create Key i32/T) 3 6))
+    (old (new Key "a" 0))
+    (large (new Key "a" 1))
+    (latest (new Key "b" 1))]
+    (and
+      (cache/put c old 1 0)
+      (cache/put c large 2 6)
+      (cache/put c latest 3 1)
+      (= (cache/size c) 1)
+      (= (cache/used c) 1)
+      (match (cache/lookup c old) ((None) true) (_ false))
+      (match (cache/lookup c large) ((None) true) (_ false))
+      (match (cache/lookup c (new Key "b" 1)) ((Some 3) true) (_ false)))))
+
+(test "replacing the oldest value makes it the newest"
+  (let c ((cache/create i32/T text/T) 3 3)
+    (and
+      (cache/put c 1 "a" 1)
+      (cache/put c 2 "b" 1)
+      (cache/put c 3 "c" 1)
+      (cache/put c 1 "A" 1)
+      (cache/put c 4 "d" 1)
+      (= (cache/size c) 3)
+      (= (cache/used c) 3)
+      (match (cache/lookup c 2) ((None) true) (_ false))
+      (match (cache/lookup c 1) ((Some "A") true) (_ false)))))
+
+(test "removing an equal record releases its weight exactly once"
+  (let c ((cache/create Key i32/T) 2 3)
+    (do
+      (cache/put c (new Key "a" 1) 7 2)
+      (cache/put c (new Key "a" 2) 8 1)
+      (cache/remove c (new Key "a" 1))
+      (cache/remove c (new Key "a" 1))
+      (and
+        (= (cache/size c) 1)
+        (= (cache/used c) 1)
+        (cache/put c (new Key "b" 3) 9 2)
+        (match (cache/lookup c (new Key "a" 2)) ((Some 8) true) (_ false))))))

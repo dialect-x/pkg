@@ -1,0 +1,5 @@
+; @module
+; @subject cache
+
+; Retains recent entries within a count and weight budget.
+(library "weighted-lru" (expose cache))

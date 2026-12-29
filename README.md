@@ -14,6 +14,7 @@ The next directory groups related work so you can test a whole subject or a sing
 
 | Subject | Stable | Incubator |
 | --- | --- | --- |
+| Collections | | [Weighted LRU](incubator/collections/weighted-lru) caches recent values with limits on count and total weight. |
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
 | Format | [SVG](stable/format/svg) writes static images from frame rectangles. | [YAML](incubator/format/yaml) reads one document or a stream and writes individual configurations using ordered JSON values. |
 | Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
