@@ -50,7 +50,7 @@ The [component contract](wit/lib.wit) offers a single operation to Wasm hosts.
 The [implementation](wasm.dx) constructs a `Box` and delegates to the same `layout/contains` used by dX callers.
 Its six signed arguments are left, top, width, height, x and y.
 
-With dX v0.23.0, wasm-tools and Wasmtime 48, run these commands in this directory.
+With dX v0.24.0, wasm-tools and Wasmtime 48, run these commands in this directory.
 
 ```sh
 dx deps --wit --target provider --check-adapters wasm
@@ -67,7 +67,7 @@ Run `bash tools/test-component.sh` to check the boundary cases.
 Add `--rust` to build an [independent implementation](tools/geometry.rs) and compare both component interfaces and results.
 This requires a Rust compiler supporting the 2024 edition with the `wasm32-unknown-unknown` target installed.
 
-The [contract generator](https://github.com/dialect-x/dx/blob/f4ac80324fec39c0053b47202e54d961f489b04c8462205962bd76210e800db1/docs/guide/library.md) requires a newer dX checkout.
+The [contract generator](https://github.com/dialect-x/dx/blob/80b410f51bee8d00b0e9380c5652340aa0196a0c5bca05d5de4cbb399e2bb140/docs/guide/library.md) requires a newer dX checkout.
 Run `dx deps --wit --target provider --check-contract` there with this library as the working directory.
 After editing the public signature in `wasm.dx`, use `--print-contract` to preview the change and `--write-contract` to publish the updated file locally.
 Regenerate the [bindings](adapter.dx) with `dx deps --wit --target provider --write-adapters wasm` and repeat the component tests.
