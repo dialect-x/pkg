@@ -240,7 +240,7 @@
 
 (test "an invalid scalar preserves its UTF-16 position"
   (match (lines/encode (text/slice-code-units "é🙂" 0 2) 12)
-    ((Err (InvalidUtf8 1)) true)
+    ((Err (InvalidText 1)) true)
     (_ false)))
 
 (test "the largest limit leaves room for a terminator on short lines"
@@ -262,6 +262,6 @@
     (match (lines/encode (text/slice-code-units "\n🙂" 0 2) 2)
       ((Err (LineBreak)) true) (_ false))
     (match (lines/encode (text/slice-code-units "雪🙂" 0 2) 2)
-      ((Err (InvalidUtf8 1)) true) (_ false))
+      ((Err (InvalidText 1)) true) (_ false))
     (match (lines/encode (text/slice-code-units "🙂" 1 2) 1)
-      ((Err (InvalidUtf8 0)) true) (_ false))))
+      ((Err (InvalidText 0)) true) (_ false))))

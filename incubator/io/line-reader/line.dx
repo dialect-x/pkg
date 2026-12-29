@@ -1,5 +1,5 @@
 ; @module
-; Reads bounded UTF-8 lines from arbitrary byte chunks.
+; Encodes bounded UTF-8 lines and reads them from arbitrary byte chunks.
 ; Decodes each line once even when a scalar spans chunks.
 ; A consumer failure, a framing error or EOF permanently closes the reader.
 
@@ -107,11 +107,12 @@
 ; Counts the line even if the callback returned an error.
 (fn (last-size E) [(s (T E))] i32/T (get s last))
 
-; A raw CR or LF would change the frame boundary for some readers.
-; InvalidUtf8 carries the UTF-16 position of an unpaired surrogate.
-(enum EncodeError (LineBreak) (TooLong) (InvalidUtf8 i32/T))
+; Distinguishes raw delimiters, length violations and malformed input text.
+; InvalidText carries the zero-based UTF-16 offset of the first unpaired surrogate.
+(enum EncodeError (LineBreak) (TooLong) (InvalidText i32/T))
 
-; Returns one UTF-8 line including LF. The byte limit excludes LF.
+; Returns one UTF-8 line including LF.
+; The byte limit excludes LF.
 ; Rejects negative limits and checks the length before allocating a frame.
 (fn encode [(line text/T) (limit i32/T)] (result/T byte-array/T EncodeError)
   (let units (text/code-unit-length line)
@@ -120,7 +121,7 @@
       (_ :when (or (text/contains line "\r") (text/contains line "\n")) (raise (variant _ LineBreak)))
       (_
         (let/* [
-          (invalid (lambda [at] (variant EncodeError InvalidUtf8 at)))
+          (invalid (lambda [at] (variant EncodeError InvalidText at)))
           ; A UTF-16 code unit needs at most three UTF-8 bytes.
           ; Count exactly only when the upper bound could exceed the limit.
           (_ (if (> units (i32// limit 3))
