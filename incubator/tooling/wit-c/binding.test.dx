@@ -132,6 +132,49 @@
       (map/put outputs "api_read_all" slots)
       (binding/direct-header input "demo:sample/api@1.0.0" "api" :outputs outputs))))
 
+(fn status-call [(ok text/T) (error text/T)] json/T
+  (document (text/format "{'kind':{'result':{'ok':" ok ",'err':" error "}}}") "" (read-call "0")))
+
+(test "a checked call branches on the signed status before lifting a borrowed string"
+  (let/* [
+    (success ((map/create text/T i32/T)))
+    (outputs ((map/create text/T (array/T i32/T))))]
+    (do
+      (map/put success "api_read_all" -7)
+      (map/put outputs "api_read_all" (array/literal i32/T 0))
+      (match (binding/direct-header (status-call "'string'" "'s32'") "demo:sample/api@1.0.0" "api"
+        :outputs outputs :success success)
+        ((Ok h)
+          (and (text/contains h "_Generic(&api_read_all, int32_t (*)(const char **): 1,")
+            (text/contains h (text/format "int32_t out = (api_read_all)(&v0);\n"
+              "  if (out != -7) return wit_result(false, wit_write_s32(out));\n"
+              "  return wit_result(true, wit_write_c_string(c, v0));"))))
+        (_ false)))))
+
+(test "a direct result requires a matching status, error type and output count"
+  (let/* [
+    (success ((map/create text/T i32/T)))
+    (outputs ((map/create text/T (array/T i32/T))))
+    (unit (status-call "null" "'s32'"))
+    (check (lambda [(input json/T)]
+      (binding/direct-header input "demo:sample/api@1.0.0" "api" :outputs outputs :success success)))]
+    (do
+      (map/put success "api_read_all" 0)
+      (and
+        (result/is-err (binding/direct-header unit "demo:sample/api@1.0.0" "api"))
+        (result/is-err (check (document "" "" (read-call "'s32'"))))
+        (result/is-err (check (status-call "null" "'u32'")))
+        (result/is-err (check (status-call "'u32'" "'s32'")))
+        (result/is-ok (check unit))
+        (do
+          (map/put outputs "api_read_all" (array/literal i32/T 0))
+          (result/is-err (check unit)))
+        (do
+          (map/put success "api_unused" 0)
+          (match (check (status-call "'string'" "'s32'"))
+            ((Err "Unused C success mapping") true)
+            (_ false)))))))
+
 (test "a scalar output is initialized and lifted from a void C function"
   (match (with-outputs (document "" "" (read-call "'f64'")) (array/literal i32/T 0))
     ((Ok h)

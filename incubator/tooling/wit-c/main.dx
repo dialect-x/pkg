@@ -28,27 +28,36 @@
           (_ (raise "Expected OWNER=PREFIX or FUNCTION=SYMBOL"))))))
       (variant _ Ok out))))
 
-(fn position [(s text/T)] (result/T i32/T text/T)
+(fn number [(s text/T) (position bool/T)] (result/T i32/T text/T)
   (match (text/parse-i32 s)
-    ((Some i) :when (and (>= i 0) (text/= s (text/of-i32 i))) (variant _ Ok i))
-    (_ (raise (text/format "Invalid C output position " s)))))
+    ((Some i) :when (and (or (! position) (>= i 0)) (text/= s (text/of-i32 i))) (variant _ Ok i))
+    (_ (raise (text/format (if position "Invalid C output position " "Invalid C success code ") s)))))
 
 (struct Options [(structs (map/T text/T text/T)) (integers (map/T text/T text/T))
-  (symbols (map/T text/T text/T)) (outputs (map/T text/T (array/T i32/T)))])
+  (symbols (map/T text/T text/T)) (outputs (map/T text/T (array/T i32/T))) (success (map/T text/T i32/T))])
 
 (fn options [] Options
   (new Options ((map/create text/T text/T)) ((map/create text/T text/T)) ((map/create text/T text/T))
-    ((map/create text/T (array/T i32/T)))))
+    ((map/create text/T (array/T i32/T))) ((map/create text/T i32/T))))
 
 (fn run [(args (array/T text/T)) (opts Options)] (result/T text/T text/T)
   (match args
+    ((:array "--success" entry :rest rest)
+      (match (text/split entry "=")
+        ((:array symbol code)
+          (let success (get opts success)
+            (if (map/contains success symbol) (raise (text/format "Duplicate C success mapping " symbol))
+              (do
+                (map/put success symbol (try/result (number code false)))
+                (run rest opts)))))
+        (_ (raise "Expected --success SYMBOL=CODE"))))
     ((:array "--out" entry :rest rest)
       (match (text/split entry "=")
         ((:array symbol positions)
           (let outputs (get opts outputs)
             (if (map/contains outputs symbol) (raise (text/format "Duplicate C output mapping " symbol))
               (do
-                (map/put outputs symbol (try/result (array/try-map (text/split positions ",") position)))
+                (map/put outputs symbol (try/result (array/try-map (text/split positions ",") (lambda [s] (number s true)))))
                 (run rest opts)))))
         (_ (raise "Expected --out SYMBOL=POSITIONS"))))
     ((:array (:as (:or "--struct" "--integer" "--symbol") flag) entry :rest rest)
@@ -67,21 +76,21 @@
           (_ "Expected --symbol FUNCTION=SYMBOL"))))))
     ((:array "--from-clang" id prefix :rest names)
       (clang/interface (try/result (document "Clang")) id prefix names
-        :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs)))
+        :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs) :success (get opts success)))
     ((:array "--direct" id prefix)
       (binding/direct-header (try/result (document)) id prefix
-        :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs)))
+        :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs) :success (get opts success)))
     (_ :when (> (map/size (get opts symbols)) 0) (raise "Use --symbol with --from-clang or --direct"))
     ((:array "--functions" id) :when (and (= (map/size (get opts structs)) 0)
-      (= (map/size (get opts integers)) 0) (= (map/size (get opts outputs)) 0))
+      (= (map/size (get opts integers)) 0) (= (map/size (get opts outputs)) 0) (= (map/size (get opts success)) 0))
       (result/map (binding/functions (try/result (document)) id)
         (lambda [names] (text/join (array/map names (lambda [s] (text/format s "\n"))) ""))))
     ((:array id prefix :rest rest) :when (! (text/starts-with id "--"))
       (let sources (try/result (bindings rest))
         (binding/header (try/result (document)) id prefix
           :providers (get sources providers) :direct (get sources direct)
-          :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs))))
-    (_ (raise (text/format "Usage: wit-c [--struct PREFIX_RESOURCE=TAG | --integer TYPE=TYPEDEF | --out SYMBOL=POSITIONS]... "
+          :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs) :success (get opts success))))
+    (_ (raise (text/format "Usage: wit-c [--struct PREFIX_RESOURCE=TAG | --integer TYPE=TYPEDEF | --out SYMBOL=POSITIONS | --success SYMBOL=CODE]... "
       "(INTERFACE PREFIX [OWNER=PREFIX | FUNCTION=SYMBOL ...] | [--symbol FUNCTION=SYMBOL]... "
       "(--direct INTERFACE PREFIX | --from-clang INTERFACE PREFIX FUNCTION[=TYPES] ...)) | wit-c --functions INTERFACE")))))
 

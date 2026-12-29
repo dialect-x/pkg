@@ -12,6 +12,9 @@
       (if (and
         (text/= (host/path--name "root/notes/🍋.txt") "🍋.txt")
         (text/= (host/path--name "dir/") "")
+        (match (host/path--lookup "root/notes.txt") ((Ok "notes.txt") true) (_ false))
+        (match (host/path--lookup "absent") ((Err -7) true) (_ false))
+        (match (host/path--lookup "") ((Err 0) true) (_ false))
         (text/= (host/path--name "") "")
         (match (host/path--optional-name (variant _ None)) ((Some "default") true) (_ false))
         (match (host/path--optional-name (variant _ Some "")) ((Some "") true) (_ false))
@@ -33,6 +36,7 @@
         (match (host/path--piece 2) ((Ok "") true) (_ false))
         (match (host/path--piece 3) ((Err b) (= (byte-array/length b) 0)) (_ false)))
         (variant _ Ok ()) (raise ())))
+    ((:array _ "no-output") (do (host/path--lookup "unwritten") (raise ())))
     ((:array _ "nul") (do (host/path--name "stop\u0000here") (raise ())))
     ((:array _ "optional-nul") (do (host/path--optional-name (variant _ Some "stop\u0000here")) (raise ())))
     ((:array _ "optional-malformed") (do (host/path--optional-name (variant _ Some "malformed")) (raise ())))

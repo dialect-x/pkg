@@ -30,6 +30,7 @@ extract "$include/sqlite3.h" > sqlite.json
 native=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64
   --out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4
   --out sqlite3_table_column_metadata=4,5,6,7,8
+  --success sqlite3_table_column_metadata=0 --success sqlite3_bind_int=0 --success sqlite3_db_status=0
   --symbol version=sqlite3_libversion --symbol wal-checkpoint=sqlite3_wal_checkpoint_v2)
 generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string \
@@ -116,6 +117,13 @@ reject missing-symbol 'Missing C function unknown' --symbol add=unknown \
   --from-clang demo:sample/api@1.0.0 sample add < sample.json
 reject mixed-symbol 'Use --symbol with' --symbol version=getVersion "$id" sqlite3 < api.json
 reject list-symbol 'Use --symbol with' --symbol version=getVersion --functions "$id" < api.json
+reject missing-success 'Expected --success' --success sample_change --direct "$id" sqlite3 < api.json
+reject duplicate-success 'Duplicate C success mapping' --success sample_change=1 --success sample_change=0 \
+  --direct "$id" sqlite3 < api.json
+for bad in '' -0 +1 01 x 2147483648 -2147483649; do
+  reject "invalid-success-$bad" 'Invalid C success code' --success "sample_change=$bad" \
+    --direct "$id" sqlite3 < api.json
+done
 reject missing-out 'Expected --out' --out sample_change --direct "$id" sqlite3 < api.json
 reject duplicate-out 'Duplicate C output mapping' --out sample_change=0 --out sample_change=1 \
   --direct "$id" sqlite3 < api.json

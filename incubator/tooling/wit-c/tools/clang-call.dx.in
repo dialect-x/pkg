@@ -20,9 +20,8 @@
       (= (get memory item-0) 0)
       (i64/>= (get memory item-1) (i64/from-i32 0))
       (i64/>= (get memory item-2) (get memory item-1))
-      (= (get statements item-0) 0)
-      (> (get statements item-1) 0)
-      (= (get statements item-2) 0))))
+      (match statements ((Ok [current 0]) (> current 0)) (_ false))
+      (match (incoming/api--db-status db -1 0) ((Err 1) true) (_ false)))))
 
 ; Read the first result after a second SQLite call invalidates the borrowed C pointers.
 (fn check-metadata [(db t/resource--connection)] bool/T
@@ -31,10 +30,13 @@
     (untyped (incoming/api--table-column-metadata db (variant _ Some "main") "t" "y"))]
     (and
       (match typed
-        ({item-0 0 item-1 (Some "TEXT") item-2 (Some "NOCASE") item-3 1 item-4 0 item-5 0} true)
+        ((Ok {item-0 (Some "TEXT") item-1 (Some "NOCASE") item-2 1 item-3 0 item-4 0}) true)
         (_ false))
       (match untyped
-        ({item-0 0 item-1 (None) item-2 (Some "BINARY") item-3 0 item-4 0 item-5 0} true)
+        ((Ok {item-0 (None) item-1 (Some "BINARY") item-2 0 item-3 0 item-4 0}) true)
+        (_ false))
+      (match (incoming/api--table-column-metadata db (variant _ None) "t" "missing")
+        ((Err 1) true)
         (_ false)))))
 
 (fn statement [(db t/resource--connection) (query text/T)] bool/T
@@ -61,8 +63,9 @@
               (match (incoming/api--bind-parameter-name first 1) ((Some ":name") true) (_ false))
               (match (incoming/api--bind-parameter-name first 2) ((None) true) (_ false))
               (match saved ((Some s) (text/= s query)) (_ false))
-              (= (incoming/api--bind-int first 1 42) 0)
-              (= (incoming/api--bind-int first 2 -7) 0)
+              (match (incoming/api--bind-int first 0 1) ((Err 25) true) (_ false))
+              (result/is-ok (incoming/api--bind-int first 1 42))
+              (result/is-ok (incoming/api--bind-int first 2 -7))
               (= (incoming/api--bind-int64 first 3 min) 0)
               (= (incoming/api--bind-int64 first 4 max) 0)
               ; Truncation would bind 23 bytes instead of reporting SQLITE_TOOBIG.

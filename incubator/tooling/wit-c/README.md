@@ -242,7 +242,7 @@ Omit scalar outputs from the pointer type choices.
 Use the native symbol even when selecting a different WIT name in a mixed header.
 From dX, supply the same map of C symbols to position arrays as `:outputs` to `clang/interface`, `binding/direct-header` or `binding/header`.
 
-With a hand-written WIT interface, put the C return value first unless it is `void`, then each output in declaration order.
+For a handwritten WIT tuple, put the C return value first unless it is `void`, then each output in declaration order.
 Use a single WIT value for one output of a `void` function and a flat tuple for multiple values.
 In the dX guest, match two values as a pair and use fields such as `item-0` and `item-1` for longer tuples.
 Mark a scalar output only when the library writes one Boolean, integer or floating-point value.
@@ -250,12 +250,33 @@ For every output, the function must neither read the initial value nor retain th
 The compiler checks the prototype but cannot infer the pointer's purpose.
 Use a typed callback for buffers, input/output parameters, handles and ownership transfers.
 
+### Check a C status before reading outputs
+
+For a function with one successful return code, pass `--success SYMBOL=CODE` to both `--from-clang` and the header generator.
+Use the native symbol and a signed 32-bit decimal code.
+For example, adding `--success sqlite3_status64=0` to both commands above gives this signature.
+
+```wit
+status64: func(a0: s32, a1: s32) -> result<tuple<s64, s64>, s32>;
+```
+
+The binding compares the C return value with the selected code before reading any output.
+On success, the guest gets the outputs in declaration order.
+Use `result<_, s32>` for no outputs, `result<T, s32>` for one and a tuple for several.
+On failure, the guest gets the original signed code even if the function left every slot untouched.
+The C return type must map to `s32`.
+For a handwritten WIT result, supply the same mapping to the header generator.
+In dX, pass a map of C symbols to success codes as `:success` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
+Leave the return value separate when several codes signify success.
+For example, [SQLite stepping](https://www.sqlite.org/c3ref/step.html) can produce either a row or the end of the query.
+
 ### Return borrowed strings
 
 A `const char **` output can receive one borrowed, NUL-terminated UTF-8 string.
 Include its position in `--out` and choose `string` or `option<string>` in the same order as the other borrowed pointers.
 The generated binding starts each slot at `NULL` and copies the string before releasing the inputs.
-An unwritten slot or a null pointer yields `none` for an optional string and traps for a required one.
+When the binding reads an output, an unwritten slot or a null pointer yields `none` for an optional string and traps for a required one.
 An empty string remains present.
 
 For example, [SQLite column metadata](https://www.sqlite.org/c3ref/table_column_metadata.html) returns the declared type and collation through two pointers, followed by three integer flags.
@@ -264,17 +285,17 @@ Reuse the extracted `api.json` and [bind the connection](#borrow-a-native-handle
 ```sh
 id=demo:sqlite/metadata@1.0.0
 dx run "$root/main.dx" --struct sqlite3_connection=sqlite3 --out sqlite3_table_column_metadata=4,5,6,7,8 \
-  --from-clang "$id" sqlite3 \
+  --success sqlite3_table_column_metadata=0 --from-clang "$id" sqlite3 \
   'table-column-metadata=borrow<connection>,option<string>,string,string,option<string>,option<string>' \
   < api.json > metadata.wit
 wasm-tools component wit metadata.wit --json |
   dx run "$root/main.dx" --struct sqlite3_connection=sqlite3 --out sqlite3_table_column_metadata=4,5,6,7,8 \
-    --direct "$id" sqlite3 > metadata.h
+    --success sqlite3_table_column_metadata=0 --direct "$id" sqlite3 > metadata.h
 ```
 
 The [guest](tools/clang-call.dx.in) checks the status and the copied strings after a second metadata call.
 SQLite guarantees the original strings only until the next SQLite API call.
-Use direct bindings only when every written string stays readable through conversion, including on failure.
+Without `--success`, every written string must stay readable through conversion even on failure.
 Use a typed callback for allocated strings that need a release, arrays of pointers or strings with a separate length.
 
 ### Borrow a native handle
@@ -377,6 +398,7 @@ Use `compileoption-used` to check one name directly.
 Direct mode accepts Boolean, integer, floating-point, character, string and optional string parameters and at most one such return value.
 Inputs can also be byte lists or borrowed resources.
 Use `--out` for additional [scalar values](#return-scalar-output-parameters) or [borrowed strings](#return-borrowed-strings).
+Use [`--success`](#check-a-c-status-before-reading-outputs) to map a signed status and its outputs to a WIT result.
 Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
 In whole-interface `--direct` mode every type must have a direct representation.
 Each resource must be local to the interface and borrowed by at least one operation.
@@ -607,7 +629,7 @@ The generator rejects collisions after converting hyphens to underscores.
 | Variant | Struct with a `tag` and a union named `of` when payloads exist. |
 | Borrowed resource input or owned resource output | Pointer to a provider-defined struct. |
 | Option | Struct containing `present` and `value`. |
-| Top-level result | Boolean status and output pointers for the nonempty arms. |
+| Top-level result | Boolean status and output pointers for typed callbacks or an [explicit success code](#check-a-c-status-before-reading-outputs) for direct calls. |
 
 The [buffer example](example/buffer.wit) passes the same C storage from `list<u32>` to `list<char>`.
 The generated writer checks each character and traps on a surrogate or a value above U+10FFFF.

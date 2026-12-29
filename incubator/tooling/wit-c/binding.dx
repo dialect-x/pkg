@@ -231,11 +231,6 @@
         (text/format (text/join reads "") "  if (!wit_valid(c)) return wit_unit();\n"))
       invoke "}\n")))
 
-(fn simple-call [(p text/T) (ok def/Type) (start text/T)] text/T
-  (if (has-value ok)
-    (text/format "  " (declaration p ok "out") " = " start ");\n  return " (write p ok "out") ";\n")
-    (text/format "  " start ");\n  return wit_unit();\n")))
-
 (fn callback [(p text/T) (f def/Function)] text/T
   (let/* [
     (symbol (text/format p "_" (get f symbol)))
@@ -255,7 +250,7 @@
         "  if (" start (if (has-value ok) ", &out" "") (if (has-value err) ", &error" "") "))\n"
         "    return wit_result(true, " (write p ok "out") ");\n"
         "  return wit_result(false, " (write p err "error") ");\n")
-      (simple-call p ok start)))]
+      (collect p ok (array/literal def/Type) start (variant _ None))))]
     (wrapper p f false signature invoke)))
 
 ; Check the visible declaration before C can silently convert an argument or return value.
@@ -268,22 +263,30 @@
       (if (text/= callee symbol) ""
         (text/format "static " (declaration p ret "(*const ") callee ")(" types ") = &" symbol ";\n")))))
 
-; Keep each output in its exact native type until after the call.
-; Zero initialization also covers functions that leave individual counters untouched.
-(fn collect [(p text/T) (ret def/Type) (outputs (array/T def/Type)) (start text/T)] text/T
+; Keeps native output slots zero-initialized and reads them only after a successful status.
+(fn collect [(p text/T) (ret def/Type) (outputs (array/T def/Type)) (start text/T)
+  (success (option/T i32/T))] text/T
   (let/* [
     (locals (array/map-indexed outputs (lambda [i t] (local p t (text/format "v" i)))))
     (values (array/map-indexed outputs (lambda [i t] (write p t (text/format "v" i)))))
-    (returned (has-value ret))
-    (count (+ (array/length values) (if returned 1 0)))]
-    (text/format (text/join locals "") "  " (if returned (text/format (declaration p ret "out") " = ") "")
+    (returned (and (has-value ret) (! (option/is-some success))))
+    (count (+ (array/length values) (if returned 1 0)))
+    (payload (match count
+      (0 "wit_unit()")
+      (1 (if returned (write p ret "out") (array/get values 0)))
+      (_ (text/format "wit_tuple(fields, " count ")"))))]
+    (text/format (text/join locals "") "  " (if (has-value ret) (text/format (declaration p ret "out") " = ") "")
       start ");\n"
-      (if (= count 1) (text/format "  return " (array/get values 0) ";\n")
+      (match success
+        ((Some code) (text/format "  if (out != " code ") return wit_result(false, " (write p ret "out") ");\n"))
+        ((None) ""))
+      (if (> count 1)
         (text/format "  wit_val fields[] = {" (if returned (text/format (write p ret "out") ", ") "")
-          (text/join values ", ") "};\n  return wit_tuple(fields, " count ");\n")))))
+          (text/join values ", ") "};\n") "")
+      "  return " (if (option/is-some success) (text/format "wit_result(true, " payload ")") payload) ";\n")))
 
 (fn direct-call [(p text/T) (f def/Function) (symbol text/T) (integers integer/T)
-  (slots (array/T i32/T)) (outputs (array/T def/Type))] (result/T text/T text/T)
+  (slots (array/T i32/T)) (outputs (array/T def/Type)) (success (option/T i32/T))] (result/T text/T text/T)
   (let/* [
     (name (text/format p "_" (get f symbol)))
     (callee (if (text/= symbol name) symbol (text/format "wcb_target_" name)))
@@ -298,7 +301,8 @@
     (args (try/result (output/arrange inputs slots pointers)))
     (actual (text/join (array/map args (lambda [arg] (get arg value))) ", "))
     (start (text/format "(" callee ")(" actual))
-    (invoke (if (= (array/length slots) 0) (simple-call p (get f ok) start) (collect p ret outputs start)))]
+    ; Keep scalar returns in the WIT type and native output slots in their declared C types.
+    (invoke (collect p (if (= (array/length slots) 0) (get f ok) ret) outputs start success))]
     (variant _ Ok (wrapper p f true (prototype p symbol callee ret args) invoke))))
 
 (fn registry [(kind text/T) (p text/T) (entries (array/T text/T))] text/T
@@ -335,7 +339,7 @@
     (_ t)))
 
 (struct Calls [(names (map/T text/T def/Type)) (tuples (map/T text/T (array/T def/Part)))
-  (used-tuples (set/T text/T)) (integers integer/T) (outputs output/T)])
+  (used-tuples (set/T text/T)) (integers integer/T) (outputs output/T) (success (mapping/T i32/T))])
 
 ; Resolves aliases after their dependencies and keeps tuple fields for C outputs.
 (fn direct-types [(types (array/T def/Definition)) (calls Calls)] unit/T
@@ -370,7 +374,7 @@
 (fn results [(calls Calls) (ok def/Type)] (result/T (array/T def/Type) text/T)
   (let names (get calls names)
     (match (underlying names ok)
-      ((Unit) (raise "Expected a scalar or tuple result for C outputs"))
+      ((Unit) (variant _ Ok (array/literal def/Type)))
       ((Named name _)
         (match (map/get (get calls tuples) name)
           ((None) (raise "Expected a scalar or tuple result for C outputs"))
@@ -381,50 +385,57 @@
               (array/try-map parts (lambda [part] (direct-type names (get part item) false)))))))
       (_ (variant _ Ok (array/literal _ (try/result (direct-type names ok false))))))))
 
-(fn bind-outputs [(p text/T) (f def/Function) (target text/T) (calls Calls) (slots (array/T i32/T))]
+(fn bind-outputs [(p text/T) (f def/Function) (target text/T) (calls Calls) (slots (array/T i32/T))
+  (success (option/T i32/T))]
   (result/T text/T text/T)
   (let/* [
     (items (try/result (results calls (get f ok))))
     (n (array/length slots))
     (extra (- (array/length items) n))
-    (_ (if (or (= extra 0) (= extra 1)) () (raise "C output count disagrees with the WIT result")))
-    (ok (if (= extra 0) (variant def/Type Unit) (array/get items 0)))
+    (ret (match success
+      ((Some _) :when (= extra 0)
+        (match (underlying (get calls names) (get f error))
+          ((:as (Scalar "s32" _) t) t)
+          (_ (raise "A C success code requires an s32 error arm"))))
+      ((None) :when (= extra 0) (variant def/Type Unit))
+      ((None) :when (= extra 1) (array/get items 0))
+      (_ (raise "C output count disagrees with the WIT result"))))
     (integers (get calls integers))
     (outputs (try/result (array/try-init n (lambda [i]
       (match (array/get items (+ extra i))
         ((:as (Scalar _ _) t) (variant _ Ok (integer/of-wit integers t)))
         (_ (raise "Expected a scalar C output")))))))]
-    (direct-call p (with f {ok ok}) target integers slots outputs)))
+    (direct-call p (with f {ok ret}) target integers slots outputs success)))
 
 (fn bind [(p text/T) (f def/Function) (direct (map/T text/T text/T)) (calls Calls)] (result/T text/T text/T)
   (match (map/get direct (get f name))
     ((None) (variant _ Ok (callback p f)))
     ((Some target)
       (let/* [
-        (_ (if (or (get f fallible) (and (text/starts-with (get f name) "[")
-          (! (text/starts-with (get f name) "[method]"))))
-          (raise "Direct C bindings require infallible freestanding functions or methods") ()))
+        (_ (if (and (text/starts-with (get f name) "[") (! (text/starts-with (get f name) "[method]")))
+          (raise "Direct C bindings require freestanding functions or methods") ()))
+        (success (mapping/lookup (get calls success) target))
+        (_ (if (get f fallible)
+          (if (option/is-some success) () (raise "A direct WIT result requires a C success code"))
+          (if (option/is-some success) (raise "A C success code requires a WIT result") ())))
         (_ (if (def/c-symbol target)
           () (raise (text/format "Invalid direct C symbol " target))))
         (names (get calls names))
         (params (try/result (array/try-map (get f params) (lambda [arg]
           (variant _ Ok (with arg {item (try/result (direct-type names (get arg item) true))}))))))
         (slots (try/result (output/positions (get calls outputs) target)))]
-        (if (= (array/length slots) 0)
-          (let ok (try/result (direct-type names (get f ok) false))
-            (direct-call p (with f {params params ok ok}) target (get calls integers) slots (array/literal def/Type)))
-          (bind-outputs p (with f {params params}) target calls slots))))))
+        (bind-outputs p (with f {params params}) target calls slots success)))))
 
 (fn emit [(api def/Interface) (direct (map/T text/T text/T)) (providers (map/T text/T text/T))
   (only-direct bool/T) (tags (option/T (map/T text/T text/T))) (options (option/T (map/T text/T text/T)))
-  (outputs (option/T (map/T text/T (array/T i32/T))))] (result/T text/T text/T)
+  (outputs (option/T (map/T text/T (array/T i32/T)))) (success (option/T (map/T text/T i32/T)))] (result/T text/T text/T)
   (let/* [
     (p (get api prefix))
     (integers (try/result (integer/create options)))
     (types (get api types))
     (names ((map/create text/T def/Type)))
     (tuples ((map/create text/T (array/T def/Part))))
-    (calls (new Calls names tuples ((set/create text/T)) integers (mapping/create outputs)))
+    (calls (new Calls names tuples ((set/create text/T)) integers (mapping/create outputs) (mapping/create success)))
     (_ (if (= (map/size direct) 0) () (direct-types types calls)))
     (structs (option/value-or tags ((map/create text/T text/T))))
     (_ (try/result (def/check-structs structs (array/map (get api resources) (lambda [d]
@@ -433,6 +444,7 @@
       (result/map-error (bind p f direct calls) (lambda [s] (text/format (get f name) " - " s)))))))
     (_ (try/result (integer/check integers)))
     (_ (try/result (mapping/check (get calls outputs) "output")))
+    (_ (try/result (mapping/check (get calls success) "success")))
     (_ (if (and only-direct (!= (array/length types)
       (+ (map/size names) (+ (array/length (get api resources)) (set/size (get calls used-tuples))))))
       (raise "Direct C bindings require scalar aliases, optional strings, byte lists, output tuples or local resources") ()))
@@ -466,12 +478,14 @@
 ; @param structs Maps the declaring provider’s prefixed resource names to native C struct tags.
 ; @param integers Maps WIT integers in direct calls to range-checked native typedefs.
 ; @param outputs Maps C symbols to increasing zero-based positions of scalar or borrowed string outputs.
+; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 (export/fn header [(document json/T) (id text/T) (prefix text/T)
   (providers (option/T (map/T text/T text/T)) :optional)
   (direct (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
   (integers (option/T (map/T text/T text/T)) :optional)
-  (outputs (option/T (map/T text/T (array/T i32/T))) :optional)] (result/T text/T text/T)
+  (outputs (option/T (map/T text/T (array/T i32/T))) :optional)
+  (success (option/T (map/T text/T i32/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (by-id (option/value-or providers ((map/create text/T text/T))))
@@ -479,7 +493,7 @@
     (do
       (try/result (check-providers api by-id))
       (if (= (map/size targets) (array/count-if (get api functions) (lambda [f] (map/contains targets (get f name)))))
-        (emit api targets by-id false structs integers outputs)
+        (emit api targets by-id false structs integers outputs success)
         (raise "Unknown WIT function in direct C bindings")))))
 
 (fn borrowed [(api def/Interface) (resource def/Definition)] bool/T
@@ -492,16 +506,18 @@
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
 ; Borrows local resources as native pointers and requires a provider destructor for each resource.
 ; Expands each byte list into a read-only pointer followed by a size_t count.
-; Lifts selected outputs to a single result or a tuple after the C return value.
+; Lifts selected outputs after a raw return value or into the success arm of a checked call.
 ; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
 ; @param structs Maps prefixed resource names to native C struct tags.
 ; @param integers Maps WIT integers in direct calls to range-checked native typedefs.
 ; @param outputs Maps C symbols to increasing zero-based positions of scalar or borrowed string outputs.
+; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 (export/fn direct-header [(document json/T) (id text/T) (prefix text/T)
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
   (integers (option/T (map/T text/T text/T)) :optional)
-  (outputs (option/T (map/T text/T (array/T i32/T))) :optional)] (result/T text/T text/T)
+  (outputs (option/T (map/T text/T (array/T i32/T))) :optional)
+  (success (option/T (map/T text/T i32/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
@@ -516,7 +532,7 @@
         (map/put targets (get f name)
           (option/value-or (mapping/lookup overrides (get f name)) (text/format prefix "_" (get f symbol))))))
       (try/result (mapping/check overrides "symbol"))
-      (emit api targets providers true structs integers outputs))))
+      (emit api targets providers true structs integers outputs success))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (export/fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)
