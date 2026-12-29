@@ -31,7 +31,7 @@ The next directory groups related work so you can test a whole subject or a sing
 
 ### List packages offline
 
-With [dX v0.16.0 or later](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/dependencies.md#discovering-packages), run these commands from the repository root.
+[List the libraries](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/dependencies.md#discovering-packages) from the repository root.
 
 ```sh
 dx deps --registry .
@@ -41,14 +41,13 @@ dx deps --json --registry stable/graphics
 The first command gives the directories to use in Git pins.
 The second limits the scan to one subject and reports paths relative to `stable/graphics`.
 Both read the existing library declarations without fetching dependencies.
-The v0.15.0 release can inspect a single library with `dx deps --json DIR`.
 
 The table above highlights the subjects.
 The declarations are the package list, so adding a library needs no central index.
 
 ### Search across subjects
 
-With dX v0.19.0 or later, search from the collection root with [`--subject`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/dependencies.md#finding-a-package-by-subject).
+Search from the collection root with [`--subject`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/dependencies.md#finding-a-package-by-subject).
 
 ```sh
 dx deps --registry --subject ui .
@@ -58,7 +57,6 @@ dx deps --json --registry --subject graphics .
 Both searches list [Scene](stable/ui/scene) at `stable/ui/scene` and [SVG](stable/format/svg) at `stable/format/svg`.
 Use those exact directories in a [project that combines them](stable/ui#use-two-packages-together).
 The command matches parent directory names and optional `@subject` lines in a library header.
-Earlier dX releases ignore the header labels when listing packages.
 
 Pipe the matching directories to [`dx test --files0-from -`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/tests.md#reading-test-paths) to test every match from the collection root.
 
@@ -72,7 +70,7 @@ An empty search reports `No tests found` and exits with status 1 without running
 
 ### Test a package and its consumers
 
-With dX v0.19.0 or later, use [`--affected`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/dependencies.md#selecting-affected-packages) to check a change across subjects.
+Use [`--affected`](https://github.com/dialect-x/dx/blob/v0.19.0/docs/spec/dependencies.md#selecting-affected-packages) to check a change across subjects.
 Run these commands from the collection root after editing Frame.
 
 ```sh
@@ -83,11 +81,10 @@ dx deps --registry --affected stable/graphics/frame --print0 . | dx test --works
 Both commands select [Frame](stable/graphics/frame), [SVG](stable/format/svg), [Scene](stable/ui/scene) and [GUI](stable/ui/gui).
 GUI depends on Frame through Scene.
 Repeat `--affected` with another package directory to test the combined selection once.
-With v0.18.0, run the [whole collection](#test-the-collection) or pass those four directories to `dx test --workspace .`.
 
 ### Choose packages to pin together
 
-With dX v0.20.0 or later, use [`--pin-group`](https://github.com/dialect-x/dx/blob/v0.20.0/docs/spec/dependencies.md#finding-packages-to-pin-together) when preparing a revision for several consumers.
+Use [`--pin-group`](https://github.com/dialect-x/dx/blob/v0.20.0/docs/spec/dependencies.md#finding-packages-to-pin-together) when preparing a revision for several consumers.
 For example, compare the two selections for [Components](stable/ui/components).
 
 ```sh
@@ -143,17 +140,17 @@ Tests and builds can then run offline.
 
 ### Update one package at a time
 
-With [dX v0.16.0](https://github.com/dialect-x/dx/releases/tag/v0.16.0) or later, the root project can pin independent package directories at different commits.
-For example, keep Layout at its first stable revision and take the Frame update with the new batch tests.
+The root project can pin independent package directories at different commits.
+Start with Frame at the revision that introduced explicit dX exports and Layout at the next revision.
 In an empty directory, save this as `lib.dx`.
 
 ```lisp
 (library "panels"
   (depend ui
-    (git "https://github.com/dialect-x/pkg.git" "a8cb7a260794f4b4ff5f73a49b34f88fa9ff0df469868c7f29ce4dfb05c9b04c"
+    (git "https://github.com/dialect-x/pkg.git" "f6e16e6d60c3cfd60dbc7037dc9a19398b2fc17a66ff3a1cae53bce0fe709df6"
       "stable/graphics/layout"))
   (depend draw
-    (git "https://github.com/dialect-x/pkg.git" "d39f30857b2476bcd6c2e4a7d409b6a555d2697cfd126ff0fa9eb5506faad2a3"
+    (git "https://github.com/dialect-x/pkg.git" "c9e602961dc6f3a4a41cff6b2b54bc2e701a00e32a89b3dae9a0fa5f65ce08d9"
       "stable/graphics/frame")))
 ```
 
@@ -187,7 +184,7 @@ Every reference to the [same package directory](https://github.com/dialect-x/dx/
 
 ### Review a new pin offline
 
-With [dX v0.20.0](https://github.com/dialect-x/dx/releases/tag/v0.20.0) or later, [prepare a candidate](https://github.com/dialect-x/dx/blob/v0.20.0/docs/spec/dependencies.md#preparing-a-candidate-lock) while keeping `dx.lock` in place.
+[Prepare a candidate](https://github.com/dialect-x/dx/blob/v0.20.0/docs/spec/dependencies.md#preparing-a-candidate-lock) while keeping `dx.lock` in place.
 Start in the panels project above and save the accepted inputs.
 
 ```sh
@@ -196,7 +193,7 @@ cp lib.dx "$review/accepted.dx"
 cp dx.lock "$review/accepted.lock"
 ```
 
-Replace only the Frame commit in `lib.dx` with `54c6a478f191478f707d9b81c939229dbb6eee20e0e21e0741a123578b7ffc2e`.
+Replace only the Frame commit in `lib.dx` with `f6e16e6d60c3cfd60dbc7037dc9a19398b2fc17a66ff3a1cae53bce0fe709df6`.
 Run the following commands in the same shell.
 
 ```sh
@@ -208,7 +205,7 @@ cmp dx.lock "$review/accepted.lock"
 
 Only `--print-lock` needs Git.
 The direct plan shows the new Frame commit.
-The lock comparison shows the same digest and no file changes because that revision changed documentation outside Frame.
+The lock comparison shows the same digest and no file changes because that revision updated guides outside Frame.
 Layout stays pinned and `cmp` prints nothing.
 
 After review, accept the proposal and rerun the pixel test offline.
@@ -224,7 +221,7 @@ The [shipping example](https://github.com/dialect-x/dx/blob/v0.20.0/docs/guide/p
 
 ### Move the reviewed packages offline
 
-With [dX v0.18.0](https://github.com/dialect-x/dx/releases/tag/v0.18.0) or later, start in the panels project after accepting the Frame update.
+Start in the panels project after accepting the Frame update.
 Export the two packages and copy the project files separately.
 The commands below use a temporary directory for the receiving project.
 
@@ -252,12 +249,12 @@ See the [warehouse example](https://github.com/dialect-x/dx/blob/v0.18.0/release
 
 ### Send just the new package
 
-With [dX v0.21.0](https://github.com/dialect-x/dx/releases/tag/v0.21.0) or later, keep the receiving project from the previous step.
+Keep the receiving project from the previous step.
 Add [Color](stable/graphics/color) to the sending project's `lib.dx` inside the `library` form.
 
 ```lisp
 (depend palette
-  (git "https://github.com/dialect-x/pkg.git" "3cd95ad1b32ddfb4e50120cffcd4705518c59afc9decd3199c8773017217128a"
+  (git "https://github.com/dialect-x/pkg.git" "f6e16e6d60c3cfd60dbc7037dc9a19398b2fc17a66ff3a1cae53bce0fe709df6"
     "stable/graphics/color"))
 ```
 
@@ -285,7 +282,7 @@ After reviewing the proposal, use the [receiver's previous lock](https://github.
 dx fetch --accept-lock "$transfer/color.lock"
 ```
 
-With [dX v0.22.0](https://github.com/dialect-x/dx/releases/tag/v0.22.0) or later, you can [estimate the transfer](https://github.com/dialect-x/dx/blob/v0.22.0/docs/spec/dependencies.md#planning-a-snapshot-transfer) before copying anything.
+You can [estimate the transfer](https://github.com/dialect-x/dx/blob/v0.22.0/docs/spec/dependencies.md#planning-a-snapshot-transfer) before copying anything.
 Compare a shipment for both projects with an update for the receiver.
 
 ```sh
@@ -298,9 +295,9 @@ The second report leaves just Color to send.
 
 | Selection | Snapshots | Files | Source bytes |
 | --- | ---: | ---: | ---: |
-| Both projects requested | 5 | 23 | 43,989 |
-| Both projects together | 3 | 13 | 24,467 |
-| Update only | 1 | 3 | 4,945 |
+| Both projects requested | 5 | 29 | 46,367 |
+| Both projects together | 3 | 16 | 25,653 |
+| Update only | 1 | 3 | 4,939 |
 
 Export the update from the sending project.
 
@@ -323,7 +320,7 @@ cp lib.dx dx.lock color.test.dx "$transfer/panels/" &&
 
 ### Restore a clean project from two transfers
 
-With dX v0.22.0 or later, you can [restore from both directories](https://github.com/dialect-x/dx/blob/v0.22.0/docs/spec/dependencies.md#restoring-snapshots-without-git) on a new machine.
+You can [restore from both directories](https://github.com/dialect-x/dx/blob/v0.22.0/docs/spec/dependencies.md#restoring-snapshots-without-git) on a new machine.
 Copy just the project files and let the lock select the snapshots.
 
 ```sh
