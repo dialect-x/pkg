@@ -74,6 +74,12 @@
       (fails (mm/mapping--region--sync r zero page (variant _ case-wait)) "EINVAL")
       (fails (mm/mapping--region--advise r one one (variant _ case-random)) "EINVAL")
       (fails (mm/mapping--region--residency r zero zero) "EINVAL")
+      (fails (mm/mapping--region--lock r one one) "EINVAL")
+      (fails (mm/mapping--region--unlock r one one) "EINVAL")
+      (fails (mm/mapping--region--lock r zero zero) "EINVAL")
+      (fails (mm/mapping--region--unlock r zero zero) "EINVAL")
+      (fails (mm/mapping--region--lock r page max) "EINVAL")
+      (fails (mm/mapping--region--unlock r page max) "EINVAL")
       (must (mm/mapping--region--advise r zero page (variant _ case-sequential)))
       (let bits (must (mm/mapping--region--residency r zero total))
         (check "One bit per page" (and (= (byte-array/length bits) 2)
@@ -106,10 +112,35 @@
       (must (mm/mapping--region--unmap r))
       (fails (mm/mapping--region--unmap r) "EINVAL")
       (fails (mm/mapping--region--length r) "EINVAL")
+      (fails (mm/mapping--region--lock r zero page) "EINVAL")
+      (fails (mm/mapping--region--unlock r zero page) "EINVAL")
       (fails (mm/mapping--region--read r zero 0) "EINVAL")
       (t/drop--region r)
       (check "Independent suffix" (equal/same (must (mm/mapping--region--read tail zero 3)) (byte-array/literal 42 255 0)))
       (t/drop--region tail))))
+
+(fn/private locking [(page i64/T)] unit/T
+  (let/* [
+    (one (i64/from-i32 1))
+    (size (i64/+ page one))
+    (r (must (mm/mapping--anonymous size (variant _ case-private) (variant _ case-read-write))))]
+    (do
+      (match (mm/mapping--region--lock r page one)
+        ((Ok _)
+          (do
+            (check "Locked last page is resident"
+              (equal/same (byte-array/literal 1) (must (mm/mapping--region--residency r page one))))
+            (must (mm/mapping--region--unlock r page one))
+            (must (mm/mapping--region--lock r (i64/from-i32 0) page))
+            (must (mm/mapping--region--unlock r (i64/from-i32 0) page))))
+        ((Err e)
+          (match (get e name)
+            ((:or "EAGAIN" "ENOMEM" "EPERM") (report (text/format "Host declined mlock with " (get e name))))
+            (_ (do (report (get e message)) (trap))))))
+      (must (mm/mapping--region--write r page (byte-array/literal 42)))
+      (check "Mapping stays usable"
+        (equal/same (byte-array/literal 42) (must (mm/mapping--region--read r page 1))))
+      (t/drop--region r))))
 
 (fn/private anonymous [(page i64/T)] unit/T
   (let/* [
@@ -222,5 +253,6 @@
           (shared path page)
           (private-copy path page)
           (variant _ Ok ())))
+      ((:array _ "lock") (do (locking page) (variant _ Ok ())))
       ((:array _ "sparse" path) (do (sparse path) (variant _ Ok ())))
       (_ (raise ())))))

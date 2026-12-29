@@ -31,6 +31,16 @@ dx fmt --check app.dx
 dx build --target app -o check.wasm
 bash "$tools/check-interface.sh" check.wasm mapped-file/wit/mmap.wit dx:mmap/mapping@0.1.0
 ../host check.wasm verify 'mapped 🍋'
+# AddressSanitizer can report success from mlock without making any pages resident.
+if [[ ${1:-} != --sanitize ]]; then
+  # Reuse one page of lock allowance across two distinct pages without raising a lower limit.
+  (
+    page_kib=$(( $(getconf PAGESIZE) / 1024 ))
+    limit=$(ulimit -Sl)
+    if [[ $limit == unlimited || $limit -gt $page_kib ]]; then ulimit -Sl "$page_kib"; fi
+    ../host check.wasm lock
+  )
+fi
 printf '\000B\377C\n' > expected
 tail -c 5 'mapped 🍋' | cmp expected -
 if $sparse; then

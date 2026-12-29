@@ -301,6 +301,16 @@ static bool mm_region_advise(wit_call *c, mm_region *r, uint64_t offset, uint64_
   return madvise(r->base + offset, (size_t)length, advice[hint]) == 0 || fail(error, errno);
 }
 
+static bool mm_region_lock(wit_call *c, mm_region *r, uint64_t offset, uint64_t length, mm_system_error *error) {
+  if (!pages(c, r, offset, length, error)) return false;
+  return mlock(r->base + offset, (size_t)length) == 0 || fail(error, errno);
+}
+
+static bool mm_region_unlock(wit_call *c, mm_region *r, uint64_t offset, uint64_t length, mm_system_error *error) {
+  if (!pages(c, r, offset, length, error)) return false;
+  return munlock(r->base + offset, (size_t)length) == 0 || fail(error, errno);
+}
+
 static bool mm_region_residency(wit_call *c, mm_region *r, uint64_t offset, uint64_t length,
                                 wit_bytes *out, mm_system_error *error) {
   if (!pages(c, r, offset, length, error)) return false;
