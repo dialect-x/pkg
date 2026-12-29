@@ -20,6 +20,11 @@ printf '🍋Hello\nsecond' > 'two lines'
 printf 'no newline' > single
 : > empty
 test "$(../host app.wasm 'two lines')" = 9
+test "$(../host app.wasm 'two lines' Hello)" = 4
+test "$(../host app.wasm 'two lines' 🍋H)" = 0
+test "$(../host app.wasm 'two lines' missing)" = 16
+test "$(../host app.wasm 'two lines' '')" = 0
+test "$(../host app.wasm empty Hello)" = 0
 test "$(../host app.wasm single)" = 10
 test "$(../host app.wasm empty)" = 0
 if ../host app.wasm missing > ignored 2> diagnostic; then exit 1; else test "$?" = 1; fi

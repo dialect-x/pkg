@@ -62,6 +62,12 @@
       (check "Relative to mapping" (match (must (mm/mapping--region--find-byte r one last 255))
         ((Some pos) (i64/= pos last)) (_ false)))
       (check "Missing" (option/is-none (must (mm/mapping--region--find-byte r zero last 255))))
+      (check "Across pages" (match (must (mm/mapping--region--find r one (i64/- total one)
+        (byte-array/literal 255 255 255 0)))
+        ((Some pos) (i64/= pos last)) (_ false)))
+      (check "Empty needle at end" (match (must (mm/mapping--region--find r total zero (byte-array/literal)))
+        ((Some pos) (i64/= pos total)) (_ false)))
+      (check "Short range" (option/is-none (must (mm/mapping--region--find r last one (byte-array/literal 255 255)))))
       (check "Empty end" (= 0 (byte-array/length (must (mm/mapping--region--read r total 0)))))
       (must (mm/mapping--region--write r total (byte-array/literal)))
       (fails (mm/mapping--region--read r total 1) "EINVAL")
@@ -71,6 +77,8 @@
       (fails (mm/mapping--region--copy-within r one zero total) "EINVAL")
       (fails (mm/mapping--region--copy-within r zero one total) "EINVAL")
       (fails (mm/mapping--region--find-byte r one max 0) "EINVAL")
+      (fails (mm/mapping--region--find r one max (byte-array/literal)) "EINVAL")
+      (fails (mm/mapping--region--find r total one (byte-array/literal 0 0)) "EINVAL")
       (fails (mm/mapping--region--sync r zero page (variant _ case-wait)) "EINVAL")
       (fails (mm/mapping--region--advise r one one (variant _ case-random)) "EINVAL")
       (fails (mm/mapping--region--residency r zero zero) "EINVAL")
@@ -97,13 +105,16 @@
       (check "Suffix length" (i64/= (i64/from-i32 3) (must (mm/mapping--region--length tail))))
       (fails (mm/mapping--region--split r page) "EINVAL")
       (fails (mm/mapping--region--read r last 2) "EINVAL")
+      (check "Ends at split" (option/is-none (must (mm/mapping--region--find r zero page (byte-array/literal 255 255)))))
       (check "Suffix bytes" (equal/same (must (mm/mapping--region--read tail zero 3)) (byte-array/literal 255 255 0)))
       (must (mm/mapping--region--protect r (variant _ case-none)))
       (check "No access" (match (must (mm/mapping--region--access r)) ((case-none) true) (_ false)))
       (fails (mm/mapping--region--read r last 1) "EACCES")
       (fails (mm/mapping--region--write r last (byte-array/literal 9)) "EACCES")
+      (fails (mm/mapping--region--find r zero page (byte-array/literal)) "EACCES")
       (must (mm/mapping--region--write tail zero (byte-array/literal 42)))
       (must (mm/mapping--region--protect r (variant _ case-write)))
+      (fails (mm/mapping--region--find r zero page (byte-array/literal 0 0)) "EACCES")
       (fails (mm/mapping--region--read r last 1) "EACCES")
       (must (mm/mapping--region--write r last (byte-array/literal 9)))
       (must (mm/mapping--region--protect r (variant _ case-read)))
@@ -115,6 +126,7 @@
       (fails (mm/mapping--region--lock r zero page) "EINVAL")
       (fails (mm/mapping--region--unlock r zero page) "EINVAL")
       (fails (mm/mapping--region--read r zero 0) "EINVAL")
+      (fails (mm/mapping--region--find r zero zero (byte-array/literal)) "EINVAL")
       (t/drop--region r)
       (check "Independent suffix" (equal/same (must (mm/mapping--region--read tail zero 3)) (byte-array/literal 42 255 0)))
       (t/drop--region tail))))
@@ -226,6 +238,8 @@
       (must (mm/mapping--region--write all high bytes))
       (must (mm/mapping--region--sync all high four (variant _ case-wait)))
       (check "Wide file offset" (equal/same bytes (must (mm/mapping--region--read tail zero 4))))
+      (check "Wide pattern" (match (must (mm/mapping--region--find all high four (byte-array/literal 2 3 4)))
+        ((Some at) (i64/= at (i64/+ high (i64/from-i32 1)))) (_ false)))
       (check "Wide match" (match (must (mm/mapping--region--find-byte all high four 4))
         ((Some at) (i64/= at (i64/+ high (i64/from-i32 3)))) (_ false)))
       (check "Low bytes stayed zero" (equal/same (byte-array/literal 0 0 0 0)
@@ -233,10 +247,43 @@
       (t/drop--region tail)
       (t/drop--region all))))
 
+(fn/private patterns [(r t/resource--region)] unit/T
+  (let/* [
+    (zero (i64/from-i32 0))
+    (one (i64/from-i32 1))]
+    (do
+      (must (mm/mapping--region--write r zero (byte-array/literal 0 255 0 255 0 7 8 9)))
+      (check "Earliest complete match"
+        (match (must (mm/mapping--region--find r zero (i64/from-i32 8) (byte-array/literal 0 255 0)))
+          ((Some at) (i64/= at zero)) (_ false)))
+      (check "Overlapping match"
+        (match (must (mm/mapping--region--find r one (i64/from-i32 7) (byte-array/literal 0 255 0)))
+          ((Some at) (i64/= at (i64/from-i32 2))) (_ false)))
+      (check "Truncated overlap"
+        (option/is-none (must (mm/mapping--region--find r one (i64/from-i32 3) (byte-array/literal 0 255 0)))))
+      (check "Final byte"
+        (match (must (mm/mapping--region--find r zero (i64/from-i32 8) (byte-array/literal 9)))
+          ((Some at) (i64/= at (i64/from-i32 7))) (_ false)))
+      (check "Missing sequence"
+        (option/is-none (must (mm/mapping--region--find r zero (i64/from-i32 8) (byte-array/literal 9 0))))))))
+
+(fn/private repeated-prefix [(r t/resource--region)] unit/T
+  (let/* [
+    (zero (i64/from-i32 0))
+    (size (i64/from-i32 8))]
+    (do
+      (must (mm/mapping--region--write r zero (byte-array/literal 0 0 0 0 0 0 1 0)))
+      (check "Repeated prefix" (match (must (mm/mapping--region--find r zero size (byte-array/literal 0 0 0 1 0)))
+        ((Some at) (i64/= at (i64/from-i32 3))) (_ false)))
+      (check "Repeated prefix without match"
+        (option/is-none (must (mm/mapping--region--find r zero size (byte-array/literal 0 0 0 2 0))))))))
+
 (fn/private bytes [] unit/T
   (let r (must (mm/mapping--anonymous (i64/from-i32 8) (variant _ case-private) (variant _ case-read-write)))
     (do
       (overlap r)
+      (patterns r)
+      (repeated-prefix r)
       (t/drop--region r))))
 
 ; Checks the mapped regions through the generated imports.

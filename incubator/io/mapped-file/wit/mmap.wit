@@ -44,6 +44,9 @@ interface mapping {
     copy-within: func(destination: u64, source: u64, length: u64) -> result<_, system-error>;
     /// Returns the first matching region-relative offset within the range.
     find-byte: func(offset: u64, length: u64, value: u8) -> result<option<u64>, system-error>;
+    /// Returns the first complete byte sequence in the range as a region-relative offset.
+    /// An empty sequence matches at the start of any readable range.
+    find: func(offset: u64, length: u64, needle: list<u8>) -> result<option<u64>, system-error>;
     /// Flushes a shared file range starting on a page boundary with msync.
     sync: func(offset: u64, length: u64, how: flush) -> result<_, system-error>;
     /// Applies madvise to a range starting on a page boundary.

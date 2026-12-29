@@ -27,12 +27,24 @@ bash tools/build-host.sh -o "$work/host" mmap
 bash tools/build-example.sh mmap "$work/guest"
 printf '🍋Hello\nsecond' > "$work/data"
 "$work/host" "$work/guest/app.wasm" "$work/data"
+"$work/host" "$work/guest/app.wasm" "$work/data" Hello
 ```
 
-The [command](example/app.dx.in) prints `9` because the first line contains a four-byte emoji and five ASCII characters.
-It maps the file and uses a native byte search.
-Only the offset crosses back to the guest.
-An empty file returns zero without a mapping.
+The [command](example/app.dx.in) first prints `9` because the first line contains a four-byte emoji and five ASCII characters.
+With `Hello` as the delimiter it prints `4`.
+A missing delimiter returns the file length and an empty file returns zero without a mapping.
+
+Use `region.find` for an arbitrary byte sequence, including binary data with embedded zeroes.
+Pass a byte offset and a length to restrict the search.
+The provider checks read access even for an empty sequence, which matches at the start of that range.
+A match must fit entirely inside the range and the result is relative to the start of the region.
+After a split each region has its own offset zero.
+
+Only the delimiter and the result cross the component boundary.
+The provider scans for the last byte with `memchr` and checks candidate prefixes in place.
+When comparisons would revisit too many bytes, a prefix table keeps the remaining search linear.
+The temporary table uses one `size_t` per delimiter byte.
+Keep using `region.find-byte` for a single byte to avoid passing a list.
 
 ## Use the contract
 
@@ -76,7 +88,7 @@ It extends shorter files and preserves any remaining bytes.
 | `region.protect`, `region.access` | Select no access, read, write or read-write. Shared writable mappings require a writable file. Private writes are possible on a read-only file. |
 | `region.split` | At an interior page boundary, keep the prefix in the original resource and take ownership of the suffix. Protect or unmap either independently. |
 | `region.read`, `region.write` | Transfer bytes by value. Use bounded chunks because the component runtime also needs storage for byte lists. |
-| `region.fill`, `region.find-byte`, `region.copy-within` | Work directly on the native mapping. Search returns a region-relative byte offset. Copy accepts overlaps. |
+| `region.fill`, `region.find-byte`, `region.find`, `region.copy-within` | Work directly on the native mapping. Search returns a region-relative byte offset. Copy accepts overlaps. |
 | `region.sync` | Request synchronous or asynchronous writeback of a shared file range with [`msync`](https://man7.org/linux/man-pages/man3/msync.3p.html). Explicit sync reports errors before unmapping. |
 | `region.advise` | Pass an access hint to [`madvise`](https://man7.org/linux/man-pages/man2/madvise.2.html). The `dont-need` hint can discard private changes on Linux. |
 | `region.lock`, `region.unlock` | Keep pages resident with [`mlock`](https://man7.org/linux/man-pages/man3/mlock.3p.html) and release the lock with `munlock`. |
