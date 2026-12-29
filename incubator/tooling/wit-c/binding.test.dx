@@ -141,6 +141,14 @@
         (! (text/contains h "wit_tuple("))))
     (_ false)))
 
+(test "a borrowed string output uses a pointer to const data and the existing result conversion"
+  (match (with-outputs (document "" "" (read-call "'string'")) (array/literal i32/T 0))
+    ((Ok h)
+      (and
+        (text/contains h "_Generic(&api_read_all, void (*)(const char **): 1,")
+        (text/contains h "const char *v0 = {0};\n  (api_read_all)(&v0);\n  return wit_write_c_string(c, v0);")))
+    (_ false)))
+
 (test "a direct tuple keeps native output pointers on either side of a byte span"
   (let input (document
     "{'kind':{'list':'u8'}},{'kind':{'tuple':{'types':['bool','s32','u64','f32']}}}" ""
@@ -219,7 +227,7 @@
         (result/is-err (binding/header single "demo:sample/api@1.0.0" "api" :outputs outputs))
         (result/is-err (with-outputs single (array/literal i32/T)))
         (result/is-err (with-outputs single (array/literal i32/T 0 1)))
-        (result/is-err (with-outputs (document "" "" (read-call "'string'")) (array/literal i32/T 0)))
+        (result/is-err (with-outputs (document "{'kind':{'list':'u8'}}" "" (read-call "0")) (array/literal i32/T 0)))
         (result/is-err (with-outputs (document "" "" (read-call "null")) (array/literal i32/T 0)))
         (result/is-err (with-outputs result (array/literal i32/T 0)))
         (result/is-err (with-outputs result (array/literal i32/T -1 1)))

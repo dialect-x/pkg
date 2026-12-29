@@ -120,12 +120,13 @@
         (borrowed key raw p)
         (raise (text/format "Unsupported C type " raw))))))
 
-; An output must be a pointer to one writable scalar.
-; Pointer-to-pointer results need a callback that deals with ownership.
+; Remove one pointer level regardless of the spacing Clang uses between stars.
+; Only a borrowed const char * can itself be a pointer.
 (fn output-type [(raw text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
-  (if (text/ends-with raw " *")
-    (let base (text/slice-code-units raw 0 (- (text/code-unit-length raw) 2))
-      (if (text/contains base "*") (raise (text/format "Unsupported C output " raw))
+  (if (text/ends-with raw "*")
+    (let base (text/trim (text/slice-code-units raw 0 (- (text/code-unit-length raw) 1)))
+      (if (and (text/contains base "*") (! (text/= base "const char *")))
+        (raise (text/format "Unsupported C output " raw))
         (scalar base parts p)))
     (raise (text/format "Expected a scalar output pointer, got " raw))))
 
@@ -256,7 +257,7 @@
 ; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
 ; @param structs Maps prefixed resource names to C struct tags, including tags used through a plain typedef.
 ; @param integers Maps WIT integer types to C typedefs checked by the generated header.
-; @param outputs Maps C symbols to increasing zero-based positions of single-scalar output pointers.
+; @param outputs Maps C symbols to increasing zero-based positions of scalar or borrowed string outputs.
 (export/fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)

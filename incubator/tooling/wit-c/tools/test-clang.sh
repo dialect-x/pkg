@@ -29,6 +29,7 @@ generate_sqlite() {
 extract "$include/sqlite3.h" > sqlite.json
 native=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64
   --out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4
+  --out sqlite3_table_column_metadata=4,5,6,7,8
   --symbol version=sqlite3_libversion --symbol wal-checkpoint=sqlite3_wal_checkpoint_v2)
 generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string \
@@ -40,6 +41,7 @@ generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libvers
   'last-insert-rowid=borrow<connection>' 'set-last-insert-rowid=borrow<connection>' \
   'errcode=borrow<connection>' 'errmsg=string,borrow<connection>' \
   'db-readonly=borrow<connection>,string' 'get-autocommit=borrow<connection>' \
+  'table-column-metadata=borrow<connection>,option<string>,string,string,option<string>,option<string>' \
   status64 'db-status=borrow<connection>' 'wal-checkpoint=borrow<connection>,string' < sqlite.json > sqlite/api.wit
 cat > sqlite/database.wit <<'WIT'
 package demo:sqlite@1.0.0;

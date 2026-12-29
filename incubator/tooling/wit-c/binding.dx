@@ -392,7 +392,6 @@
     (integers (get calls integers))
     (outputs (try/result (array/try-init n (lambda [i]
       (match (array/get items (+ extra i))
-        ((Scalar (:or "c_string" "nullable_c_string") _) (raise "C string outputs require a typed callback"))
         ((:as (Scalar _ _) t) (variant _ Ok (integer/of-wit integers t)))
         (_ (raise "Expected a scalar C output")))))))]
     (direct-call p (with f {ok ok}) target integers slots outputs)))
@@ -466,7 +465,7 @@
 ; @param direct Maps selected WIT function names to C symbols declared before the generated header.
 ; @param structs Maps the declaring provider’s prefixed resource names to native C struct tags.
 ; @param integers Maps WIT integers in direct calls to range-checked native typedefs.
-; @param outputs Maps C symbols to increasing zero-based positions of single-scalar output pointers.
+; @param outputs Maps C symbols to increasing zero-based positions of scalar or borrowed string outputs.
 (export/fn header [(document json/T) (id text/T) (prefix text/T)
   (providers (option/T (map/T text/T text/T)) :optional)
   (direct (option/T (map/T text/T text/T)) :optional)
@@ -493,11 +492,11 @@
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
 ; Borrows local resources as native pointers and requires a provider destructor for each resource.
 ; Expands each byte list into a read-only pointer followed by a size_t count.
-; Lifts selected scalar outputs to a single result or a tuple after the C return value.
+; Lifts selected outputs to a single result or a tuple after the C return value.
 ; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
 ; @param structs Maps prefixed resource names to native C struct tags.
 ; @param integers Maps WIT integers in direct calls to range-checked native typedefs.
-; @param outputs Maps C symbols to increasing zero-based positions of single-scalar output pointers.
+; @param outputs Maps C symbols to increasing zero-based positions of scalar or borrowed string outputs.
 (export/fn direct-header [(document json/T) (id text/T) (prefix text/T)
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
