@@ -291,6 +291,120 @@
       (check "Retained blob" (equal/same (byte-array/literal 255) (must (db/database--blob-handle--read b 0 1))))
       (t/drop--blob-handle b))))
 
+(fn/private backup [(destination t/resource--connection) (source t/resource--connection)] t/resource--backup
+  (must (db/database--connection--backup-init destination "snapshot" source "live")))
+
+(fn/private one-page [(b t/resource--backup)] unit/T
+  (do
+    (check "Partial copy" (match (must (db/database--backup--step b 1)) ((case-more) true) (_ false)))
+    (let count (must (db/database--backup--page-count b))
+      (check "One page copied" (and (> count 1) (= (- count 1) (must (db/database--backup--remaining b))))))))
+
+(fn/private copy-all [(b t/resource--backup)] unit/T
+  (do
+    (check "Complete copy" (match (must (db/database--backup--step b -1)) ((case-done) true) (_ false)))
+    (check "No pages left" (= 0 (must (db/database--backup--remaining b))))))
+
+(fn/private backup-locks [(dst t/resource--connection) (src t/resource--connection)] unit/T
+  (let/* [
+    (s (must (db/database--connection--prepare dst "SELECT 1")))
+    (_ (fails (db/database--connection--backup-init dst "snapshot" src "live") 5))
+    (b (must (db/database--connection--blob-open dst "snapshot" "old" "b" (i64/from-i32 1) false)))]
+    (do
+      (must (db/database--statement--finalize s))
+      (fails (db/database--connection--backup-init dst "snapshot" src "live") 5)
+      (must (db/database--blob-handle--close b))
+      (let copy (backup dst src)
+        (do
+          (fails (db/database--connection--exec dst "SELECT 1") 5)
+          (fails (db/database--connection--close dst) 5)
+          (fails (db/database--connection--close src) 5)
+          (let other (must (db/database--open ":memory:" (variant _ case-create)))
+            (do
+              (fails (db/database--connection--backup-init src "live" other "main") 5)
+              (fails (db/database--connection--backup-init other "main" dst "snapshot") 5)
+              (t/drop--connection other)))
+          (must (db/database--connection--exec src "BEGIN IMMEDIATE;DELETE FROM live.data"))
+          (match (db/database--backup--step copy 1)
+            ((Err e) (check "Source is writing" (or (= 5 (get e code)) (= 6 (get e code)))))
+            (_ (trap)))
+          (must (db/database--connection--exec src "ROLLBACK"))
+          (one-page copy)
+          (must (db/database--backup--finish copy))
+          (fails (db/database--backup--finish copy) 21)
+          (fails (db/database--backup--step copy 1) 21)
+          (fails (db/database--backup--remaining copy) 21)
+          (fails (db/database--backup--page-count copy) 21)
+          (must (db/database--connection--exec dst "SELECT * FROM snapshot.old"))
+          (t/drop--backup copy)))
+      (t/drop--statement s)
+      (t/drop--blob-handle b))))
+
+(fn/private backups [(closed t/resource--connection)] unit/T
+  (let/* [
+    (src (must (db/database--open ":memory:" (variant _ case-create))))
+    (dst (must (db/database--open ":memory:" (variant _ case-create))))]
+    (do
+      (must (db/database--connection--exec src
+        "ATTACH ':memory:' AS live;CREATE TABLE live.data(b);INSERT INTO live.data VALUES(zeroblob(393217))"))
+      (must (db/database--connection--exec dst
+        "ATTACH ':memory:' AS snapshot;CREATE TABLE snapshot.old(b);INSERT INTO snapshot.old VALUES(X'CAFE')"))
+      (fails (db/database--connection--backup-init closed "main" src "live") 21)
+      (fails (db/database--connection--backup-init dst "snapshot" closed "main") 21)
+      (fails (db/database--connection--backup-init dst "snapshot" dst "main") 1)
+      (fails (db/database--connection--backup-init dst "snapshot" src "absent") 1)
+      (fails (db/database--connection--backup-init dst "absent" src "live") 1)
+      (fails (db/database--connection--backup-init dst "snapshot" src "live\u0000bad") 21)
+      (fails (db/database--connection--backup-init dst "snapshot\u0000bad" src "live") 21)
+      (must (db/database--connection--exec dst "BEGIN IMMEDIATE"))
+      (fails (db/database--connection--backup-init dst "snapshot" src "live") 1)
+      (must (db/database--connection--exec dst "ROLLBACK"))
+      (backup-locks dst src)
+      (let abandoned (backup dst src)
+        (do
+          (check "Zero-page step" (match (must (db/database--backup--step abandoned 0)) ((case-more) true) (_ false)))
+          (check "No pages copied"
+            (= (must (db/database--backup--remaining abandoned)) (must (db/database--backup--page-count abandoned))))
+          (one-page abandoned)
+          (t/drop--backup abandoned)
+          (must (db/database--connection--exec dst "SELECT * FROM snapshot.old"))))
+      (let copy (backup dst src)
+        (do
+          (one-page copy)
+          (must (db/database--connection--exec src "SELECT * FROM live.data"))
+          (t/drop--connection src)
+          (copy-all copy)
+          (fails (db/database--connection--error-code dst) 5)
+          (must (db/database--backup--finish copy))
+          (t/drop--backup copy)))
+      (fails (db/database--connection--exec dst "SELECT * FROM snapshot.old") 1)
+      (let s (must (db/database--connection--prepare dst "SELECT length(b) FROM snapshot.data"))
+        (do
+          (row s)
+          (check "Copied payload" (match (column s 0) ((case-integer n) (i64/= n (i64/from-i32 393217))) (_ false)))
+          (t/drop--statement s)))
+      (let/* [
+        (other (must (db/database--open ":memory:" (variant _ case-create))))
+        (copy (must (db/database--connection--backup-init other "main" dst "snapshot")))]
+        (do
+          (t/drop--connection other)
+          (t/drop--connection dst)
+          (copy-all copy)
+          (t/drop--backup copy))))))
+
+(fn/private read-only-backup [(dst t/resource--connection)] unit/T
+  (let/* [
+    (src (must (db/database--open ":memory:" (variant _ case-create))))
+    (_ (must (db/database--connection--exec src "CREATE TABLE other(i)")))
+    (copy (must (db/database--connection--backup-init dst "main" src "main")))]
+    (do
+      (fails (db/database--backup--step copy -1) 8)
+      (fails (db/database--backup--finish copy) 8)
+      (fails (db/database--backup--finish copy) 21)
+      (must (db/database--connection--exec dst "SELECT * FROM x"))
+      (t/drop--backup copy)
+      (t/drop--connection src))))
+
 (fn/private files [(path text/T)] unit/T
   (let/* [
     (_ (fails (db/database--open path (variant _ case-read-write)) 14))
@@ -320,6 +434,7 @@
         (do
           (check "Read only" (match (must (db/database--connection--read-only r "main")) ((Some true) true) (_ false)))
           (fails (db/database--connection--exec r "DELETE FROM x") 8)
+          (read-only-backup r)
           (t/drop--connection r))))))
 
 (fn/private trap-with-owners [(path text/T)] unit/T
@@ -328,6 +443,17 @@
       (must (db/database--connection--exec c "BEGIN IMMEDIATE;INSERT INTO x VALUES(3)"))
       (row (must (db/database--connection--prepare c "SELECT i FROM x")))
       (report "Open transaction")
+      (trap))))
+
+(fn/private trap-with-backup [(path text/T)] unit/T
+  (let/* [
+    (src (must (db/database--open ":memory:" (variant _ case-create))))
+    (dst (must (db/database--open path (variant _ case-read-write))))
+    (_ (must (db/database--connection--exec src "CREATE TABLE t(b);INSERT INTO t VALUES(zeroblob(393217))")))
+    (copy (must (db/database--connection--backup-init dst "main" src "main")))]
+    (do
+      (one-page copy)
+      (report "Open backup")
       (trap))))
 
 (fn/private recovered [(path text/T)] unit/T
@@ -365,6 +491,7 @@
       (lifetime)
       (must (db/database--connection--close c))
       (fails (db/database--connection--changes c) 21)
+      (backups c)
       (t/drop--connection c))))
 
 ; Exercises the native database interface.
@@ -372,5 +499,6 @@
   (match (db/environment--get-arguments)
     ((:array _ "verify" path) (do (library) (verify) (files path) (variant _ Ok ())))
     ((:array _ "trap" path) (do (trap-with-owners path) (raise ())))
+    ((:array _ "trap-backup" path) (do (trap-with-backup path) (raise ())))
     ((:array _ "recover" path) (do (recovered path) (variant _ Ok ())))
     (_ (raise ()))))

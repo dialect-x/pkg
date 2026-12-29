@@ -1,8 +1,8 @@
 # SQLite for WASI components
 
-Import [`dx:sqlite/database@0.1.0`](wit/sqlite.wit) to open databases, prepare statements, stream rows and read or write incremental blobs.
+Import [`dx:sqlite/database@0.1.0`](wit/sqlite.wit) to open databases, prepare statements, stream rows, work with incremental blobs and copy databases.
 The [key-value command](example/app.dx.in) uses named parameters to save text and reopens the file read-only to look up a key.
-Each guest can own multiple connections, statements and blob handles.
+Each guest can own multiple connections, statements, blob handles and backups.
 
 The interface uses the [WebAssembly Component Model](https://component-model.bytecodealliance.org/design/wit.html).
 This package defines the SQLite contract.
@@ -104,6 +104,43 @@ If conversion fails, for example on malformed UTF-8, the statement stays on that
 Stop at `case-done` and reset explicitly before rerunning a statement.
 Build the host and regenerate the guest adapters from a revision that provides `next-row`.
 
+## Copy a database
+
+SQLite’s [online backup API](https://www.sqlite.org/c3ref/backup_finish.html) copies one schema between two connections.
+For example, open a file as the destination and use an in-memory database as the source.
+A completed copy **replaces** the destination schema.
+Reverse the connections to restore from the file.
+
+```lisp
+(import incoming :as db)
+(import wit-type :as t)
+(import std/result)
+
+; Copies the source database into the caller's destination.
+(fn copy-main [(dst t/resource--connection) (src t/resource--connection)] (result/T unit/T t/record--error)
+  (let/* [
+    (b (try/result (db/database--connection--backup-init dst "main" src "main")))
+    (copied (db/database--backup--step b -1))
+    (finished (db/database--backup--finish b))]
+    (do
+      (t/drop--backup b)
+      (match copied ((Err e) (raise e)) ((Ok _) finished)))))
+```
+
+For an incremental copy, pass a positive page count to `step`.
+Continue after `case-more` and stop at `case-done`.
+Read `page-count` and `remaining` after each step to track progress.
+If the source changes between steps, SQLite may restart the copy.
+A negative count copies all remaining pages in one step.
+
+Use an idle destination with no active transaction, statement, blob or backup.
+The provider reserves that connection until `finish` or drop, even after `case-done`.
+Other calls on the destination return `SQLITE_BUSY`.
+Keep shared cache disabled so another connection cannot access the same destination cache.
+You can still use the source between steps.
+On `SQLITE_BUSY` or `SQLITE_LOCKED`, retry the step after resolving the contention or finish to cancel.
+Finishing or dropping an incomplete backup rolls back its writes.
+
 ## Map SQLite calls to WIT
 
 | SQLite operations | Guest contract |
@@ -115,12 +152,13 @@ Build the host and regenerate the guest adapters from a revision that provides `
 | [Reset](https://www.sqlite.org/c3ref/reset.html), [clear](https://www.sqlite.org/c3ref/clear_bindings.html) and [finalize](https://www.sqlite.org/c3ref/finalize.html) | Reset preserves bindings and can report the preceding execution error. Clear sets parameters to NULL. Finalize releases the statement even on error. |
 | [Incremental blobs](https://www.sqlite.org/c3ref/blob_open.html) | Use `bind-zeroblob` to reserve space. Open a row by schema, table, column and rowid. Read and write bounded chunks, reopen on another row or close to observe commit errors. |
 | [Transaction state](https://www.sqlite.org/c3ref/txn_state.html) and [WAL checkpoints](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html) | Inspect autocommit, transaction state, changes and rowids. Configure lock waiting with `busy-timeout` and select a checkpoint mode per schema. |
+| [Online backup](#copy-a-database) | `connection.backup-init` takes the destination schema, source connection and source schema in SQLite order. The owned `backup` provides `step`, `remaining`, `page-count` and `finish`. |
 | [Limits](https://www.sqlite.org/c3ref/limit.html) and [statement counters](https://www.sqlite.org/c3ref/stmt_status.html) | Pass a negative value to inspect a limit. Read counters such as VM steps or sorts with an optional reset. |
 
-Drop every owned resource through `wit-type`, even after an explicit `close` or `finalize`.
+Drop every owned resource through `wit-type`, even after an explicit `close`, `finalize` or `finish`.
 Explicit calls report errors that a destructor cannot return.
-An explicit connection close reports `SQLITE_BUSY` if statements or blobs remain open.
-Dropping the connection first lets existing statements and blobs continue until the last one releases it.
+An explicit connection close reports `SQLITE_BUSY` while a statement, blob or backup still uses it.
+Dropping the connection first lets those handles continue until the last one releases it.
 The host releases remaining resources during teardown after a trap.
 
 Errors carry a numeric primary code, an extended code and a diagnostic captured at the failing call.
@@ -132,12 +170,12 @@ Use `CAST(value AS BLOB)` to retrieve the underlying bytes.
 Expanded SQL can reveal bound values.
 
 The interface covers synchronous operations with copied data.
-SQLite callbacks, custom functions, virtual tables, online backup and extension loading have no dedicated bindings.
+SQLite callbacks, custom functions, virtual tables and extension loading have no dedicated bindings.
 
 ## Verify the provider
 
 Run these commands from the collection root.
-The [integration check](tools/check.dx.in) exercises every operation, including conflicting writers, failed reset, a WAL checkpoint and rollback on a trap.
+The [integration check](tools/check.dx.in) exercises every operation, including conflicting writers, failed reset, a WAL checkpoint and rollback of an open transaction or partial backup on a trap.
 
 ```sh
 bash incubator/vendor/sqlite/tools/test-provider.sh
