@@ -1,0 +1,114 @@
+; @module
+; Encodes ACP v1 session configuration controls.
+; The caller negotiates boolean support and validates the agent's menu before use.
+
+(import std/array)
+(import std/equal)
+(import std/json)
+(import std/option)
+(import std/result)
+(import std/text)
+
+; Names one selectable value by its opaque identifier.
+(struct Choice
+  [(value text/T) (name text/T) (description (option/T text/T) :optional)]
+  :derive [equal/Eq json/Encode])
+
+(fn/private optional [(v json/T) (key text/T)] (result/T (option/T text/T) json/DecodeError)
+  (json/decode-field-or-else v key (json/decode-nullable json/decode-text)
+    (lambda [] (variant _ None))))
+
+(fn/private choice [(v json/T)] (result/T Choice json/DecodeError)
+  (match (json/field v "group")
+    ((Some _) (raise (variant _ Validation "expected an ACP choice, found a group")))
+    (_ (variant _ Ok (new Choice
+      (try/result (json/decode-field v "value" json/decode-text))
+      (try/result (json/decode-field v "name" json/decode-text))
+      (try/result (optional v "description")))))))
+
+; Accepts an omitted or null choice description.
+(impl json/Decode Choice (decode choice))
+
+; Groups choices in display order.
+(struct Group
+  [(group text/T) (name text/T) (options (array/T Choice))]
+  :derive [equal/Eq json/Encode json/Decode])
+
+; Preserves the order and grouping of a select control's choices.
+(enum Menu (Flat (array/T Choice)) (Grouped (array/T Group)) :derive [equal/Eq])
+
+; Pairs a select value with its menu or holds a negotiated boolean.
+(enum Control (Select text/T Menu) (Toggle bool/T) :derive [equal/Eq])
+
+; Describes one control and its current value.
+(struct Field
+  [(id text/T) (name text/T) (category (option/T text/T))
+    (description (option/T text/T)) (control Control)]
+  :derive [equal/Eq])
+
+(struct/private Select
+  [(type text/T) (id text/T) (name text/T) (currentValue text/T) (options json/T)
+    (category (option/T text/T) :optional) (description (option/T text/T) :optional)]
+  :derive [json/Encode])
+
+(struct/private Toggle
+  [(type text/T) (id text/T) (name text/T) (currentValue bool/T)
+    (category (option/T text/T) :optional) (description (option/T text/T) :optional)]
+  :derive [json/Encode])
+
+(fn/private encode [(f Field)] json/T
+  (match (get f control)
+    ((Select value menu)
+      (let options (match menu
+        ((Flat choices) (json/of choices))
+        ((Grouped groups) (json/of groups)))
+        (json/of (new Select "select" (get f id) (get f name) value options
+          (get f category) (get f description)))))
+    ((Toggle value)
+      (json/of (new Toggle "boolean" (get f id) (get f name) value
+        (get f category) (get f description))))))
+
+; Emits an options array only for select controls.
+(impl json/Encode Field (encode encode))
+
+(fn/private menu [(v json/T)] (result/T Menu json/DecodeError)
+  (match v
+    ((Array entries) :when (array/any entries (lambda [item] (option/is-some (json/field item "group"))))
+      (if (array/any entries (lambda [item] (option/is-some (json/field item "value"))))
+        (raise (variant _ Validation "mixed ACP option list"))
+        (variant _ Ok (variant _ Grouped (try/result ((json/decode (array/T Group)) v))))))
+    (_ (variant _ Ok (variant _ Flat (try/result ((json/decode (array/T Choice)) v)))))))
+
+(fn/private control [(v json/T)] (result/T Control json/DecodeError)
+  (match (try/result (json/decode-field v "type" json/decode-text))
+    ("select"
+      (variant _ Ok (variant _ Select
+        (try/result (json/decode-field v "currentValue" json/decode-text))
+        (try/result (json/decode-field v "options" menu)))))
+    ("boolean"
+      (if (option/is-some (json/field v "options"))
+        (raise (variant _ Validation "unexpected boolean options"))
+        (variant _ Ok (variant _ Toggle
+          (try/result (json/decode-field v "currentValue" json/decode-bool))))))
+    (_ (raise (variant _ Validation "unknown ACP option type")))))
+
+(fn/private field [(v json/T)] (result/T Field json/DecodeError)
+  (variant _ Ok (new Field
+    (try/result (json/decode-field v "id" json/decode-text))
+    (try/result (json/decode-field v "name" json/decode-text))
+    (try/result (optional v "category"))
+    (try/result (optional v "description"))
+    (try/result (control v)))))
+
+; Decodes a supported control and treats an empty options array as a flat menu.
+(impl json/Decode Field (decode field))
+
+; Carries an ordered replacement list of supported session controls.
+(struct Snapshot [(configOptions (array/T Field))] :derive [equal/Eq json/Encode json/Decode])
+
+; Checks an exact choice identifier across a flat or grouped menu.
+(fn offered [(menu Menu) (value text/T)] bool/T
+  (let matches (lambda [(c Choice)] (text/= (get c value) value))
+    (match menu
+      ((Flat choices) (array/any choices matches))
+      ((Grouped groups) (array/any groups (lambda [g] (array/any (get g options) matches)))))))
