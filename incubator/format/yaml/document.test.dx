@@ -1,0 +1,110 @@
+(import config)
+(import std/array)
+(import std/iter)
+(import std/json)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/u16-array :as units)
+
+(fn/private item [(docs (iter/T (result/T json/T config/Error))) (expected text/T)] bool/T
+  (match (iter/next docs)
+    ((Some (Ok value))
+      (match (json/write value) ((Ok actual) (text/= actual expected)) (_ false)))
+    (_ false)))
+
+(fn/private done [(docs (iter/T (result/T json/T config/Error)))] bool/T
+  (and (option/is-none (iter/next docs)) (option/is-none (iter/next docs))))
+
+(test "a stream can be empty while a single empty document reads as null"
+  (and
+    (done (config/documents ""))
+    (done (config/documents " # header\r\n\n # tail"))
+    (done (config/documents "...\n...\n"))
+    (match (config/read "") ((Ok (Null)) true) (_ false))))
+
+(test "start markers with no content introduce explicit nulls"
+  (let docs (config/documents "--- # first\n---\r...\r\n...\n---")
+    (and (item docs "null") (item docs "null") (item docs "null") (done docs))))
+
+(test "a new document needs a start marker or a preceding end marker"
+  (let/* [
+    (source "a: 1\r---\r\na: 2\n... # closed\n# note\n- true\n- false")
+    (docs (config/documents source))]
+    (and
+      (item docs "{\"a\":1}")
+      (item docs "{\"a\":2}")
+      (item docs "[true,false]")
+      (done docs)
+      (match (config/read source) ((Err {line 2 column 1 kind (Unsupported)}) true) (_ false))
+      (match (config/read "a\n...\nb") ((Err {line 3 column 1 kind (Indentation)}) true) (_ false)))))
+
+(test "marker text in block content and a longer plain word remain data"
+  (let docs (config/documents "message: |+\r\n  ---\n  ...\n\n---\n---x\n---\n>-\n  one\n  two")
+    (and
+      (item docs "{\"message\":\"---\\n...\\n\\n\"}")
+      (item docs "\"---x\"")
+      (item docs "\"one two\"")
+      (done docs))))
+
+(test "an error keeps its absolute line after a byte order mark and mixed line breaks"
+  (let/* [
+    (bom (ref/cast text/T (units/literal 65279)))
+    (source (text/format bom "---\r\na: 1\r---\n# middle\r\nx: 1\n'x': 2\n---\ntrue"))
+    (docs (config/documents source))]
+    (and
+      (item docs "{\"a\":1}")
+      (match (iter/next docs) ((Some (Err {line 6 column 1 kind (DuplicateKey "x")})) true) (_ false))
+      (done docs))))
+
+(test "an explicit end leaves validation of following lines to the next pull"
+  (let/* [
+    (bad (ref/cast text/T (units/literal 55296)))
+    (source (text/join (array/literal _ "7\n...\n# 🍋" bad "\n---\n8") ""))
+    (docs (config/documents source))]
+    (and
+      (= (text/code-unit-at source 10) 55296)
+      (item docs "7")
+      (match (iter/next docs) ((Some (Err {line 3 column 5 kind (Syntax)})) true) (_ false))
+      (done docs))))
+
+(test "extra text on a marker fails the document that owns the marker"
+  (let/* [
+    (open (config/documents "1\n--- next\n2"))
+    (close (config/documents "1\n... next\n2"))]
+    (and
+      (item open "1")
+      (iter/all (iter/of-array (array/literal _ open close)) (lambda [docs]
+        (and
+          (match (iter/next docs) ((Some (Err {line 2 column 5 kind (Syntax)})) true) (_ false))
+          (done docs)))))))
+
+(test "two cursors advance independently and an invalid suffix stays unread on early stop"
+  (let/* [
+    (source "true\n---\nfalse\n---\n[")
+    (first (config/documents source))
+    (other (config/documents source))]
+    (and
+      (item first "true")
+      (item first "false")
+      (item other "true")
+      (match (iter/next first) ((Some (Err _)) true) (_ false))
+      (done first)
+      (item other "false"))))
+
+(test "adjacent scalars without a document boundary are rejected"
+  (let docs (config/documents "1\n2\n---\n3")
+    (and
+      (match (iter/next docs) ((Some (Err {line 2 column 1 kind (Indentation)})) true) (_ false))
+      (done docs))))
+
+(test "the depth budget applies separately to every document"
+  (let/* [
+    (full (text/format (text/repeat "[" 64) "0" (text/repeat "]" 64)))
+    (source (text/format full "\n---\n" full "\n...\n[" full "]\n---\n1"))
+    (docs (config/documents source))]
+    (and
+      (item docs full)
+      (item docs full)
+      (match (iter/next docs) ((Some (Err {line 5 column 65 kind (DepthLimit)})) true) (_ false))
+      (done docs))))

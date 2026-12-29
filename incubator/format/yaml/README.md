@@ -22,6 +22,38 @@ The reader works entirely in memory and requires no host access.
     (_ false)))
 ```
 
+## Read several documents
+
+Use `config/documents` to read a [stream of configuration documents](https://yaml.org/spec/1.2.2/#92-streams) from one text value.
+Each call to `iter/next` returns the next parsed value, the first error or `None`.
+After an error the iterator stays exhausted.
+Error positions count from the start of the input.
+
+```dx
+(import config)
+(import std/iter)
+(import std/option)
+
+(test "read two documents before a duplicate key in the third"
+  (let docs (config/documents "true\n---\n42\n...\nx: 1\nx: 2")
+    (and
+      (match (iter/next docs) ((Some (Ok (Bool true))) true) (_ false))
+      (match (iter/next docs) ((Some (Ok (Number "42"))) true) (_ false))
+      (match (iter/next docs) ((Some (Err {line 6 column 1 kind (DuplicateKey "x")})) true) (_ false))
+      (option/is-none (iter/next docs)))))
+```
+
+Start a document with `---` or end the previous one with `...`.
+Put each marker at the start of its own line, optionally followed by whitespace and a comment.
+An indented marker in a block scalar is part of its text.
+An empty stream or one containing only comments and end markers has no documents.
+A start marker without content introduces a null document.
+
+The iterator keeps the source text and scans lines as it needs them.
+It can read the next start marker to find the end of the current document.
+An explicit end marker lets it return without reading the following line.
+Stop early to skip the rest or exhaust the iterator to check the entire stream.
+
 ## Write settings
 
 Pass a `std/json` value or a type that implements `json/Encode` to `config/write`.
@@ -85,7 +117,8 @@ You can delimit one document with `---` and `...` on their own lines.
   Add `-` to strip trailing breaks or `+` to keep them all.
   A digit from 1 through 9 specifies indentation relative to the parent.
 
-The reader rejects multiple documents, directives, tags, anchors, aliases and complex keys.
+`config/read` rejects multiple documents.
+Both readers reject directives, tags, anchors, aliases and complex keys.
 Plain and quoted scalars must fit on one line.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
 
