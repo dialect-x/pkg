@@ -1,0 +1,100 @@
+(import plan)
+(import std/array)
+(import std/equal)
+(import std/json)
+(import std/jsonrpc)
+(import std/option)
+(import std/text)
+
+(struct/private WireEntry [(content text/T) (priority text/T) (status text/T)] :derive [json/Encode json/Decode])
+(struct/private ListUpdate [(sessionUpdate text/T) (entries (array/T WireEntry))] :derive [json/Encode json/Decode])
+(struct/private Named [(sessionUpdate text/T) (plan json/T)] :derive [json/Encode json/Decode])
+(struct/private Items [(type text/T) (planId text/T) (entries (array/T WireEntry))] :derive [json/Encode json/Decode])
+(struct/private Doc [(type text/T) (planId text/T) (content text/T)] :derive [json/Encode json/Decode])
+(struct/private WithPath [(type text/T) (planId text/T) (content text/T) (path json/T)] :derive [json/Encode])
+(struct/private Removal [(sessionUpdate text/T) (planId text/T)] :derive [json/Encode json/Decode])
+(struct/private Unknown [(sessionUpdate text/T) (entries json/T) (_meta json/T)] :derive [json/Encode])
+
+(fn/private payload [(req jsonrpc/Request)] json/T
+  (match (get req params)
+    ((Some (Named fields))
+      (let data (variant json/T Object fields)
+        (match (json/field data "sessionId")
+          ((Some (String "session-17"))
+            (match (json/field data "update") ((Some update) update) (_ (variant _ Null))))
+          (_ (variant _ Null)))))
+    (_ (variant _ Null))))
+
+(fn/private same [(change plan/Change)] bool/T
+  (match (json/write change)
+    ((Ok bytes)
+      (match ((json/read-as plan/Change) bytes)
+        ((Ok decoded) (equal/same decoded change))
+        (_ false)))
+    (_ false)))
+
+(fn/private named [(value json/T)] json/T (json/of (new Named "plan_update" value)))
+
+(fn/private rejected [(value json/T)] bool/T
+  (match ((json/decode plan/Change) value) ((Err _) true) (_ false)))
+
+(test "a session checklist preserves order, repeated text and opaque entry strings"
+  (let value (variant plan/Change Checklist (array/literal _
+    (new plan/Entry "Read" "high" "completed") (new plan/Entry "Read" "future" "waiting")))
+    (and (same value)
+      (match ((json/decode ListUpdate) (json/of value))
+        ((Ok {sessionUpdate "plan" entries (:array {priority "high"} {priority "future" status "waiting"})}) true)
+        (_ false)))))
+
+(test "an empty checklist replaces the previous entries and ignores metadata"
+  (let extra (new Unknown "plan" (json/of (array/literal WireEntry)) (variant _ Null))
+    (match ((json/decode plan/Change) (json/of extra))
+      ((Ok (Checklist (:array))) true)
+      (_ false))))
+
+(test "identified items put the type and ID inside plan"
+  (let value (variant plan/Change Items "p" (array/literal _ (new plan/Entry "Review" "low" "in_progress")))
+    (and (same value) (same (variant _ Items "p" (array/literal _)))
+      (match ((json/decode Named) (json/of value))
+        ((Ok {sessionUpdate "plan_update" plan p})
+          (match ((json/decode Items) p)
+            ((Ok {type "items" planId "p" entries (:array {content "Review" priority "low" status "in_progress"})}) true)
+            (_ false)))
+        (_ false)))))
+
+(test "changing the type of a named plan keeps its ID"
+  (let doc (new Doc "markdown" "p" "# Review")
+    (and
+      (match ((json/decode plan/Change) (named (json/of (new Items "items" "p" (array/literal _)))))
+        ((Ok (Items "p" (:array))) true) (_ false))
+      (match ((json/decode plan/Change) (named (json/of doc)))
+        ((Ok (Markdown "p" "# Review" (None))) true) (_ false)))))
+
+(test "an absent path is omitted and an explicit null decodes the same way"
+  (let value (variant plan/Change Markdown "notes" "# Notes\n\n手順" (variant _ None))
+    (and
+      (same value) (same (variant _ Markdown "notes" "body" (variant _ Some "/tmp/plan.md")))
+      (match ((json/decode Named) (json/of value))
+        ((Ok {sessionUpdate "plan_update" plan p}) (option/is-none (json/field p "path")))
+        (_ false))
+      (match ((json/decode plan/Change) (named (json/of (new WithPath "markdown" "notes" "" (variant _ Null)))))
+        ((Ok (Markdown "notes" "" (None))) true) (_ false)))))
+
+(test "a removal uses a top-level ID in a session notification"
+  (let req (plan/notify "session-17" (variant _ Remove "p-1"))
+    (and (jsonrpc/is-notification req) (text/= (get req method) "session/update")
+      (same (variant _ Remove "p-1"))
+      (match ((json/decode Removal) (payload req))
+        ((Ok {sessionUpdate "plan_removed" planId "p-1"}) true)
+        (_ false)))))
+
+(test "a malformed plan cannot clear or replace a checklist"
+  (and
+    (rejected (json/of (new Removal "plan" "p")))
+    (rejected (json/of (new ListUpdate "plan_removed" (array/literal _))))
+    (rejected (json/of (new Removal "future" "p")))
+    (rejected (named (json/of (new Doc "future" "p" ""))))
+    (rejected (named (json/of (new Doc "items" "p" ""))))
+    (rejected (named (json/of (new Items "markdown" "p" (array/literal _)))))
+    (rejected (named (json/of (new WithPath "markdown" "p" "" (json/of 2)))))
+    (rejected (json/of (new Unknown "plan" (json/of (array/literal _ "x")) (variant _ Null))))))
