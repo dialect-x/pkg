@@ -76,6 +76,11 @@ static buf_payload buf_echo(wit_call *call, buf_payload input) {
   return input;
 }
 
+static buf_list_char buf_characters(wit_call *call, buf_list_u32 codes) {
+  (void)call;
+  return (buf_list_char){codes.data, codes.size};
+}
+
 static bool buf_check(wit_call *call, wit_bytes bytes) {
   (void)call;
   return bytes.size != 0;

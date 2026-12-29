@@ -82,6 +82,7 @@
     ((String name)
       (let c (match name
         ("string" "wit_string")
+        ("char" "uint32_t")
         ("bool" "bool")
         ("s8" "int8_t") ("u8" "uint8_t")
         ("s16" "int16_t") ("u16" "uint16_t")

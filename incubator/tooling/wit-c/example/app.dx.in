@@ -60,6 +60,15 @@
       (t/drop--snapshot copy)
       (and ok (match part ((Ok b) (equal/same b (byte-array/literal 255 0 255))) (_ false))))))
 
+(fn/private characters [] bool/T
+  (let codes (array/literal i32/T 0 55295 57344 65535 65536 1114111)
+    (and
+      (equal/same codes (host/buffer--characters codes))
+      (match (host/buffer--echo (variant _ case-letters
+        (array/literal _ (variant _ None) (variant _ Some 0) (variant _ Some 127819))))
+        ((case-letters (:array (None) (Some 0) (Some 127819))) true)
+        (_ false)))))
+
 (fn/private values [] bool/T
   (and
     (match (host/buffer--echo (variant _ case-text "hi\u0000🍋"))
@@ -95,8 +104,10 @@
   (match (host/environment--get-arguments)
     ((:array "demo" "" "two words") (if (profile) (variant _ Ok ()) (raise ())))
     ((:array _ "round trip")
-      (if (and (features) (snapshots) (ranges) (values))
+      (if (and (features) (snapshots) (ranges) (values) (characters))
         (do (host/buffer--copy (byte-array/create 0)) (variant _ Ok ()))
         (raise ())))
+    ((:array _ "surrogate") (do (host/buffer--characters (array/literal _ 65 55296 66)) (raise ())))
+    ((:array _ "too large") (do (host/buffer--characters (array/literal _ 1114112)) (raise ())))
     ((:array _ "trap") (do (host/buffer--copy (byte-array/create 0)) (trap)))
     (_ (raise ()))))

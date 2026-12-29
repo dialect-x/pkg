@@ -41,6 +41,17 @@
           (! (text/contains h "static bool exports_demo_sample_api_put"))))
       (_ false))))
 
+(test "direct character bindings keep Unicode conversion distinct from u32"
+  (let input (document "" ""
+    "'first':{'kind':'freestanding','params':[{'name':'letter','type':'char'}],'result':'char'}")
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "api")
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&api_first, uint32_t (*)(uint32_t): 1,")
+          (text/contains h "uint32_t a0 = wit_read_char(c, &args[0]);")
+          (text/contains h "return wit_write_char(c, out);")))
+      (_ false))))
+
 (test "direct bindings leave ownership and error handling to providers"
   (array/all (array/literal _
     (document "" "" (read-call "'string'"))
@@ -463,7 +474,7 @@
   (and
     (rejected (document "" "" (read-call "42")) "Unknown WIT index 42")
     (rejected (document "" "" "'later':{'kind':'async-freestanding','params':[]}") "Unsupported WIT function")
-    (rejected (document "" "" (read-call "'char'")) "Unsupported WIT type char")))
+    (rejected (document "" "" (read-call "'u128'")) "Unsupported WIT type u128")))
 
 (test "C symbols require supported prefixes and WIT names"
   (let input (document "" "" (read-call "'bool'"))

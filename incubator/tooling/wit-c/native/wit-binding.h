@@ -88,6 +88,15 @@ const wit_val *wit_payload(wit_call *, const wit_val *, bool);
 // Checks the order and names of the fields in a WIT record.
 bool wit_fields(wit_call *, const wit_val *, const char *const *, size_t);
 
+// Holds an optional Unicode scalar value.
+typedef struct { bool present; uint32_t value; } wit_option_char;
+
+// Reads a Unicode scalar value from a WIT character.
+uint32_t wit_read_char(wit_call *, const wit_val *);
+
+// Rejects surrogates and values above U+10FFFF before returning a character to Wasmtime.
+wit_val wit_write_char(wit_call *, uint32_t);
+
 // Declares conversions for scalars, borrowed strings and byte slices with their optional types.
 #define WIT_CONVERSIONS(name, type) \
   typedef struct { bool present; type value; } wit_option_##name; \
