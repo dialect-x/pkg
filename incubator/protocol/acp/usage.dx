@@ -2,7 +2,6 @@
 ; Encodes ACP v1 session usage without a display policy.
 
 (import turn)
-(import std/array)
 (import std/decimal)
 (import std/json)
 (import std/jsonrpc)
@@ -19,9 +18,7 @@
   (let n (get value bits)
     (if (i64/< n (i64/from-i32 0))
       (let ten (i64/from-i32 10)
-        (variant json/T Number (text/join (array/literal _
-          (text/of-i64 (i64/div-unsigned n ten))
-          (text/of-i64 (i64/rem-unsigned n ten))) "")))
+        (variant json/T Number (text/format (i64/div-unsigned n ten) (i64/rem-unsigned n ten))))
       (json/of n))))
 
 (fn/private number [(value json/T)] (result/T text/T json/DecodeError)

@@ -123,7 +123,8 @@ Clients decide which names to show and how to handle user input.
 Use `usage` for the [ACP v1 usage update](https://agentclientprotocol.com/protocol/v1/schema).
 The agent sends a complete snapshot for a session.
 The client routes by session ID and passes the inner `update` object to `usage/Snapshot`.
-Replace the previous values on each update. The token count describes the current context and the cost is cumulative.
+Replace the previous values on each update.
+The token count describes the current context and the cost is cumulative.
 
 ```dx
 (import usage)

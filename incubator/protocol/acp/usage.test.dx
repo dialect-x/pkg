@@ -131,6 +131,14 @@
               (_ false)))
           (_ false))))))
 
+(test "integral exponents preserve the unsigned limit and reject its successor"
+  (and
+    (match ((json/read-as usage/Count) "184467440737095516150e-1")
+      ((Ok n) (match (json/write n) ((Ok "18446744073709551615") true) (_ false)))
+      (_ false))
+    (match ((json/read-as usage/Count) "184467440737095516160e-1") ((Err _) true) (_ false))
+    (match ((json/read-as usage/Count) "-0.0e15") ((Ok {bits n}) (i64/= n (i64/from-i32 0))) (_ false))))
+
 (test "a malformed amount cannot be written"
   (match (json/write (new usage/Cost (new usage/Amount "12e") "USD"))
     ((Err _) true)
