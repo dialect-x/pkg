@@ -86,6 +86,19 @@
       "  if ((size_t)v < " n ") return wit_enum(wcb_names_" name "[v]);\n"
       "  return wit_invalid(c, \"Invalid " name "\");\n}\n")))
 
+(fn/private flags [(name text/T) (parts (array/T def/Part))] text/T
+  (let/* [
+    (n (array/length parts))
+    (bits (array/map-indexed parts (lambda [i part]
+      (text/format "static const " name " " name "_" (def/ident (get part name)) " = UINT32_C(1) << " i ";\n"))))]
+    (text/format "typedef uint32_t " name ";\n"
+      (text/join bits "")
+      (names name parts)
+      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
+      "  return wit_read_flags(c, v, wcb_names_" name ", " n ");\n}\n"
+      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
+      "  return wit_write_flags(c, v, wcb_names_" name ", " n ");\n}\n")))
+
 (fn/private variant-type [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
   (let/* [
     (n (array/length parts))
@@ -130,6 +143,7 @@
           ((Scalar "u8" _) (text/format "typedef wit_bytes " t ";\n"))
           (_ (sequence p t (get (array/get parts 0) item)))))
       ("enum" (enumeration t parts))
+      ("flags" (flags t parts))
       ("variant" (variant-type p t parts))
       (_ (trap)))))
 

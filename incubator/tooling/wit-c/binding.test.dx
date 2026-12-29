@@ -36,6 +36,40 @@
           (result/is-err (binding/header source "demo:sample/absent@1.0.0" "demo"))))
       (_ false))))
 
+(fn/private flags [(n i32/T)] json/T
+  (let items (array/init n (lambda [i] (text/format "{'name':'bit" i "'}")))
+    (document
+      (text/format "{'name':'access','kind':{'flags':{'flags':[" (text/join items ",") "]}}}")
+      "'access':0"
+      "'copy':{'kind':'freestanding','params':[{'name':'mask','type':0}],'result':0}")))
+
+(test "flag constants preserve all 32 bit positions in declaration order"
+  (match (header (flags 32))
+    ((Ok h)
+      (and
+        (text/contains h "typedef uint32_t demo_access;")
+        (text/contains h "demo_access_bit0 = UINT32_C(1) << 0;")
+        (text/contains h "demo_access_bit31 = UINT32_C(1) << 31;")
+        (text/contains h "demo_access demo_copy(wit_call *c, demo_access arg_mask)")
+        (text/contains h "wit_read_flags(c, v, wcb_names_demo_access, 32)")
+        (text/contains h "wit_write_flags(c, v, wcb_names_demo_access, 32)")))
+    (_ false)))
+
+(test "invalid flag widths and names fail before generating C"
+  (and
+    (rejected (flags 0) "Empty definition flags")
+    (rejected (flags 33) "At most 32 WIT flags")
+    (rejected
+      (document "{'name':'usage','kind':{'flags':{'flags':[{'name':'x','type':'u8'}]}}}" "'usage':0" (read-call "0"))
+      "Unexpected WIT flag payload")
+    (rejected
+      (document "{'name':'usage','kind':{'flags':{'flags':[{'name':'x'},{'name':'x'}]}}}"
+        "'usage':0" (read-call "0"))
+      "Duplicate C name x")
+    (rejected
+      (document "{'name':'read','kind':{'flags':{'flags':[{'name':'all'}]}}}" "'read':0" (read-call "0"))
+      "Duplicate C name read_all")))
+
 (test "a void return differs from a result with two empty arms"
   (let/* [
     (ping "'ping':{'kind':'freestanding','params':[]},")

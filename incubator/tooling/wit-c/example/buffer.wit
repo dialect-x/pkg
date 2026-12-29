@@ -2,6 +2,12 @@ package demo:buffer@1.0.0;
 
 /// Borrows inputs for one call and owns persistent copies.
 interface buffer {
+  /// Names independent operations a caller can request.
+  flags feature { byte-ranges, compression, labels }
+
+  /// Returns the requested operations supported by this provider.
+  available: func(requested: feature) -> feature;
+
   /// Describes a byte range.
   record span {
     start: u32,

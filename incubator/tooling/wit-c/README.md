@@ -18,6 +18,7 @@ bash incubator/tooling/wit-c/tools/test-host.sh
 
 The [example](example/buffer.wit) lets a [dX command](example/app.dx.in) read a native snapshot after changing its original byte array.
 The [provider](example/provider.c) copies the input once and frees it when the guest drops the resource.
+The guest also asks which buffer operations the provider supports using a set of named flags.
 The script checks 26 drops on success and another drop during teardown after a trap.
 With AddressSanitizer and UndefinedBehaviorSanitizer installed, repeat the last command with `--sanitize`.
 
@@ -57,6 +58,20 @@ Return `(wit_option_u8){true, byte}` for a present byte or `(wit_option_u8){0}` 
 For a WIT `result`, return true for success or false for failure and fill the corresponding output pointer.
 An empty arm omits its pointer.
 The compiler checks the C implementation against the header.
+
+For a WIT `flags` type, combine the generated constants with bitwise operators.
+For example, this callback selects supported features from the caller’s request.
+
+```c
+static buf_feature buf_available(wit_call *call, buf_feature requested) {
+  (void)call;
+  return requested & (buf_feature_byte_ranges | buf_feature_labels);
+}
+```
+
+The first declared flag occupies bit zero.
+The C provider and dX guest support 1 to 32 flags per set, including an empty selection.
+The host maps names to bits in declaration order and rejects undeclared result bits.
 
 The [environment interface](example/cli.wit) has three functions.
 The generator translates their WIT return types into these C declarations.
@@ -132,6 +147,7 @@ The generator rejects collisions after converting hyphens to underscores.
 | Boolean, integer or floating-point value | `bool`, a fixed-width integer, `float` or `double`. |
 | `string` or `list<u8>` | `wit_string` or `wit_bytes`. |
 | Enum | Prefixed C enum with a constant per case. |
+| Flags | Named `uint32_t` mask with a constant per flag. |
 | List | Struct with a typed `const` pointer named `data` and an element count named `size`. |
 | Tuple | Struct with positional fields `f_0`, `f_1` and so on. |
 | Record | Struct with an `f_` prefix on each field. |
@@ -140,7 +156,7 @@ The generator rejects collisions after converting hyphens to underscores.
 | Optional scalar, string or byte output | Struct containing `present` and `value`. |
 | Top-level result | Boolean status and output pointers for the nonempty arms. |
 
-Lists, nonempty tuples, records and variants can contain scalars, strings, local enums and other such aggregates.
+Lists, nonempty tuples, records and variants can contain scalars, strings, local enums, flags and other such aggregates.
 A named list or tuple keeps its declared name.
 Anonymous types take their name from their elements, as in `env_list_string`.
 The generator emits each type after its dependencies and rejects conflicting names.

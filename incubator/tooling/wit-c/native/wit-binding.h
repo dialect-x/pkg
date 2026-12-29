@@ -70,6 +70,12 @@ wit_val wit_record(const char *const *, wit_val *, size_t);
 // Finds a declared enum or variant case by its exact WIT name.
 size_t wit_case(wit_call *, const wit_val *, bool, const char *const *, size_t);
 
+// Converts an unordered set of WIT flag names to declaration-order bits.
+uint32_t wit_read_flags(wit_call *, const wit_val *, const char *const *, size_t);
+
+// Constructs a WIT flag set and rejects bits outside its declaration.
+wit_val wit_write_flags(wit_call *, uint32_t, const char *const *, size_t);
+
 // Checks whether a variant has the expected payload.
 const wit_val *wit_payload(wit_call *, const wit_val *, bool);
 
