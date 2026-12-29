@@ -6,8 +6,7 @@ The program owns the model and decides what each action means.
 
 ## Run a first app
 
-Use the current [dX release](https://github.com/dialect-x/dx), Git, Bash, GNU coreutils, tar and Python 3.
-This version was tested with dX v0.18.0 on Linux.
+Use [the collection toolchain](../../../README.md#find-a-package), Git, Bash, GNU coreutils, tar and Python 3.
 Use a browser with WebAssembly GC support.
 The desktop launcher needs GJS with WebAssembly GC support and GTK 4.
 

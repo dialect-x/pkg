@@ -200,7 +200,7 @@ The limit of 64 nested collections counts block and inline collections together.
 
 ## Try it
 
-Run these checks from the collection root with dX v0.22.0.
+Run these checks from the collection root with [the collection toolchain](../../../README.md#find-a-package).
 
 ```sh
 dx test --workspace . incubator/format/yaml

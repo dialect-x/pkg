@@ -40,7 +40,7 @@ Decimal fractions can lose precision.
 
 ## Try it
 
-Run the tests and the example from the repository root with dX v0.20.0.
+Run the tests and the example from the repository root with [the collection toolchain](../../../README.md#find-a-package).
 
 ```sh
 dx test incubator/tooling/measurements

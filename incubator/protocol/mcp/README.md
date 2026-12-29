@@ -248,7 +248,7 @@ Bound the input and validate application-specific fields at the transport bounda
 
 ## Try it
 
-With dX v0.17.0, run the tests and examples from the repository root.
+With [the collection toolchain](../../../README.md#find-a-package), run the tests and examples from the repository root.
 
 ```sh
 dx test incubator/protocol/mcp

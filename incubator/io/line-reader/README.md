@@ -89,7 +89,7 @@ For bounded I/O callbacks that supply or receive raw byte chunks, see [Stream](.
 
 ## Try it
 
-Run the tests and examples from the collection root with dX v0.17.0.
+Run the tests and examples from the collection root with [the collection toolchain](../../../README.md#find-a-package).
 
 ```sh
 dx test incubator/io/line-reader

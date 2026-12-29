@@ -6,7 +6,7 @@ It works in a command-line program without a window or an event loop.
 
 ## Try it
 
-With dX v0.15.0, v0.16.0 or v0.17.0, run `dx test graph.test.dx README.md` in this directory.
+With [the collection toolchain](../../../README.md#find-a-package), run `dx test graph.test.dx README.md` in this directory.
 The [tests](graph.test.dx) also cover shared inputs, changing branches and closing observers.
 
 A warehouse reports how many items are available.

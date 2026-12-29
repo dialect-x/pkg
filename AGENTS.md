@@ -15,6 +15,7 @@ Check that the package works from an unrelated project with a different import p
 
 Use lowercase file names with hyphens between words and singular nouns for modules.
 Indent dX by two spaces.
+Keep plain declarations private and use explicit source exports such as `export/fn` and `export/type` for public names.
 Document every exported form with a single `;` and a third-person summary.
 Write one sentence per line of prose and separate paragraphs with a blank line.
 Never overwrite unknown local files.
@@ -22,7 +23,7 @@ Never overwrite unknown local files.
 ## Verification
 
 Run the affected package first.
-With the current dX release on `PATH`, run these checks from the repository root before integrating.
+With the [collection toolchain](README.md#find-a-package) on `PATH`, run these checks from the repository root before integrating.
 
 ```sh
 dx fmt --check .
@@ -33,7 +34,7 @@ dx test --workspace . --markdown stable incubator
 Record the tested dX release in [the package guide](README.md#find-a-package).
 For changes to GUI templates or launchers, run `bash stable/ui/gui/tools/test-app.sh`.
 It checks a failed install, a retry and a build with the source collection removed.
-Use `dx deps --registry .` with dX v0.16.0 or later to see the paths a consumer can pin.
+Use `dx deps --registry .` to see the paths a consumer can pin.
 Keep new packages outside other library roots because discovery stops at the first declaration.
 Use `dx deps --workspace . --json DIR` to inspect one library.
 Run `dx fetch` in a separate consumer with a full Git pin, then `dx fetch --locked` in a fresh copy with its lock.

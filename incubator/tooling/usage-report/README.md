@@ -7,7 +7,7 @@ Its cost is cumulative, so adding its updates would count earlier usage again.
 
 ## Run the report
 
-From the package collection root with [dX v0.21.0](https://github.com/dialect-x/dx/releases/tag/v0.21.0) or later, try this sample.
+From the package collection root with [the collection toolchain](../../../README.md#find-a-package), try this sample.
 
 ```sh
 dx run --workspace . incubator/tooling/usage-report/main.dx --latest <<'JSON'

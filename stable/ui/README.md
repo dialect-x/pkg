@@ -25,7 +25,7 @@ A scene can produce [frame](../graphics/frame) rectangles for the SVG writer.
 Both libraries agree on the type because their manifests refer to the same directory in one commit.
 
 Clone [the package collection](https://github.com/dialect-x/pkg) as `pkg`.
-From the parent directory, use the following commands with the current dX release.
+From the parent directory, use the following commands with [the collection toolchain](../../README.md#find-a-package).
 
 ```sh
 mkdir print

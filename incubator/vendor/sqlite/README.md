@@ -14,7 +14,7 @@ For a core Wasm application with an existing host connection, see [the embedded 
 
 ## Run a file-backed command
 
-Use dX v0.24.0, wasm-tools 1.264.0, a C11 compiler, SQLite 3.37 or later with development headers and the Wasmtime 48 C API with WASI and component support.
+Use [the collection toolchain](../../../README.md#find-a-package), wasm-tools 1.264.0, a C11 compiler, SQLite 3.37 or later with development headers and the Wasmtime 48 C API with WASI and component support.
 From the collection root, run the following in a shell with Bash.
 The host opens files with your process permissions, including files accessed through SQL.
 Run only trusted components and SQL.

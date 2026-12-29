@@ -53,7 +53,7 @@ For heading fragments, links and a subtree including child sections, see [Docume
 
 ## Try it
 
-With dX v0.17.0, run the tests and the example from the repository root.
+With [the collection toolchain](../../../README.md#find-a-package), run the tests and the example from the repository root.
 
 ```sh
 dx test incubator/tooling/markdown

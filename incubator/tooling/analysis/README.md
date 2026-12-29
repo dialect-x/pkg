@@ -2,7 +2,7 @@
 
 The analysis library reads [binding snapshots](https://github.com/dialect-x/dx/blob/v0.16.0/.claude/skills/dx/references/commands/analysis.md#binding-snapshots) and [call snapshots](https://github.com/dialect-x/dx/blob/v0.16.0/.claude/skills/dx/references/commands/analysis.md#call-snapshots) from the self-hosted dX compiler.
 The readers have no compiler imports or host dependencies.
-Use [dX v0.16.0](https://github.com/dialect-x/dx/releases/tag/v0.16.0) or later for this package.
+Use [the collection toolchain](../../../README.md#find-a-package) for this package.
 The call reader uses `vector/try-for-each` and array operations introduced in that release.
 
 ## Finding unread names
