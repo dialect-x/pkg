@@ -143,15 +143,11 @@ wit_val wit_own(wit_call *call, size_t index, void *value) {
   const callback *cb = &call->owner->entries[index];
   const wit_resource *type = resource_type(cb);
   wit_host *host = cb->owner->host;
-  if (!value) {
-    wit_fail(call, "Missing WIT resource");
-    return wit_unit();
-  }
+  if (!value) return wit_invalid(call, "Missing WIT resource");
   uint32_t rep = wit_valid(call) ? reserve(host) : 0;
   if (!rep) {
     type->drop(value);
-    wit_fail(call, "Cannot reserve WIT resource");
-    return wit_unit();
+    return wit_invalid(call, "Cannot reserve WIT resource");
   }
   host->slots[rep - 1] = (slot){value, type, 0};
   wasmtime_component_resource_host_t *resource =
@@ -161,7 +157,7 @@ wit_val wit_own(wit_call *call, size_t index, void *value) {
   wasmtime_component_resource_host_delete(resource);
   if (!call->error) return out;
   release(host, rep);
-  return wit_unit();
+  return wit_invalid(call, "Cannot transfer WIT resource");
 }
 
 void *wit_borrow(wit_call *call, const wit_val *arg, size_t index) {
@@ -339,8 +335,12 @@ void *wit_list_storage(wit_call *call, const wit_val *v, size_t width) {
 }
 
 wit_val wit_list(wit_call *call, const void *data, size_t n) {
+  return wit_owned_list(call, data, wit_valid(call) ? n : 0);
+}
+
+wit_val wit_owned_list(wit_call *call, const void *data, size_t n) {
   wit_val out = {.kind = WASMTIME_COMPONENT_LIST};
-  if (!wit_valid(call) || (n && !data) || n > UINT32_MAX || n > PTRDIFF_MAX / sizeof(wit_val)) {
+  if ((n && !data) || n > UINT32_MAX || n > PTRDIFF_MAX / sizeof(wit_val)) {
     wit_fail(call, "Invalid WIT list");
     n = 0;
   }

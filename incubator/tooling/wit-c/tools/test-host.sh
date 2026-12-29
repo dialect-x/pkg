@@ -61,6 +61,11 @@ build_host "$root/tools/owner.c" -o owner
 build_host "$root/example/provider.c" "$root/example/environment.c" "$root/native/wit-command.c" -o example
 
 ./example --isolated test.wasm
+./example test.wasm copies > batch
+grep -Fx 'Released 5 buffer and 0 archive snapshots' batch
+if ./example --fail-batch test.wasm copies > failed 2> failed.err; then exit 1; else test "$?" = 1; fi
+grep -Fq 'Failed batch' failed.err
+cmp batch failed
 ./example test.wasm 'round trip' > success
 grep -Fx 'Released 26 buffer and 1 archive snapshots' success
 if ./example test.wasm unexpected; then exit 1; else test "$?" = 1; fi

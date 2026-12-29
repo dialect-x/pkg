@@ -5,7 +5,7 @@ The host registers only the requested WIT interfaces alongside WASI.
 Native providers run with the process's permissions.
 Use trusted components and inputs.
 
-Use dX v0.23.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Use dX v0.24.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
 For SQLite, install development headers and a library at version 3.37 or later.
 The examples run on Apple Silicon macOS, Linux ARM64 and Linux amd64.
 
@@ -49,6 +49,23 @@ It was tested with wit-bindgen 0.64.1 and Zig 0.17.1.
 The [script](test-c-guest.sh) runs `wit-bindgen c`, builds a core Wasm reactor and uses `wasm-tools component new` to produce the command.
 The same native host accepts both guests.
 Pass `--sanitize` to either test to check the host with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+## Supply WASI streams from C
+
+The [capture example](example/capture.c) runs the same mapped-file command with arguments, stdout and stderr supplied by C.
+The [test](test-streams.sh) generates five WASI headers from the imports retained in the compiled command.
+The CLI interfaces return streams owned by `wasi:io/streams`.
+A failed write can return a `wasi:io/error` resource inside the `last-operation-failed` case of `stream-error`.
+Register each declaring interface before the providers using it.
+
+```sh
+bash tools/test-streams.sh
+bash tools/test-streams.sh --sanitize
+```
+
+The test checks the byte count on stdout, a usage message on stderr, a closed stream and a failed write.
+It verifies each resource is released once and treats a runtime trap as a test failure.
+The example implements only the operations the command imports.
 
 ## Use the same C function on the host and in Wasm
 

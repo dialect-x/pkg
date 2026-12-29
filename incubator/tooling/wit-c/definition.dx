@@ -8,8 +8,18 @@
 (import std/text)
 (import std/vector)
 
+; Records which side of a native call can carry the handles in a value.
+(enum Use (Both) (Input) (Output))
+
 ; Describes a supported argument or return value.
-(enum Type (Unit) (Scalar text/T text/T) (Named text/T) (Resource text/T i32/T))
+(enum Type (Unit) (Scalar text/T text/T) (Named text/T Use) (Resource text/T i32/T Use))
+
+; Checks whether a resolved type can be passed in the requested direction.
+(fn supports [(item Type) (input bool/T)] bool/T
+  (match item
+    ((:or (Named _ (Input)) (Resource _ _ (Input))) input)
+    ((:or (Named _ (Output)) (Resource _ _ (Output))) (! input))
+    (_ true)))
 
 ; Names a field, case or parameter with its resolved type.
 (struct Part [(name text/T) (item Type)])
@@ -126,6 +136,24 @@
         (variant _ Ok (text/format (try/result (name-field iface)) "-" name)))
       (_ (raise "Inconsistent WIT type owner")))))
 
+(fn/private handle [(index Index) (obj json/T)] (result/T Type text/T)
+  (match obj
+    ((Object (:array {key (:as (:or "borrow" "own") tag) value raw}))
+      (let/* [
+        (mode (if (text/= tag "borrow") (variant Use Input) (variant Use Output)))
+        (target (try/result (number raw)))
+        (owner (get index owner))
+        (name (if (= owner -1)
+          (try/result (result/of-option (map/get (get index local) target) "Expected a local WIT resource"))
+          (let source (try/result (at (get index types) target))
+            (match (number (field (field source "owner") "interface"))
+              ((Ok id) :when (= id owner) (try/result (foreign-name index owner target source)))
+              (_ (raise "Inconsistent WIT type owner"))))))]
+        (match (try/result (definition index target (variant _ Some name)))
+          ((Resource base slot (Both)) (variant _ Ok (variant _ Resource base slot mode)))
+          (_ (raise "Expected a local WIT resource")))))
+    (_ (raise "Expected borrow or own resource"))))
+
 (fn/private value [(index Index) (v json/T) (alias bool/T :default false)] (result/T Type text/T)
   (match v
     ((Number _)
@@ -142,6 +170,7 @@
         (name (if (or anonymous (= owner -1)) local
           (variant _ Some (try/result (foreign-name index owner key obj)))))]
         (match (field obj "kind")
+          ((Object (:array {key "handle" value h})) :when anonymous (handle index h))
           ((Object (:array {key "list" value (String "u8")}))
             (variant _ Ok (variant _ Scalar "bytes" "wit_bytes")))
           (_
@@ -149,7 +178,7 @@
               (scope (if (= owner (get index owner)) index (with index {owner owner})))
               (t (try/result (definition scope key name)))]
               (match t
-                ((Resource _ _) :when (! alias) (raise "Expected a WIT handle"))
+                ((Resource _ _ (Both)) :when (! alias) (raise "Expected a WIT handle"))
                 (_ (variant _ Ok t))))))))
     (_ (scalar v))))
 
@@ -172,7 +201,9 @@
 (fn/private type-stem [(p Part)] text/T
   (match (get p item)
     ((Scalar name _) name)
-    ((Named name) name)
+    ((Named name _) name)
+    ((Resource name _ (Input)) (text/format "borrow_" name))
+    ((Resource name _ (Output)) (text/format "own_" name))
     (_ (trap))))
 
 (fn/private aggregate [(index Index) (key i32/T) (tag text/T) (body json/T) (local (option/T text/T))]
@@ -210,6 +241,15 @@
         (_ (raise "Missing WIT package name"))))]
       (variant _ Ok (variant _ Some (new Origin id (try/result (name-field obj))))))))
 
+; A borrow can only enter the host and an owned pointer can only leave it.
+(fn/private use-of [(parts (array/T Part))] (result/T Use text/T)
+  (let/* [
+    (input (array/all parts (lambda [p] (supports (get p item) true))))
+    (output (array/all parts (lambda [p] (supports (get p item) false))))]
+    (if input (variant _ Ok (if output (variant _ Both) (variant _ Input)))
+      (if output (variant _ Ok (variant _ Output))
+        (raise "Cannot mix borrowed and owned WIT handles")))))
+
 ; Adds each type after its dependencies and detects cycles during traversal.
 (fn/private definition [(index Index) (key i32/T) (local (option/T text/T))] (result/T Type text/T)
   (match (array/get (get index states) key)
@@ -223,19 +263,19 @@
           ((String "resource")
             (new Definition key (try/result (result/of-option local "Expected a named WIT resource"))
               "resource" (array/literal _) (try/result (resource-origin index obj))))
-          ((Object (:array {key "type" value body}))
+          ((Object (:array {key (:as (:or "type" "handle") kind) value body}))
             (let/* [
               (name (try/result (result/of-option local "Expected a named WIT alias")))
-              (target (try/result (value index body true)))]
+              (target (try/result (if (text/= kind "handle") (handle index body) (value index body true))))]
               (new Definition key name "type" (array/literal _ (new Part "target" target)) (variant _ None))))
           ((Object (:array {key tag value body})) (try/result (aggregate index key tag body local)))
           (_ (raise "Unsupported WIT type definition"))))
         (name (ident (get d name)))
         ; An alias keeps its own C spelling and shares the original resource slot.
         (t (match d
-          ({kind "resource"} (variant Type Resource name (vector/length (get index resources))))
-          ({kind "type" parts (:array {item (Resource _ i)})} (variant Type Resource name i))
-          (_ (variant Type Named name))))]
+          ({kind "resource"} (variant Type Resource name (vector/length (get index resources)) (variant _ Both)))
+          ({kind "type" parts (:array {item (Resource _ i (Both))})} (variant Type Resource name i (variant _ Both)))
+          (_ (variant Type Named name (try/result (use-of (get d parts)))))))]
         (do
           (array/set (get index states) key (variant _ Defined t))
           (vector/push (get index names) d)
@@ -245,21 +285,10 @@
 (fn/private resolve [(index Index) (v json/T) (input bool/T)] (result/T Type text/T)
   (match v
     ((Null) (if input (raise "Missing argument type") (variant _ Ok (variant _ Unit))))
-    ((Number _)
-      (let obj (try/result (at (get index types) (try/result (number v))))
-        (match (field obj "kind")
-          ((Object (:array {key "handle" value handle}))
-            (let/* [
-              (mode (if input "borrow" "own"))
-              (target (try/result (number (field handle mode))
-                :map-error (lambda [_] (text/format "Expected " mode " resource"))))
-              (name (try/result (result/of-option (map/get (get index local) target) "Expected a local WIT resource")))
-              (t (try/result (definition index target (variant _ Some name))))]
-              (match t
-                ((Resource _ _) (variant _ Ok t))
-                (_ (raise "Expected a local WIT resource")))))
-          (_ (value index v)))))
-    (_ (scalar v))))
+    (_
+      (let t (try/result (value index v))
+        (if (supports t input) (variant _ Ok t)
+          (raise (if input "Expected borrow resource" "Expected own resource")))))))
 
 (fn/private member-name [(kind text/T) (owner text/T) (name text/T)] (result/T text/T text/T)
   (let prefix (text/format "[" kind "]" owner ".")
@@ -284,12 +313,12 @@
         (match tag
           ("constructor"
             (match ok
-              ((Resource _ slot) :when (and (= slot i) (text/= name (text/format "[constructor]" owner)))
+              ((Resource _ slot (Output)) :when (and (= slot i) (text/= name (text/format "[constructor]" owner)))
                 (variant _ Ok (text/format "new_" (ident owner))))
               (_ (raise "Mismatched WIT constructor owner or result"))))
           ("method"
             (match (array/maybe-get params 0)
-              ((Some {name "self" item (Resource _ slot)})
+              ((Some {name "self" item (Resource _ slot (Input))})
                 (if (= slot i) (member-name tag owner name) (raise "Mismatched WIT method owner")))
               (_ (raise "Expected a borrowed receiver"))))
           (_ (member-name tag owner name)))))

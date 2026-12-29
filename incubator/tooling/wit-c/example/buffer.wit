@@ -55,6 +55,9 @@ interface buffer {
   /// Copies bytes into an independent snapshot.
   copy: func(bytes: list<u8>) -> image;
 
+  /// Copies a batch without consuming the originals.
+  copy-many: func(items: list<borrow<image>>) -> list<image>;
+
   /// Counts bytes without consuming the snapshot.
   size: func(value: borrow<image>) -> u64;
 

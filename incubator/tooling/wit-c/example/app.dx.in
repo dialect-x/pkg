@@ -32,6 +32,24 @@
       (array/for-each items t/drop--snapshot)
       (and ok (match (host/buffer--snapshot--counts) ({created 24 dropped 24} true) (_ false))))))
 
+(fn/private copies [] bool/T
+  (let/* [
+    (a (host/buffer--copy (byte-array/literal 42)))
+    (b (host/buffer--copy (byte-array/literal 17)))
+    (batch (host/buffer--copy-many (array/literal _ a b a)))
+    (_ (t/drop--snapshot a))
+    (_ (t/drop--snapshot b))
+    (ok (match batch
+      ((:array x y z)
+        (and
+          (match (host/buffer--snapshot--at x 0) ((Some 42) true) (_ false))
+          (match (host/buffer--snapshot--at y 0) ((Some 17) true) (_ false))
+          (match (host/buffer--snapshot--at z 0) ((Some 42) true) (_ false))))
+      (_ false)))]
+    (do
+      (array/for-each batch t/drop--snapshot)
+      (and ok (= (array/length (host/buffer--copy-many (array/literal _))) 0)))))
+
 (fn/private search [(copy t/resource--snapshot)] bool/T
   (and
     (match (host/buffer--snapshot--find copy 255 (variant _ None))
@@ -111,6 +129,7 @@
 (fn run--run [] (result/T unit/T unit/T)
   (match (host/environment--get-arguments)
     ((:array "demo" "" "two words") (if (profile) (variant _ Ok ()) (raise ())))
+    ((:array _ "copies") (if (copies) (variant _ Ok ()) (raise ())))
     ((:array _ "round trip")
       (if (and (features) (snapshots) (ranges) (values) (characters))
         (do (host/buffer--copy (byte-array/create 0)) (variant _ Ok ()))

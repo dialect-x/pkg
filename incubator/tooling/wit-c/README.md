@@ -7,7 +7,7 @@ The [runtime](native/wit.h) keeps those pointers on the host and runs the resour
 
 ## Run the example
 
-Use dX v0.23.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+Use dX v0.24.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
 Run these commands from the collection root.
 
 ```sh
@@ -21,6 +21,8 @@ The [provider](example/provider.c) saves a second snapshot through the archive i
 The guest drops the original and reads the saved copy using the buffer interface.
 The guest also asks which buffer operations the provider supports using a set of named flags.
 The script checks 26 buffer drops and one archive drop on success.
+The batch check borrows two snapshots, including one twice, and reads the three copies after dropping both originals.
+Injecting a failure after copying must still release all five snapshots.
 A separate case traps after the guest drops the original and leaves the saved copy for teardown.
 With AddressSanitizer and UndefinedBehaviorSanitizer installed, repeat the last command with `--sanitize`.
 
@@ -216,6 +218,8 @@ Register all providers with the same host so their resource types stay distinct.
 - A resource input borrows the provider's native pointer for the call.
   Returning an owned resource transfers one non-null native pointer to the host.
   Implement the generated drop function to release it.
+  Each owned element needs its own transfer, even in a list of copies of the same input.
+  After `wit_fail`, return a well-formed value so the binding can still release any owners in its active fields.
   If one resource depends on another, retain the underlying native object until the last dependent releases it.
   The guest can drop the owner first.
 - A returned WIT error is ordinary data.
@@ -322,7 +326,14 @@ A named option also keeps its declared name, as in the [buffer example](example/
 An omitted label can appear next to an empty string in the same list.
 Options of scalars, strings and byte slices use the shared C types, so `env_option_string` is a typedef of `wit_option_string`.
 
-Asynchronous calls and resources inside aggregates need a different binding or an extension to the generator.
+Resources can appear inside lists, options, tuples, records and variant payloads.
+For example, `copy-many: func(items: list<borrow<image>>) -> list<image>` takes a `buf_list_borrow_image` and returns a `buf_list_own_image`.
+Both contain a `buf_image *const *data` and an element count.
+Only the input borrows pointers.
+The [WASI stream example](../../../tools/README.md#supply-wasi-streams-from-c) transfers an error resource in one case of a variant.
+
+The generator rejects owned inputs, borrowed results and types that mix both directions.
+Asynchronous calls are unsupported.
 Use matching WIT sources on both sides.
 Changes to a native library's C signatures, memory ownership or error conventions still require a review of the provider.
 

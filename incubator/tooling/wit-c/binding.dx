@@ -10,14 +10,14 @@
   (match t
     ((Unit) "void")
     ((Scalar _ c) c)
-    ((Named name) (text/format p "_" name))
-    ((Resource name _) (text/format p "_" name " *"))))
+    ((Named name _) (text/format p "_" name))
+    ((Resource name _ _) (text/format p "_" name " *"))))
 
 (fn/private read [(p text/T) (t def/Type) (v text/T)] text/T
   (match t
     ((Scalar name _) (text/format "wit_read_" name "(c, " v ")"))
-    ((Named name) (text/format "wcb_read_" p "_" name "(c, " v ")"))
-    ((Resource _ i) (text/format "wit_borrow(c, " v ", " i ")"))
+    ((Named name _) (text/format "wcb_read_" p "_" name "(c, " v ")"))
+    ((Resource _ i _) (text/format "wit_borrow(c, " v ", " i ")"))
     (_ (trap))))
 
 (fn/private write [(p text/T) (t def/Type) (v text/T)] text/T
@@ -25,15 +25,27 @@
     ((Unit) "wit_unit()")
     ((Scalar "char" _) (text/format "wit_write_char(c, " v ")"))
     ((Scalar name _) (text/format "wit_write_" name "(" v ")"))
-    ((Named name) (text/format "wcb_write_" p "_" name "(c, " v ")"))
-    ((Resource _ i) (text/format "wit_own(c, " i ", " v ")"))))
+    ((Named name _) (text/format "wcb_write_" p "_" name "(c, " v ")"))
+    ((Resource _ i _) (text/format "wit_own(c, " i ", " v ")"))))
+
+; Keep all pointer stars beside the declarator, including a constructor's double pointer.
+(fn/private declaration [(p text/T) (t def/Type) (name text/T)] text/T
+  (text/format (native p t) (match t ((Resource _ _ _) "") (_ " ")) name))
 
 (fn/private field [(p text/T) (part def/Part)] text/T
-  (text/format (native p (get part item)) " f_" (def/ident (get part name)) ";"))
+  (text/format (declaration p (get part item) (text/format "f_" (def/ident (get part name)))) ";"))
 
 (fn/private names [(name text/T) (parts (array/T def/Part))] text/T
   (text/format "static const char *const wcb_names_" name "[] = {"
     (text/join (array/map parts (lambda [part] (text/format "\"" (get part name) "\""))) ", ") "};\n"))
+
+; Emits only the conversions that preserve the ownership of every nested handle.
+(fn/private conversions [(name text/T) (parts (array/T def/Part)) (reader text/T) (writer text/T)] text/T
+  (text/format
+    (if (array/all parts (lambda [part] (def/supports (get part item) true)))
+      (text/format "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n" reader "}\n") "")
+    (if (array/all parts (lambda [part] (def/supports (get part item) false)))
+      (text/format "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n" writer "}\n") "")))
 
 (fn/private product [(p text/T) (name text/T) (parts (array/T def/Part)) (tuple bool/T)] text/T
   (let/* [
@@ -48,41 +60,46 @@
     (build (if tuple "wit_tuple(" (text/format "wit_record(wcb_names_" name ", ")))]
     (text/format "typedef struct { " fields " } " name ";\n"
       (if tuple "" (names name parts))
-      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
-      "  if (!" check n ")) return (" name "){0};\n"
-      "  return (" name "){" (text/join reads ", ") "};\n}\n"
-      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
-      "  (void)c;\n  wit_val fields[] = {" (text/join writes ", ") "};\n"
-      "  return " build "fields, " n ");\n}\n")))
+      (conversions name parts
+        (text/format "  if (!" check n ")) return (" name "){0};\n"
+          "  return (" name "){" (text/join reads ", ") "};\n")
+        (text/format "  (void)c;\n  wit_val fields[] = {" (text/join writes ", ") "};\n"
+          "  return " build "fields, " n ");\n")))))
 
-(fn/private optional [(p text/T) (name text/T) (item def/Type)] text/T
-  (let t (match item
-    ((Scalar base _) (text/format "wit_option_" base))
-    (_ (text/format "struct { bool present; " (native p item) " value; }")))
+(fn/private optional [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
+  (let/* [
+    (item (get (array/get parts 0) item))
+    (t (match item
+      ((Scalar base _) (text/format "wit_option_" base))
+      (_ (text/format "struct { bool present; " (declaration p item "value") "; }"))))]
     (text/format "typedef " t " " name ";\n"
-      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
-      "  const wit_val *item = wit_option_value(c, v);\n"
-      "  if (!item) return (" name "){0};\n"
-      "  return (" name "){true, " (read p item "item") "};\n}\n"
-      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
-      "  (void)c;\n"
-      "  return wit_option(v.present ? " (write p item "v.value") " : wit_unit());\n}\n")))
+      (conversions name parts
+        (text/format "  const wit_val *item = wit_option_value(c, v);\n"
+          "  if (!item) return (" name "){0};\n"
+          "  return (" name "){true, " (read p item "item") "};\n")
+        (text/format "  (void)c;\n"
+          "  return wit_option(v.present ? " (write p item "v.value") " : wit_unit());\n")))))
 
-(fn/private sequence [(p text/T) (name text/T) (item def/Type)] text/T
-  (let t (native p item)
-    (text/format "typedef struct { const " t " *data; size_t size; } " name ";\n"
-      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
-      "  " t " *data = wit_list_storage(c, v, sizeof *data);\n"
-      "  if (!data) return (" name "){0};\n"
-      "  for (size_t i = 0; i < v->of.list.size; ++i) {\n"
-      "    data[i] = " (read p item "&v->of.list.data[i]") ";\n"
-      "    if (!wit_valid(c)) return (" name "){0};\n  }\n"
-      "  return (" name "){data, v->of.list.size};\n}\n"
-      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
-      "  wit_val out = wit_list(c, v.data, v.size);\n"
-      "  for (size_t i = 0; i < out.of.list.size; ++i)\n"
-      "    out.of.list.data[i] = " (write p item "v.data[i]") ";\n"
-      "  return out;\n}\n")))
+(fn/private sequence [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
+  (let/* [
+    (item (get (array/get parts 0) item))
+    (t (native p item))
+    (allocate (if (def/supports item true) "wit_list" "wit_owned_list"))
+    (element (match item
+      ((Resource _ _ _) (text/format t "const"))
+      (_ (text/format "const " t))))]
+    (text/format "typedef struct { " element " *data; size_t size; } " name ";\n"
+      (conversions name parts
+        (text/format "  " (declaration p item "*data") " = wit_list_storage(c, v, sizeof *data);\n"
+          "  if (!data) return (" name "){0};\n"
+          "  for (size_t i = 0; i < v->of.list.size; ++i) {\n"
+          "    data[i] = " (read p item "&v->of.list.data[i]") ";\n"
+          "    if (!wit_valid(c)) return (" name "){0};\n  }\n"
+          "  return (" name "){data, v->of.list.size};\n")
+        (text/format "  wit_val out = " allocate "(c, v.data, v.size);\n"
+          "  for (size_t i = 0; i < out.of.list.size; ++i)\n"
+          "    out.of.list.data[i] = " (write p item "v.data[i]") ";\n"
+          "  return out;\n")))))
 
 (fn/private has-value [(t def/Type)] bool/T
   (match t ((Unit) false) (_ true)))
@@ -132,19 +149,21 @@
         (write p (get part item) (text/format "v.of.f_" (def/ident (get part name)))) ");\n"))))]
     (text/format "typedef struct { enum { " (text/join tags ", ") " } tag;" union " } " name ";\n"
       (names name parts)
-      "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
-      "  " name " out = {0};\n  switch (wit_case(c, v, true, wcb_names_" name ", " n ")) {\n"
-      (text/join reads "") "  }\n  return out;\n}\n"
-      "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
-      "  switch (v.tag) {\n" (text/join writes "") "  }\n"
-      "  return wit_invalid(c, \"Invalid " name "\");\n}\n")))
+      (conversions name parts
+        (text/format "  " name " out = {0};\n  switch (wit_case(c, v, true, wcb_names_" name ", " n ")) {\n"
+          (text/join reads "") "  }\n  return out;\n")
+        (text/format "  switch (v.tag) {\n" (text/join writes "") "  }\n"
+          "  return wit_invalid(c, \"Invalid " name "\");\n")))))
 
-(fn/private alias [(p text/T) (name text/T) (target def/Type)] text/T
-  (text/format "typedef " (native p target) " " name ";\n"
-    "static inline " name " wcb_read_" name "(wit_call *c, const wit_val *v) {\n"
-    "  return " (read p target "v") ";\n}\n"
-    "static inline wit_val wcb_write_" name "(wit_call *c, " name " v) {\n"
-    "  (void)c;\n  return " (write p target "v") ";\n}\n"))
+(fn/private alias [(p text/T) (name text/T) (parts (array/T def/Part))] text/T
+  (let target (get (array/get parts 0) item)
+    (match target
+      ((Resource base _ (Both)) (text/format "typedef " p "_" base " " name ";\n"))
+      (_
+        (text/format "typedef " (declaration p target name) ";\n"
+          (conversions name parts
+            (text/format "  return " (read p target "v") ";\n")
+            (text/format "  (void)c;\n  return " (write p target "v") ";\n")))))))
 
 (fn/private definition [(p text/T) (d def/Definition) (providers (map/T text/T text/T))] text/T
   (let/* [
@@ -162,26 +181,18 @@
             (text/format "typedef struct " t " " t ";\n"
               "static void " p "_drop_" name "(" t " *value);\n"
               "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))))
-      ("type"
-        (let target (get (array/get parts 0) item)
-          (match target
-            ((Resource base _) (text/format "typedef " p "_" base " " t ";\n"))
-            (_ (alias p t target)))))
+      ("type" (alias p t parts))
       ("record" (product p t parts false))
       ("tuple" (product p t parts true))
-      ("option" (optional p t (get (array/get parts 0) item)))
+      ("option" (optional p t parts))
       ("list"
         (match (get (array/get parts 0) item)
           ((Scalar "u8" _) (text/format "typedef wit_bytes " t ";\n"))
-          (_ (sequence p t (get (array/get parts 0) item)))))
+          (_ (sequence p t parts))))
       ("enum" (enumeration t parts))
       ("flags" (flags t parts))
       ("variant" (variant-type p t parts))
       (_ (trap)))))
-
-; Keep all pointer stars beside the declarator, including a constructor's double pointer.
-(fn/private declaration [(p text/T) (t def/Type) (name text/T)] text/T
-  (text/format (native p t) (match t ((Resource _ _) "") (_ " ")) name))
 
 (fn/private output-param [(p text/T) (t def/Type) (name text/T)] text/T
   (if (has-value t) (text/format ", " (declaration p t (text/format "*" name))) ""))
