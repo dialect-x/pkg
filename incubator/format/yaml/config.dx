@@ -2,6 +2,7 @@
 ; Reads YAML configuration documents and writes individual values using ordered JSON.
 
 (import std/array)
+(import std/character)
 (import std/hex)
 (import std/iter)
 (import std/json)
@@ -205,6 +206,100 @@
     (39 (if (= (unit s (+ i 1)) 39) (single-end s (+ i 2)) i))
     (_ (single-end s (+ i 1)))))
 
+; A bad escape always has a positive offset after the opening quote.
+; Negate that position to report an error without allocating a result per escape.
+(fn/private hex-value [(s text/T) (i i32/T) (left i32/T) (value i32/T)] i32/T
+  ; At most eight digits fit in a word and a set sign bit is outside the Unicode range.
+  (if (= left 0) (if (< value 0) 1114112 value)
+    (if (= i (text/code-unit-length s)) (- 0 i)
+      (let digit (match (text/code-unit-at s i)
+        ((:as (:range 48 57) c) (- c 48))
+        ((:as (:range 65 70) c) (- c 55))
+        ((:as (:range 97 102) c) (- c 87))
+        (_ (return (- 0 i))))
+        (hex-value s (+ i 1) (- left 1) (+ (* value 16) digit))))))
+
+; Accept a JSON surrogate pair only as two adjacent four-digit escapes.
+; A malformed second escape leaves the first high surrogate unmatched.
+(fn/private escaped-scalar [(s text/T) (slash i32/T) (code i32/T)] i32/T
+  (let/* [
+    (start (+ slash 2))
+    (value (hex-value s start (if (= code 117) 4 8) 0))]
+    (if (or (< value 0) (character/is-scalar value)) value
+      (if (and (= code 117) (i32/less-unsigned (- value 55296) 1024)
+        (= (unit s (+ start 4)) 92) (= (unit s (+ start 5)) 117))
+        (match (hex-value s (+ start 6) 4 0)
+          ((:as (:range 56320 57343) low)
+            (+ 65536 (+ (* (- value 55296) 1024) (- low 56320))))
+          (_ (- 0 slash)))
+        (- 0 slash)))))
+
+(fn/private escape [(s text/T) (slash i32/T) (code i32/T)] i32/T
+  (match code
+    ((:or 9 32 34 47 92) code)
+    (48 0) (97 7) (98 8) (116 9) (110 10) (118 11) (102 12) (114 13) (101 27)
+    (78 133) (95 160) (76 8232) (80 8233)
+    (120 (hex-value s (+ slash 2) 2 0))
+    ((:or 117 85) (escaped-scalar s slash code))
+    (_ (- 0 (+ slash 1)))))
+
+(fn/private quote-run [(s text/T) (i i32/T)] i32/T
+  (if (= i (text/code-unit-length s)) i
+    (match (text/code-unit-at s i)
+      ((:or 34 92) i)
+      (_ (quote-run s (+ i 1))))))
+
+(fn/private finish-quote [(p Reader) (stop i32/T) (value text/T)] (result/T Token Error)
+  (do
+    (set p at (spaces (get p s) (+ stop 1)))
+    (variant _ Ok (new Token value true))))
+
+; Double the requested size when it fits and cap the buffer at the line length.
+(fn/private grow-quote [(s text/T) (out u16-array/T) (size i32/T) (need i32/T)] u16-array/T
+  (let/* [
+    (limit (text/code-unit-length s))
+    (capacity (if (> need (- limit need)) limit (if (< need 8) (if (< limit 16) limit 16) (* need 2))))
+    (next (u16-array/repeat 0 capacity))]
+    (do
+      (u16-array/copy next 0 out 0 size)
+      next)))
+
+(fn/private quoted [(p Reader) (at i32/T) (size i32/T) (out u16-array/T)] (result/T Token Error)
+  (let s (get p s)
+    (match (unit s at)
+      (-1 (raise (error p at (variant _ Syntax))))
+      (34
+        (let value (ref/cast text/T out)
+          (finish-quote p at (if (= size (u16-array/length out)) value (text/slice-code-units value 0 size)))))
+      (92
+        (let/* [
+          (code (unit s (+ at 1)))
+          (value (escape s at code))
+          (_ (if (< value 0) (raise (error p (- 0 value) (variant _ Syntax))) ()))
+          (wide (> value 65535))
+          (width (match code (120 4) (117 (if wide 12 6)) (85 10) (_ 2)))
+          (need (+ size (if wide 2 1)))
+          (buffer (if (<= need (u16-array/length out)) out (grow-quote s out size need)))]
+          (do
+            (if wide
+              (do
+                (u16-array/set buffer size (+ 55296 (i32/>>> (- value 65536) 10)))
+                (u16-array/set buffer (+ size 1) (+ 56320 (i32/& value 1023))))
+              (u16-array/set buffer size value))
+            (quoted p (+ at width) need buffer))))
+      (_
+        (let/* [
+          (stop (quote-run s (+ at 1)))
+          (_ (if (= stop (text/code-unit-length s)) (raise (error p stop (variant _ Syntax))) ()))
+          (n (- stop at))
+          (need (+ size n))]
+          (if (and (= size 0) (= (text/code-unit-at s stop) 34))
+            (finish-quote p stop (text/slice-code-units s at stop))
+            (let buffer (if (<= need (u16-array/length out)) out (grow-quote s out size need))
+              (do
+                (u16-array/copy buffer size (ref/cast u16-array/T s) at n)
+                (quoted p stop need buffer)))))))))
+
 (fn/private delimiter [(c i32/T)] bool/T
   (match c ((:or 44 91 93 123 125) true) (_ false)))
 
@@ -225,13 +320,7 @@
     (at (get p at))
     (c (peek p))]
     (match c
-      (34
-        (match (json/try-read-string-at s at)
-          ((Err bad) (raise (error p bad (variant _ Syntax))))
-          ((Ok token)
-            (do
-              (set p at (spaces s (get token second)))
-              (variant _ Ok (new Token (get token first) true))))))
+      (34 (quoted p (+ at 1) 0 (ref/cast u16-array/T "")))
       (39
         (let stop (single-end s (+ at 1))
           (if (< stop 0) (raise (error p at (variant _ Syntax)))

@@ -109,7 +109,7 @@ You can delimit one document with `---` and `...` on their own lines.
   Only numbers in JSON syntax become numbers and they keep their spelling.
   Other plain values such as `001`, `yes` and dates stay text.
 - Double an apostrophe inside single quotes.
-  Double quotes accept JSON string escapes.
+  Double quotes accept [YAML character escapes](#double-quoted-text) and literal tabs.
   A comment must start at the beginning of a line or after whitespace.
 - Use `|` to keep line breaks or `>` to fold ordinary lines into paragraphs.
   Indented comments inside these blocks are content.
@@ -121,6 +121,23 @@ You can delimit one document with `---` and `...` on their own lines.
 Both readers reject directives, tags, anchors, aliases and complex keys.
 Plain and quoted scalars must fit on one line.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
+
+## Double-quoted text
+
+Only double quotes decode [YAML character escapes](https://yaml.org/spec/1.2.2/#57-escaped-characters).
+Short escapes include `\0`, `\a`, `\v`, `\e`, `\N`, `\_`, `\L` and `\P`.
+Use `\x`, `\u` or `\U` with exactly two, four or eight hexadecimal digits.
+A pair of adjacent `\u` escapes can also encode one supplementary character as in JSON.
+An isolated surrogate or a value above `U+10FFFF` is a syntax error.
+
+```dx
+(import config)
+
+(test "decode quoted keys and values"
+  (match (config/read "\"\\x69con\": \"\\U0001F34B\"")
+    ((Ok (Object (:array {key "icon" value (String "🍋")}))) true)
+    (_ false)))
+```
 
 ## Locate a problem
 
