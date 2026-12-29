@@ -24,6 +24,14 @@ static const char *optional_name(const char *value) {
   return value ? out(value) : "default";
 }
 
+// Only a return value of one promises a name.
+static int lookup_name(const char *value, const char **name) {
+  if (!strcmp(value, "absent")) return -7;
+  if (!*value) return 0;
+  if (strcmp(value, "unwritten")) *name = out(value);
+  return 1;
+}
+
 // Both outputs borrow the input until the generated wrapper copies them.
 static void parts(const char **path, const char *value, const char **name) {
   *path = strcmp(value, "absent") ? value : NULL;

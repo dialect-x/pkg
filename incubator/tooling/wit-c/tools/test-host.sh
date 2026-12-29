@@ -101,6 +101,7 @@ interface path {
   name: func(value: string) -> string;
   optional-name: func(value: label) -> label;
   parts: func(value: string) -> tuple<string, label>;
+  lookup: func(value: string) -> result<string, s32>;
   matches: func(data: list<u8>, offset: position, part: list<u8>) -> bool;
   length: func(value: string) -> u32;
   piece: func(mode: u8) -> result<string, list<u8>>;
@@ -115,8 +116,8 @@ dx fmt --check lib.dx app.dx
 dx deps --wit --target app --write-adapters app >/dev/null
 dx build --target app -o strings.wasm
 wasm-tools component wit strings.wasm --json > strings.json
-dx run "$root/main.dx" --out parts=0,2 demo:strings/path@1.0.0 path \
-  name=out optional-name=optional_name parts=parts matches=matches < strings.json > path.h
+dx run "$root/main.dx" --out parts=0,2 --out lookup_name=1 --success lookup_name=1 demo:strings/path@1.0.0 path \
+  name=out optional-name=optional_name parts=parts lookup=lookup_name matches=matches < strings.json > path.h
 build_host "$root/tools/string-call.c" "$root/native/wit-command.c" -o example
 ./example strings.wasm success
 check_error() {
@@ -125,6 +126,7 @@ check_error() {
 }
 check_error nul 'Embedded NUL in C string'
 check_error missing 'Expected a non-null C string'
+check_error no-output 'Expected a non-null C string'
 check_error malformed 'Expected UTF-8 from C string'
 check_error optional-nul 'Embedded NUL in C string'
 check_error optional-malformed 'Expected UTF-8 from C string'

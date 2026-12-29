@@ -157,15 +157,18 @@
               (vector/push inputs (text/format "a" (vector/length inputs) ": " t))
               (parameters args (+ at (if bytes 2 1)) p inputs outputs))))))))
 
-; The C return value precedes outputs in declaration order.
-(fn result-type [(value text/T) (outputs (array/T text/T))] text/T
-  (let empty (text/= value "")
-    (match outputs
-      ((:array) (if empty "" (text/format " -> " value)))
-      ((:array one) :when empty (text/format " -> " one))
-      (_ (text/format " -> tuple<" (if empty "" (text/format value ", ")) (text/join outputs ", ") ">")))))
+; A checked status goes in the error arm and leaves only the outputs in the success arm.
+(fn result-type [(value text/T) (outputs (array/T text/T)) (checked bool/T)] text/T
+  (let/* [
+    (empty (or checked (text/= value "")))
+    (payload (match outputs
+      ((:array) (if checked "_" value))
+      ((:array one) :when empty one)
+      (_ (text/format "tuple<" (if empty "" (text/format value ", ")) (text/join outputs ", ") ">"))))]
+    (if checked (text/format " -> result<" payload ", s32>")
+      (if (text/= payload "") "" (text/format " -> " payload)))))
 
-(fn signature [(symbol json/T) (p Selection)] (result/T text/T text/T)
+(fn signature [(symbol json/T) (p Selection) (checked bool/T)] (result/T text/T text/T)
   (let/* [
     (parts (try/result (fragments symbol "declarationFragments")))
     (decl (try/result (spelling parts)))
@@ -176,6 +179,7 @@
     (returns (try/result (fragments sig "returns")))
     (ret (try/result (spelling returns)))
     (value (if (text/= ret "void") "" (try/result (scalar ret returns p))))
+    (_ (if (and checked (! (text/= value "s32"))) (raise "A C success code requires an s32 return value") ()))
     (args (match (json/field sig "parameters")
       ((Some (Array items)) items)
       ((None) (array/literal json/T))
@@ -184,7 +188,7 @@
       (raise "C parameter count disagrees with the declaration")))
     (outputs ((vector/create text/T)))
     (inputs (try/result (parameters args 0 p (vector/create) outputs)))
-    (result (result-type value (array/of-vector outputs)))]
+    (result (result-type value (array/of-vector outputs) checked))]
     (if (option/is-some (iter/next (get p choices))) (raise "Unused pointer type")
       (variant _ Ok (text/format "func(" inputs ")" result)))))
 
@@ -207,7 +211,7 @@
 
 (fn declarations [(graph json/T) (prefix text/T) (names (array/T text/T))
   (structs (map/T text/T text/T)) (integers integer/T) (outputs output/T)
-  (symbols (mapping/T text/T))] (result/T text/T text/T)
+  (symbols (mapping/T text/T)) (success (mapping/T i32/T))] (result/T text/T text/T)
   (let/* [
     (aliases ((map/create text/T (option/T json/T))))
     (table (try/result (functions graph aliases)))
@@ -236,11 +240,12 @@
         (_ (map/put table symbol (variant _ None)))
         (slots (try/result (output/positions outputs symbol)))
         (selection (new Selection stem resources (iter/of-array choices) structs by-tag aliases integers slots))
-        (body (try/result (signature entry selection)
+        (body (try/result (signature entry selection (option/is-some (mapping/lookup success symbol)))
           :map-error (lambda [reason] (text/format symbol ": " reason))))]
         (variant _ Ok (text/format "  %" name ": " body ";\n")))))))
     (_ (try/result (integer/check integers)))
     (_ (try/result (mapping/check outputs "output")))
+    (_ (try/result (mapping/check success "success")))
     (_ (try/result (mapping/check symbols "symbol")))
     (used (array/of-vector resources))
     (_ (try/result (def/check-structs structs (array/map used (lambda [s] (text/format stem (def/ident s)))))))
@@ -258,11 +263,13 @@
 ; @param structs Maps prefixed resource names to C struct tags, including tags used through a plain typedef.
 ; @param integers Maps WIT integer types to C typedefs checked by the generated header.
 ; @param outputs Maps C symbols to increasing zero-based positions of scalar or borrowed string outputs.
+; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 (export/fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
   (integers (option/T (map/T text/T text/T)) :optional)
-  (outputs (option/T (map/T text/T (array/T i32/T))) :optional)] (result/T text/T text/T)
+  (outputs (option/T (map/T text/T (array/T i32/T))) :optional)
+  (success (option/T (map/T text/T i32/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (_ (try/result (def/check-prefix prefix)))
     (_ (if (= (array/length names) 0) (raise "Select one or more C functions") ()))
@@ -270,7 +277,7 @@
       ((Some value) (get value path))
       (_ (raise "Expected namespace:package/interface@version"))))
     (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T)))
-      (try/result (integer/create integers)) (mapping/create outputs) (mapping/create symbols))))]
+      (try/result (integer/create integers)) (mapping/create outputs) (mapping/create symbols) (mapping/create success))))]
     (match (text/split-once path "/")
       ((Some [pkg name])
         (let version (text/slice id (text/code-unit-length path) (text/code-unit-length id))

@@ -113,6 +113,42 @@
       (clang/interface (graph (function "read" ret params)) "demo:math/world@1.0.0" "api"
         (array/literal text/T selection) :outputs outputs))))
 
+(test "a selected C status becomes an s32 error with only outputs on success"
+  (let/* [
+    (success ((map/create text/T i32/T)))
+    (outputs ((map/create text/T (array/T i32/T))))
+    (input (text/format
+      (function "connect" "int" (array/literal text/T)) ","
+      (function "version" "int32_t" (array/literal text/T "const char **")) ","
+      (function "counts" "int" (array/literal text/T "int *" "int" "uint64_t *"))))]
+    (do
+      (map/put success "api_connect" 1)
+      (map/put success "api_version" -7)
+      (map/put success "api_counts" 0)
+      (map/put outputs "api_version" (array/literal i32/T 0))
+      (map/put outputs "api_counts" (array/literal i32/T 0 2))
+      (match (clang/interface (graph input) "demo:math/world@1.0.0" "api"
+        (array/literal text/T "connect" "version=string" "counts") :outputs outputs :success success)
+        ((Ok wit)
+          (and (text/contains wit "%connect: func() -> result<_, s32>;")
+            (text/contains wit "%version: func() -> result<string, s32>;")
+            (text/contains wit "%counts: func(a0: s32) -> result<tuple<s32, u64>, s32>;")))
+        (_ false)))))
+
+(test "Clang checks the return type and target of each success code"
+  (let reject (lambda [(ret text/T) (symbol text/T) (why text/T)]
+    (let success ((map/create text/T i32/T))
+      (do
+        (map/put success symbol 0)
+        (match (clang/interface (graph (function "read" ret (array/literal text/T)))
+          "demo:math/world@1.0.0" "api" (array/literal text/T "read") :success success)
+          ((Err message) (text/contains message why))
+          (_ false)))))
+    (and
+      (reject "int" "api_wrong" "Unused C success mapping")
+      (array/all (array/literal text/T "void" "uint32_t" "double" "bool" "int64_t")
+        (lambda [ret] (reject ret "api_read" "requires an s32 return value"))))))
+
 (test "Clang keeps native output order across a byte span and a string input"
   (let params (array/literal text/T "int *" "const uint8_t *" "size_t" "float *" "const char *" "double *")
     (match (with-outputs "bool" params (array/literal i32/T 0 3 5) :selection "read=list<u8>,string")
