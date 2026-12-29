@@ -106,6 +106,43 @@ If conversion fails, for example on malformed UTF-8, the statement stays on that
 Stop at `case-done` and reset explicitly before rerunning a statement.
 Build the host and regenerate the guest adapters from a revision that provides `next-row`.
 
+## Read rows in batches
+
+For scans of many small rows, `next-rows(limit)` groups several [SQLite steps](https://www.sqlite.org/c3ref/step.html) into one host call.
+This is a convenience method in the package.
+Use `next-row` when processing each row immediately or reading large blobs.
+
+The result has `rows`, `columns`, a flat array of typed `cells` and a `done` flag.
+Cell indices start at zero and follow the formula `row * columns + column`.
+Use `rows` to count rows even when there are no columns.
+Process the returned rows before checking `done`, which records whether the provider saw `SQLITE_DONE`.
+
+```lisp
+(import incoming :as db)
+(import wit-type :as t)
+(import std/result)
+
+; Visits each nonempty batch of a prepared statement.
+(fn scan-batches [(s t/resource--statement) (visit (-> t/record--row-batch unit/T))]
+  (result/T unit/T t/record--error)
+  (let batch (try/result (db/database--statement--next-rows s 16))
+    (do
+      (if (> (get batch rows) 0) (visit batch) ())
+      (if (get batch done) (variant _ Ok ()) (scan-batches s visit)))))
+```
+
+The limit is an upper bound.
+Zero returns `SQLITE_RANGE` without advancing the statement.
+The provider stops before exceeding 1,024 cells or after reading at least 4,096 bytes of text and blobs in a batch.
+It always returns a whole row even if that row exceeds either bound.
+The provider copies [SQLite’s borrowed values](https://www.sqlite.org/c3ref/column_blob.html) before advancing.
+
+A short batch can still have `done` set to false.
+In that case the statement stays on the last returned row and `column` can read it again.
+After `done`, reset explicitly to run the statement again.
+If a step or conversion fails, the call returns the error without a partial batch.
+Earlier steps in the same call have already run and the provider does not roll them back.
+
 ## Copy a database
 
 SQLite’s [online backup API](https://www.sqlite.org/c3ref/backup_finish.html) copies one schema between two connections.
@@ -150,7 +187,7 @@ Finishing or dropping an incomplete backup rolls back its writes.
 | [Open](https://www.sqlite.org/c3ref/open.html) and [close](https://www.sqlite.org/c3ref/close.html) | `open(path, access)` selects read-only, read-write or read-write with creation. Check `connection.read-only` for the actual access. |
 | [Prepare](https://www.sqlite.org/c3ref/prepare.html) and [exec](https://www.sqlite.org/c3ref/exec.html) | `prepare` takes one statement with optional trailing whitespace. Use `exec` for a script without result rows, including transaction and savepoint commands. |
 | [Bind](https://www.sqlite.org/c3ref/bind_blob.html) and inspect parameters | Slots start at one. Named parameters include their prefix. `parameter-count` includes holes before a numbered slot. |
-| [Step](https://www.sqlite.org/c3ref/step.html) and [read columns](https://www.sqlite.org/c3ref/column_blob.html) | Read zero-based columns only after `row`. The value cases preserve signed 64-bit integers, doubles, text, bytes and NULL. The guest owns its copies after the next step. |
+| [Step](https://www.sqlite.org/c3ref/step.html) and [read columns](https://www.sqlite.org/c3ref/column_blob.html) | Read zero-based columns only after `row`. The value cases preserve signed 64-bit integers, doubles, text, bytes and NULL. The guest owns its copies after the next step. Use [batches](#read-rows-in-batches) to read several complete rows per call. |
 | [Reset](https://www.sqlite.org/c3ref/reset.html), [clear](https://www.sqlite.org/c3ref/clear_bindings.html) and [finalize](https://www.sqlite.org/c3ref/finalize.html) | Reset preserves bindings and can report the preceding execution error. Clear sets parameters to NULL. Finalize releases the statement even on error. |
 | [Incremental blobs](https://www.sqlite.org/c3ref/blob_open.html) | Use `bind-zeroblob` to reserve space. Open a row by schema, table, column and rowid. Read and write bounded chunks, reopen on another row or close to observe commit errors. |
 | [Transaction state](https://www.sqlite.org/c3ref/txn_state.html) and [WAL checkpoints](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html) | Inspect autocommit, transaction state, changes and rowids. Configure lock waiting with `busy-timeout` and select a checkpoint mode per schema. |

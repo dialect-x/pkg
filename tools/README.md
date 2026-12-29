@@ -36,6 +36,7 @@ For a custom host, register the generated interfaces as in [host.c](host.c).
 
 [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) can generate an independent C guest from the same world.
 The [C example](example/guest.c) writes bytes into anonymous memory and reads them back through a bound SQLite parameter.
+It then resets the statement and checks the blob and integer cells from [two rows in one call](../incubator/vendor/sqlite/README.md#read-rows-in-batches).
 It drops the region before using the copied bytes and drops the connection before executing the statement.
 
 ```sh
