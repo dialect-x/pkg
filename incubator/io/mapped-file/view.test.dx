@@ -1,4 +1,6 @@
 (import view)
+(import std/equal)
+(import std/iter)
 (import std/option)
 
 (test "a slice reports its own length and offsets"
@@ -159,3 +161,94 @@
     (match (view/slice v (i 4) (i 9))
       ((Some part) (and (missing part 1) (missing part 2)))
       (_ false))))
+
+(fn/private matches [(record view/T) (expected byte-array/T)] bool/T
+  (let n (byte-array/length expected)
+    (and (i64/= (view/length record) (i n))
+      (match (view/read record (i 0) n) ((Some b) (equal/same b expected)) (_ false)))))
+
+(fn/private take [(records (iter/T view/T)) (expected byte-array/T)] bool/T
+  (match (iter/next records) ((Some record) (matches record expected)) (_ false)))
+
+(test "a record excludes the terminator and preserves empty records and CR"
+  (let records (view/records (view/of-bytes (byte-array/literal 10 65 13 10 10 66 10)) 10)
+    (and
+      (take records (byte-array/literal))
+      (take records (byte-array/literal 65 13))
+      (take records (byte-array/literal))
+      (take records (byte-array/literal 66))
+      (option/is-none (iter/next records))
+      (option/is-none (iter/next records)))))
+
+(test "a slice yields its own final suffix and ignores bytes beyond its end"
+  (match (view/slice (borrowed) (i 2) (i 6))
+    ((Some part)
+      (let records (view/records part 12)
+        (and
+          (take records (byte-array/literal 11))
+          (take records (byte-array/literal 13 255))
+          (option/is-none (iter/next records)))))
+    (_ false)))
+
+(test "records borrow earlier bytes and search later bytes only on demand"
+  (let/* [
+    (bytes (byte-array/literal 1 0 2 3 4))
+    (records (view/records (view/of-bytes bytes) 0))]
+    (match (iter/next records)
+      ((Some first)
+        (do
+          (byte-array/set bytes 0 7)
+          (byte-array/set bytes 3 0)
+          (and
+            (take records (byte-array/literal 2))
+            (take records (byte-array/literal 4))
+            (matches first (byte-array/literal 7))
+            (option/is-none (iter/next records)))))
+      (_ false))))
+
+(test "empty ranges and invalid terminators never search the source"
+  (let v (view/of-source (i 3) (lambda [_ _ _] (trap)) (lambda [_ _ _ _] (trap)))
+    (and
+      (option/is-none (iter/next (view/records v -1)))
+      (option/is-none (iter/next (view/records v 256)))
+      (match (view/slice v (i 2) (i 2))
+        ((Some part) (option/is-none (iter/next (view/records part 0))))
+        (_ false)))))
+
+(test "one pull searches once at full width without fetching the bytes"
+  (let/* [
+    (end (i64/literal "9223372036854775807"))
+    (cut (i64/literal "4294967296"))
+    (calls (byte-array/literal 0))
+    (v (view/of-source end
+      (lambda [lo hi byte]
+        (let n (byte-array/get calls 0)
+          (do
+            (byte-array/set calls 0 (+ n 1))
+            (if (and (i64/= hi end) (= byte 255))
+              (if (and (= n 0) (i64/= lo (i 0))) cut
+                (if (and (= n 1) (i64/= lo (i64/+ cut (i 1)))) (i64/- end (i 1)) (trap)))
+              (trap)))))
+      (lambda [_ _ _ _] (trap))))
+    (records (view/records v 255))]
+    (and
+      (= (byte-array/get calls 0) 0)
+      (match (iter/next records) ((Some first) (i64/= (view/length first) cut)) (_ false))
+      (= (byte-array/get calls 0) 1)
+      (match (iter/next records)
+        ((Some last) (i64/= (view/length last) (i64/- end (i64/+ cut (i 2)))))
+        (_ false))
+      (option/is-none (iter/next records))
+      (= (byte-array/get calls 0) 2))))
+
+(test "out-of-range search results end the scan at the current view boundary"
+  (let v (view/of-source (i 4)
+    (lambda [lo hi byte]
+      (if (i64/= lo (i 0)) (i 1) (if (= byte 1) (i 0) hi)))
+    (lambda [_ _ _ _] (trap)))
+    (iter/all (iter/range 1 3) (lambda [byte]
+      (let records (view/records v byte)
+        (and
+          (match (iter/next records) ((Some head) (i64/= (view/length head) (i 1))) (_ false))
+          (match (iter/next records) ((Some tail) (i64/= (view/length tail) (i 2))) (_ false))
+          (option/is-none (iter/next records))))))))

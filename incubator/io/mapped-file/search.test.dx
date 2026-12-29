@@ -82,6 +82,28 @@
       (option/is-none (view/find v (byte-array/literal 0 8)))
       (found v (byte-array/literal 0 7) first))))
 
+(test "a page with no partial match skips a distant gap before the last possible match"
+  (let/* [
+    (end (i64/literal "9223372036854775807"))
+    (last (i64/- end (i 129)))
+    (first (byte-array/create 65536))
+    (needle (byte-array/repeat 1 129))
+    (v (view/of-source end
+      (lambda [start limit target]
+        (if (and (i64/= limit end) (= target 7))
+          (if (i64/<= start (i 128)) (i 128) (i64/- end (i 1)))
+          (trap)))
+      (lambda [from out at count]
+        (if (and (i64/= from (i 0)) (= count 65536))
+          (byte-array/copy out at first 0 count)
+          (if (and (i64/= from last) (= count 129))
+            (byte-array/copy out at needle 0 count)
+            (trap))))))]
+    (do
+      (byte-array/set first 128 7)
+      (byte-array/set needle 128 7)
+      (found v needle last))))
+
 (test "a search outside the requested range cannot trigger an out-of-range copy"
   (let calls (array/literal _ 0)
     (and

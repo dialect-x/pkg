@@ -15,9 +15,9 @@ The next directory groups related work so you can test a whole subject or a sing
 | Subject | Stable | Incubator |
 | --- | --- | --- |
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
-| Format | [SVG](stable/format/svg) writes static images from frame rectangles. | [YAML](incubator/format/yaml) reads and writes configuration documents using ordered JSON values. |
+| Format | [SVG](stable/format/svg) writes static images from frame rectangles. | [YAML](incubator/format/yaml) reads one document or a stream and writes individual configurations using ordered JSON values. |
 | Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. | |
-| I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | [Line reader](incubator/io/line-reader) reads bounded UTF-8 lines across chunks. [Mapped file](incubator/io/mapped-file) searches and reads parts of a file using 64-bit offsets. |
+| I/O | [Stream](stable/io/stream) handles bounded byte reads and writes. | [Line reader](incubator/io/line-reader) reads bounded UTF-8 lines across chunks. [Mapped file](incubator/io/mapped-file) searches, borrows records and reads ranges using 64-bit offsets. |
 | Protocol | | [ACP](incubator/protocol/acp) handles session setup, lists, title changes, prompt turns and permission replies. [MCP](incubator/protocol/mcp) handles request metadata, discovery, tool results and text resources. |
 | Simulation | [Physics](stable/simulation/physics) advances points under gravity. | |
 | Tooling | [Documentation](stable/tooling/documentation) reads signatures, headings and links. | [Analysis](incubator/tooling/analysis) reads compiler snapshots and finds unused bindings. [Markdown](incubator/tooling/markdown) selects complete sections by row and byte budget. |
