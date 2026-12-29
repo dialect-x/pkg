@@ -3,6 +3,7 @@
 
 (import host)
 (import std/array)
+(import std/iter)
 (import std/option)
 (import std/result)
 (import std/text)
@@ -19,6 +20,9 @@
 ; ParameterCount carries the required slot count followed by the supplied count.
 (enum Error (NoStatement) (TrailingSql) (EmbeddedNul) (InvalidText) (ParameterCount i32/T i32/T)
   (Busy) (TooLarge) (Sqlite i32/T text/T))
+
+; Reports how many executions completed before a batch error and its cause.
+(struct BatchError [(completed i64/T) (cause Error)])
 
 ; Finds the first column with an exact name in a zero-based row.
 ; Returns None for a missing field and Some Null for a stored SQL NULL.
@@ -98,17 +102,20 @@
     (101 (variant _ Ok columns))
     (_ (raise (failure code)))))
 
-; SQLite may recompile on the first step after a schema change.
-(fn/private evaluate [(count i32/T) (params (array/T Value)) (each Visitor)] (result/T (array/T text/T) Error)
+(fn/private bind-all [(count i32/T) (params (array/T Value))] (result/T i32/T Error)
   (if (!= count (array/length params))
     (raise (variant _ ParameterCount count (array/length params)))
-    (let/* [
-      (_ (try/result (array/try-fold params 1 bind)))
-      (code (host/step))]
-      (if (or (= code 100) (= code 101))
-        (let names (try/result (array/try-init (memory/load-i32 host/scratch 0) column))
-          (rows code names each))
-        (raise (failure code))))))
+    (array/try-fold params 1 bind)))
+
+; SQLite may recompile on the first step after a schema change.
+(fn/private evaluate [(count i32/T) (params (array/T Value)) (each Visitor)] (result/T (array/T text/T) Error)
+  (let/* [
+    (_ (try/result (bind-all count params)))
+    (code (host/step))]
+    (if (or (= code 100) (= code 101))
+      (let names (try/result (array/try-init (memory/load-i32 host/scratch 0) column))
+        (rows code names each))
+      (raise (failure code)))))
 
 ; Calls each with shared column names and a fresh row until it returns false or the statement ends.
 ; Returns the names even for an empty result and finalizes the statement on every return.
@@ -131,3 +138,26 @@
     (out ((vector/create (array/T Value))))
     (columns (try/result (visit sql (lambda [_ row] (do (vector/push out row) true)) params)))]
     (variant _ Ok (new Table columns (array/of-vector out)))))
+
+; Runs one parameter set to completion without converting its result rows.
+(fn/private execute [(count i32/T) (params (array/T Value))] (result/T unit/T Error)
+  (let/* [
+    (_ (try/result (bind-all count params)))
+    (code (host/execute))]
+    (if (= code 0) (variant _ Ok ()) (raise (failure code)))))
+
+; Prepares once and executes the statement for each parameter array in order.
+; Discards result rows and counts completed executions including those that change no rows.
+; Stops at the first error with later inputs unread and leaves transaction control to the caller.
+(fn run-many [(sql text/T) (inputs (iter/T (array/T Value)))] (result/T i64/T BatchError)
+  (let/* [
+    (zero (i64/from-i32 0))
+    (count (try/result (prepare sql) :map-error (lambda [e] (new BatchError zero e))))
+    (answer (iter/try-fold inputs zero (lambda [completed params]
+      (do
+        (try/result (execute count params) :map-error (lambda [e] (new BatchError completed e)))
+        (variant _ Ok (i64/+ completed (i64/from-i32 1)))))))
+    (code (host/finish))]
+    (match answer
+      ((Err _) answer)
+      ((Ok completed) (if (= code 0) answer (raise (new BatchError completed (failure code))))))))

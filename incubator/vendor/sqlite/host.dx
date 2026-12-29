@@ -57,3 +57,6 @@
 
 ; Releases the active statement.
 (fn finish [] i32/T (request 4 0 0 0))
+
+; Discards result rows and resets the statement and its bindings after success.
+(fn execute [] i32/T (request 5 0 0 0))

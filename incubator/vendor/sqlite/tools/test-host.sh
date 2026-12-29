@@ -12,4 +12,4 @@ dx build --module host-check.dx -o "$work/check.wasm"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -isystem "$sdk/include" \
   native/dx-sqlite.c tools/check-host.c -L"$sdk/lib" \
   -Wl,-rpath,"$sdk/lib" -lwasmtime -lsqlite3 -o "$work/check-host"
-"$work/check-host" "$work/check.wasm" storage slots tables failures returning large visiting stopping veto
+"$work/check-host" "$work/check.wasm" storage slots tables failures returning large visiting stopping rebinding batches batch-errors veto
