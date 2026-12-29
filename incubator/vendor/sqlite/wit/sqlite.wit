@@ -156,6 +156,15 @@ interface database {
     finish: func() -> result<_, error>;
   }
 
+  /// Describes the declaration of a table column before any value conversion.
+  record column-metadata {
+    declared-type: option<string>,
+    collation: string,
+    not-null: bool,
+    primary-key: bool,
+    auto-increment: bool,
+  }
+
   /// Owns an independent SQLite connection.
   resource connection {
     /// Starts a backup from another connection into this idle destination.
@@ -188,6 +197,12 @@ interface database {
     filename: func(schema: string) -> result<option<string>, error>;
     /// Reports whether the named database is read-only or returns none for an unknown schema.
     read-only: func(schema: string) -> result<option<bool>, error>;
+    /// Checks that a table exists and reports SQLite's error for a missing table or a view.
+    /// An absent schema uses SQLite's unqualified lookup order.
+    check-table: func(schema: option<string>, table: string) -> result<_, error>;
+    /// Returns the declaration and constraints of a table column, including rowid aliases.
+    /// An absent schema uses SQLite's unqualified lookup order.
+    table-column-metadata: func(schema: option<string>, table: string, column: string) -> result<column-metadata, error>;
     /// Reads the previous limit and requests a new value when nonnegative.
     limit: func(kind: category, value: s32) -> result<s32, error>;
     /// Checkpoints a named database in write-ahead log mode.

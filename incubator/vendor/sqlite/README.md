@@ -78,6 +78,31 @@ Inspect the final component with `wasm-tools component wit guest/app.wasm` to se
 The native host runs the `wasi:cli/run` export and supplies the SQLite imports.
 Plain `dx run` does not supply this provider.
 
+## Inspect a table declaration
+
+Use [`sqlite3_table_column_metadata`](https://www.sqlite.org/c3ref/table_column_metadata.html) through `connection.table-column-metadata` to inspect a column by name.
+The result gives its optional declared type, default collation and the `not-null`, `primary-key` and `auto-increment` flags.
+For a rowid alias, SQLite reports the corresponding integer primary key.
+Use `statement.column-decltype` for a prepared result column.
+
+```dx
+(import incoming :as db)
+(import wit-type :as t)
+(import std/option)
+(import std/result)
+(import std/text)
+
+; Reads the declared type of the value column in the example database.
+(fn value-type [(c t/resource--connection)] (result/T (option/T text/T) t/record--error)
+  (let column (try/result (db/database--connection--table-column-metadata c (variant _ Some "main") "kv" "v"))
+    (variant _ Ok (get column declared-type))))
+```
+
+Pass `(variant _ None)` for the schema to use SQLite’s normal lookup order, which can select a temporary table before one in `main`.
+Use `(db/database--connection--check-table c (variant _ None) "kv")` for a table check without selecting a column.
+Both calls preserve SQLite errors for missing tables and views.
+A missing column returns an error while an existing column with no declared type returns `None` in `declared-type`.
+
 ## Prepare a script
 
 Use `connection.prepare` for exactly one statement and `connection.exec` for a script whose rows you can discard.
@@ -250,6 +275,7 @@ Use zero when other clients share the library and need its history.
 | --- | --- |
 | [Open](https://www.sqlite.org/c3ref/open.html) and [close](https://www.sqlite.org/c3ref/close.html) | `open(path, access)` selects read-only, read-write or read-write with creation. Check `connection.read-only` for the actual access. |
 | [Prepare](https://www.sqlite.org/c3ref/prepare.html) and [exec](https://www.sqlite.org/c3ref/exec.html) | `prepare` takes one statement with optional trailing whitespace. [`prepare-next`](#prepare-a-script) returns a statement and the uncompiled suffix. Use `exec` for a script without result rows. |
+| [Table and column metadata](#inspect-a-table-declaration) | `check-table` verifies a table by name and `table-column-metadata` reads one column declaration. |
 | [Bind](https://www.sqlite.org/c3ref/bind_blob.html) and inspect parameters | Slots start at one. Named parameters include their prefix. `parameter-count` includes holes before a numbered slot. |
 | [Step](https://www.sqlite.org/c3ref/step.html) and [read columns](https://www.sqlite.org/c3ref/column_blob.html) | Read zero-based columns only after `row`. The value cases preserve signed 64-bit integers, doubles, text, bytes and NULL. The guest owns its copies after the next step. Use [batches](#read-rows-in-batches) to read several complete rows per call. |
 | [Reset](https://www.sqlite.org/c3ref/reset.html), [clear](https://www.sqlite.org/c3ref/clear_bindings.html) and [finalize](https://www.sqlite.org/c3ref/finalize.html) | Reset preserves bindings and can report the preceding execution error. Clear sets parameters to NULL. Finalize releases the statement even on error. |
