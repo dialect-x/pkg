@@ -1,9 +1,13 @@
 ; @module
-; Reads and writes one YAML configuration document using ordered JSON values.
+; Reads YAML configuration documents and writes individual values using ordered JSON.
 
 (import std/array)
+(import std/character)
 (import std/hex)
+(import std/iter)
 (import std/json)
+(import std/option)
+(import std/pair)
 (import std/result)
 (import std/set)
 (import std/text)
@@ -18,8 +22,8 @@
 (struct Error [(line i32/T) (column i32/T) (kind Kind)])
 
 (struct/private Reader [
-  (lines (array/T text/T))
-  (terminated bool/T)
+  (source text/T)
+  (mut offset i32/T)
   (mut line i32/T)
   (mut s text/T)
   (mut at i32/T)])
@@ -51,34 +55,53 @@
 (fn/private indent [(s text/T) (i i32/T)] i32/T
   (if (= (unit s i) 32) (indent s (+ i 1)) i))
 
-; Validate comments too and keep malformed UTF-16 out of JSON string values.
-(fn/private invalid [(s text/T) (i i32/T)] i32/T
+; Stops at a line ending, an invalid unit or the end of the input.
+; Comments and block scalars use the same character checks.
+(fn/private line-stop [(s text/T) (i i32/T)] i32/T
   (match (unit s i)
-    (-1 -1)
     ((:or 9 133 (:range 32 126) (:range 160 55295) (:range 57344 65533))
-      (invalid s (+ i 1)))
+      (line-stop s (+ i 1)))
     ((:range 55296 56319)
       (match (unit s (+ i 1))
-        ((:range 56320 57343) (invalid s (+ i 2)))
+        ((:range 56320 57343) (line-stop s (+ i 2)))
         (_ i)))
     (_ i)))
 
+(fn/private reader [(source text/T)] Reader
+  (new Reader source (if (= (unit source 0) 65279) 1 0) 0 "" 0))
+
+(fn/private more [(p Reader)] bool/T
+  (< (get p offset) (text/code-unit-length (get p source))))
+
+; Loads one physical line and reports whether it had a line break.
+(fn/private read-line [(p Reader) (block bool/T)] (result/T bool/T Error)
+  (let/* [
+    (source (get p source))
+    (start (get p offset))
+    (left (indent source start))
+    (stop (line-stop source left))
+    (_ (set p line (+ (get p line) 1)))
+    (width (match (unit source stop)
+      (-1 0)
+      (10 1)
+      (13 (if (= (unit source (+ stop 1)) 10) 2 1))
+      (_ (raise (error p (- stop start) (variant _ Syntax))))))
+    (skip (and (! block) (or (= left stop) (= (unit source left) 35))))]
+    (do
+      (set p offset (+ stop width))
+      (set p s (if skip "" (text/slice-code-units source start stop)))
+      (set p at (if skip 0 (- left start)))
+      (variant _ Ok (> width 0)))))
+
+(fn/private skip-comments [(p Reader)] (result/T unit/T Error)
+  (if (end p) (next p)
+    (if (= (peek p) 9) (raise (error p (get p at) (variant _ Indentation)))
+      (variant _ Ok ()))))
+
 ; The reader stops at the first content column or an empty sentinel after the last line.
 (fn/private next [(p Reader)] (result/T unit/T Error)
-  (if (= (get p line) (array/length (get p lines)))
-    (do (set p s "") (set p at 0) (variant _ Ok ()))
-    (let/* [
-      (s (array/get (get p lines) (get p line)))
-      (bad (invalid s 0))
-      (at (indent s 0))]
-      (do
-        (set p line (+ (get p line) 1))
-        (set p s s)
-        (set p at at)
-        (if (>= bad 0) (raise (error p bad (variant _ Syntax)))
-          (if (end p) (next p)
-            (if (= (peek p) 9) (raise (error p at (variant _ Indentation)))
-              (variant _ Ok ()))))))))
+  (if (more p) (do (try/result (read-line p false)) (skip-comments p))
+    (do (set p s "") (set p at 0) (variant _ Ok ()))))
 
 (fn/private separated [(s text/T) (i i32/T)] bool/T
   (let c (unit s i) (or (= c -1) (space c))))
@@ -121,7 +144,7 @@
       (set body pending 0)
       (set body ordinary ordinary))))
 
-(fn/private finish-body [(p Reader) (body Body)] (result/T json/T Error)
+(fn/private finish-body [(body Body)] (result/T json/T Error)
   (let/* [
     (out (get body out))
     (n (get body pending))
@@ -131,34 +154,30 @@
       (_ (if (and (> (text/builder-length out) 0) (> n 0)) 1 0))))]
     (do
       (text/append out (text/repeat "\n" count))
-      (try/result (next p))
       (variant _ Ok (variant _ String (text/of-builder out))))))
 
 (fn/private content [(p Reader) (margin i32/T) (body Body)] (result/T json/T Error)
-  (if (= (get p line) (array/length (get p lines))) (finish-body p body)
+  (if (! (more p)) (do (try/result (next p)) (finish-body body))
     (let/* [
-      (s (array/get (get p lines) (get p line)))
+      (terminated (try/result (read-line p true)))
+      (s (get p s))
       (n (text/code-unit-length s))
-      (at (indent s 0))
+      (at (get p at))
       (width (get body width))]
       ; For an all-blank block the longest empty line determines where comments can resume.
       (if (and (< at n) (or (<= at margin)
         (and (= (unit s at) 35) (or (< at width) (< at (get body leading))))))
-        (finish-body p body)
-        (let bad (invalid s at)
-          (do
-            (set p line (+ (get p line) 1))
-            (if (>= bad 0) (raise (error p bad (variant _ Syntax))) ())
-            (if (and (= at n) (or (= width 0) (<= n width)))
-              (if (> at (get body leading)) (set body leading at) ())
-              (do
-                (if (or (< at width) (< at (get body leading)))
-                  (raise (error p at (variant _ Indentation))) ())
-                (if (= width 0) (set body width at) ())
-                (append-line body (text/slice-code-units s (get body width) n))))
-            (if (or (< (get p line) (array/length (get p lines))) (get p terminated))
-              (set body pending (+ (get body pending) 1)) ())
-            (content p margin body)))))))
+        (do (try/result (skip-comments p)) (finish-body body))
+        (do
+          (if (and (= at n) (or (= width 0) (<= n width)))
+            (if (> at (get body leading)) (set body leading at) ())
+            (do
+              (if (or (< at width) (< at (get body leading)))
+                (raise (error p at (variant _ Indentation))) ())
+              (if (= width 0) (set body width at) ())
+              (append-line body (text/slice-code-units s (get body width) n))))
+          (if terminated (set body pending (+ (get body pending) 1)) ())
+          (content p margin body))))))
 
 (fn/private digit [(c i32/T)] bool/T (and (>= c 49) (<= c 57)))
 
@@ -187,6 +206,100 @@
     (39 (if (= (unit s (+ i 1)) 39) (single-end s (+ i 2)) i))
     (_ (single-end s (+ i 1)))))
 
+; A bad escape always has a positive offset after the opening quote.
+; Negate that position to report an error without allocating a result per escape.
+(fn/private hex-value [(s text/T) (i i32/T) (left i32/T) (value i32/T)] i32/T
+  ; At most eight digits fit in a word and a set sign bit is outside the Unicode range.
+  (if (= left 0) (if (< value 0) 1114112 value)
+    (if (= i (text/code-unit-length s)) (- 0 i)
+      (let digit (match (text/code-unit-at s i)
+        ((:as (:range 48 57) c) (- c 48))
+        ((:as (:range 65 70) c) (- c 55))
+        ((:as (:range 97 102) c) (- c 87))
+        (_ (return (- 0 i))))
+        (hex-value s (+ i 1) (- left 1) (+ (* value 16) digit))))))
+
+; Accept a JSON surrogate pair only as two adjacent four-digit escapes.
+; A malformed second escape leaves the first high surrogate unmatched.
+(fn/private escaped-scalar [(s text/T) (slash i32/T) (code i32/T)] i32/T
+  (let/* [
+    (start (+ slash 2))
+    (value (hex-value s start (if (= code 117) 4 8) 0))]
+    (if (or (< value 0) (character/is-scalar value)) value
+      (if (and (= code 117) (i32/less-unsigned (- value 55296) 1024)
+        (= (unit s (+ start 4)) 92) (= (unit s (+ start 5)) 117))
+        (match (hex-value s (+ start 6) 4 0)
+          ((:as (:range 56320 57343) low)
+            (+ 65536 (+ (* (- value 55296) 1024) (- low 56320))))
+          (_ (- 0 slash)))
+        (- 0 slash)))))
+
+(fn/private escape [(s text/T) (slash i32/T) (code i32/T)] i32/T
+  (match code
+    ((:or 9 32 34 47 92) code)
+    (48 0) (97 7) (98 8) (116 9) (110 10) (118 11) (102 12) (114 13) (101 27)
+    (78 133) (95 160) (76 8232) (80 8233)
+    (120 (hex-value s (+ slash 2) 2 0))
+    ((:or 117 85) (escaped-scalar s slash code))
+    (_ (- 0 (+ slash 1)))))
+
+(fn/private quote-run [(s text/T) (i i32/T)] i32/T
+  (if (= i (text/code-unit-length s)) i
+    (match (text/code-unit-at s i)
+      ((:or 34 92) i)
+      (_ (quote-run s (+ i 1))))))
+
+(fn/private finish-quote [(p Reader) (stop i32/T) (value text/T)] (result/T Token Error)
+  (do
+    (set p at (spaces (get p s) (+ stop 1)))
+    (variant _ Ok (new Token value true))))
+
+; Double the requested size when it fits and cap the buffer at the line length.
+(fn/private grow-quote [(s text/T) (out u16-array/T) (size i32/T) (need i32/T)] u16-array/T
+  (let/* [
+    (limit (text/code-unit-length s))
+    (capacity (if (> need (- limit need)) limit (if (< need 8) (if (< limit 16) limit 16) (* need 2))))
+    (next (u16-array/repeat 0 capacity))]
+    (do
+      (u16-array/copy next 0 out 0 size)
+      next)))
+
+(fn/private quoted [(p Reader) (at i32/T) (size i32/T) (out u16-array/T)] (result/T Token Error)
+  (let s (get p s)
+    (match (unit s at)
+      (-1 (raise (error p at (variant _ Syntax))))
+      (34
+        (let value (ref/cast text/T out)
+          (finish-quote p at (if (= size (u16-array/length out)) value (text/slice-code-units value 0 size)))))
+      (92
+        (let/* [
+          (code (unit s (+ at 1)))
+          (value (escape s at code))
+          (_ (if (< value 0) (raise (error p (- 0 value) (variant _ Syntax))) ()))
+          (wide (> value 65535))
+          (width (match code (120 4) (117 (if wide 12 6)) (85 10) (_ 2)))
+          (need (+ size (if wide 2 1)))
+          (buffer (if (<= need (u16-array/length out)) out (grow-quote s out size need)))]
+          (do
+            (if wide
+              (do
+                (u16-array/set buffer size (+ 55296 (i32/>>> (- value 65536) 10)))
+                (u16-array/set buffer (+ size 1) (+ 56320 (i32/& value 1023))))
+              (u16-array/set buffer size value))
+            (quoted p (+ at width) need buffer))))
+      (_
+        (let/* [
+          (stop (quote-run s (+ at 1)))
+          (_ (if (= stop (text/code-unit-length s)) (raise (error p stop (variant _ Syntax))) ()))
+          (n (- stop at))
+          (need (+ size n))]
+          (if (and (= size 0) (= (text/code-unit-at s stop) 34))
+            (finish-quote p stop (text/slice-code-units s at stop))
+            (let buffer (if (<= need (u16-array/length out)) out (grow-quote s out size need))
+              (do
+                (u16-array/copy buffer size (ref/cast u16-array/T s) at n)
+                (quoted p stop need buffer)))))))))
+
 (fn/private delimiter [(c i32/T)] bool/T
   (match c ((:or 44 91 93 123 125) true) (_ false)))
 
@@ -207,13 +320,7 @@
     (at (get p at))
     (c (peek p))]
     (match c
-      (34
-        (match (json/try-read-string-at s at)
-          ((Err bad) (raise (error p bad (variant _ Syntax))))
-          ((Ok token)
-            (do
-              (set p at (spaces s (get token second)))
-              (variant _ Ok (new Token (get token first) true))))))
+      (34 (quoted p (+ at 1) 0 (ref/cast u16-array/T "")))
       (39
         (let stop (single-end s (+ at 1))
           (if (< stop 0) (raise (error p at (variant _ Syntax)))
@@ -353,25 +460,49 @@
               ((vector/create json/Member)) ((set/create text/T)) token)
             (do (try/result (finish p)) (variant _ Ok (scalar token)))))))))
 
-(fn/private consume-marker [(p Reader) (word text/T)] (result/T unit/T Error)
-  (if (marker p word)
-    (do (set p at 3) (skip p) (finish p))
-    (variant _ Ok ())))
+(fn/private finish-marker [(p Reader)] (result/T unit/T Error)
+  (do
+    (set p at 3)
+    (skip p)
+    (if (line-end p) (variant _ Ok ())
+      (raise (error p (get p at) (variant _ Syntax))))))
+
+; Leave a start marker for the next document and stop at an explicit end marker.
+(fn/private document [(p Reader)] (result/T json/T Error)
+  (let/* [
+    (_ (if (marker p "---")
+      (do (try/result (finish-marker p)) (try/result (next p))) ()))
+    (value (try/result (if (boundary p) (variant _ Ok (variant json/T Null)) (block-value p 0 0))))]
+    (do
+      (if (marker p "...") (try/result (finish-marker p)) ())
+      (if (or (end p) (marker p "---")) (variant _ Ok value)
+        (raise (error p (get p at) (variant _ Indentation)))))))
 
 ; Reads a single configuration document with at most 64 nested collections.
 ; Returns null for an empty document and rejects duplicate keys in each mapping.
 (fn read [(source text/T)] (result/T json/T Error)
   (let/* [
-    (terminated (or (text/ends-with source "\n") (text/ends-with source "\r")))
-    (input (if (= (unit source 0) 65279)
-      (text/slice-code-units source 1 (text/code-unit-length source)) source))
-    (p (new Reader (text/lines input) terminated 0 "" 0))
+    (p (reader source))
     (_ (try/result (next p)))
-    (_ (try/result (consume-marker p "---")))
-    (value (try/result (if (boundary p) (variant _ Ok (variant json/T Null)) (block-value p 0 0))))
-    (_ (try/result (consume-marker p "...")))]
-    (if (end p) (variant _ Ok value)
-      (raise (error p (get p at) (if (marker p "---") (variant _ Unsupported) (variant _ Indentation)))))))
+    (value (try/result (document p)))]
+    (do
+      (if (end p) (try/result (next p)) ())
+      (if (end p) (variant _ Ok value)
+        (raise (error p (get p at) (if (marker p "---") (variant _ Unsupported) (variant _ Indentation))))))))
+
+(fn/private pull [(p Reader)] (result/T (option/T (pair/T json/T Reader)) Error)
+  (do
+    (if (end p) (try/result (next p)) ())
+    (if (end p) (variant _ Ok (variant _ None))
+      (if (marker p "...")
+        (do (try/result (finish-marker p)) (pull p))
+        (variant _ Ok (variant _ Some (pair/make (try/result (document p)) p)))))))
+
+; Reads successive configuration documents on demand and stops after the first error.
+; Yields no values for an empty stream and null for an explicit empty document.
+; Reports positions relative to the start of the stream.
+(fn documents [(source text/T)] (iter/T (result/T json/T Error))
+  (iter/try-unfold (reader source) pull))
 
 ; Reports a value that cannot be written as a YAML configuration document.
 ; Text and number errors carry a zero-based UTF-16 offset within the offending token.

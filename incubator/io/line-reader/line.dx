@@ -1,8 +1,9 @@
 ; @module
-; Reads bounded UTF-8 lines from arbitrary byte chunks.
+; Encodes bounded UTF-8 lines and reads them from arbitrary byte chunks.
 ; Decodes each line once even when a scalar spans chunks.
 ; A consumer failure, a framing error or EOF permanently closes the reader.
 
+(import std/array)
 (import std/byte-array)
 (import std/result)
 (import std/text)
@@ -105,3 +106,26 @@
 ; Reports the byte count at the last callback, including CR and excluding LF.
 ; Counts the line even if the callback returned an error.
 (fn (last-size E) [(s (T E))] i32/T (get s last))
+
+; Distinguishes raw delimiters, length violations and malformed input text.
+; InvalidText carries the zero-based UTF-16 offset of the first unpaired surrogate.
+(enum EncodeError (LineBreak) (TooLong) (InvalidText i32/T))
+
+; Returns one UTF-8 line including LF.
+; The byte limit excludes LF.
+; Rejects negative limits and checks the length before allocating a frame.
+(fn encode [(line text/T) (limit i32/T)] (result/T byte-array/T EncodeError)
+  (let units (text/code-unit-length line)
+    (match limit
+      (_ :when (> units limit) (raise (variant _ TooLong)))
+      (_ :when (or (text/contains line "\r") (text/contains line "\n")) (raise (variant _ LineBreak)))
+      (_
+        (let/* [
+          (invalid (lambda [at] (variant EncodeError InvalidText at)))
+          ; A UTF-16 code unit needs at most three UTF-8 bytes.
+          ; Count exactly only when the upper bound could exceed the limit.
+          (_ (if (> units (i32// limit 3))
+            (let size (try/result (utf8/encoded-length line) :map-error invalid)
+              (if (or (i64/> size (i64/from-i32 limit)) (i64/> size (i64/from-i32 2147483646)))
+                (raise (variant _ TooLong)) ())) ()))]
+          (result/map-error (utf8/encode (text/join (array/literal _ line "\n") "")) invalid))))))

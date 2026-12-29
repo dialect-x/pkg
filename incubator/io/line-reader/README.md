@@ -1,6 +1,6 @@
 # Bounded UTF-8 lines
 
-Use `line` to read LF-delimited records when input arrives in arbitrary chunks.
+Use `line` to read LF-delimited records in chunks or [encode a record](#encode-one-record) for a byte stream.
 You supply the byte limit per line and a callback.
 The reader tracks an incomplete line across chunks, including a split UTF-8 scalar.
 It needs no file or network access.
@@ -33,6 +33,34 @@ The caller explicitly accepts the final `x` without an LF.
       (match (array/of-vector out) ((:array "é" "x") true) (_ false)))))
 ```
 
+## Encode one record
+
+`line/encode` takes a text payload and its byte limit.
+It returns UTF-8 bytes with one LF appended.
+The limit excludes that LF.
+Use this for protocols that split on LF or CRLF and require a single physical line.
+For JSON, serialize the value first so line breaks inside a string are already escaped.
+
+```dx
+(import line)
+(import std/byte-array)
+(import std/result)
+
+(test "a three-byte payload and a terminator"
+  (match (line/encode "雪" 3)
+    ((Ok bytes)
+      (and (= (byte-array/length bytes) 4)
+        (= (byte-array/get bytes 3) 10)))
+    (_ false)))
+```
+
+- `TooLong` includes a negative limit or a frame too large for a byte array.
+  The encoder checks the UTF-16 length as a lower bound before scanning for delimiters.
+  It checks encoding errors before the exact byte limit.
+- `LineBreak` rejects a raw CR or LF.
+  The reader still passes incoming CR through.
+- `InvalidText` carries the zero-based UTF-16 offset of the first unpaired surrogate in the payload.
+
 ## Boundaries and failure
 
 - `create` counts bytes excluding LF.
@@ -61,7 +89,7 @@ For bounded I/O callbacks that supply or receive raw byte chunks, see [Stream](.
 
 ## Try it
 
-Run the tests and example from the collection root with dX v0.17.0.
+Run the tests and examples from the collection root with dX v0.17.0.
 
 ```sh
 dx test incubator/io/line-reader

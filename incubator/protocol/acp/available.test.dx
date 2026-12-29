@@ -1,0 +1,101 @@
+(import available)
+(import std/array)
+(import std/json)
+(import std/jsonrpc)
+(import std/text)
+
+(struct/private InputFixture [(name text/T) (description text/T) (input json/T)] :derive [json/Encode])
+(struct/private MissingInputFixture [(name text/T) (description text/T)] :derive [json/Encode])
+(struct/private MissingDescriptionFixture [(name text/T)] :derive [json/Encode])
+(struct/private BadHint [(hint i32/T)] :derive [json/Encode])
+
+(fn/private payload [(req jsonrpc/Request)] json/T
+  (match (get req params)
+    ((Some (Named fields))
+      (let data (variant json/T Object fields)
+        (match (json/field data "sessionId")
+          ((Some (String "session-17"))
+            (match (json/field data "update") ((Some update) update) (_ (variant _ Null))))
+          (_ (variant _ Null)))))
+    (_ (variant _ Null))))
+
+(test "notify uses the session/update envelope and available-commands discriminator"
+  (let req (available/notify "session-17"
+    (array/literal available/Command
+      (new available/Command "read" "Read a file" (variant _ None))))
+    (and
+      (jsonrpc/is-notification req)
+      (text/= (get req method) "session/update")
+      (match ((json/decode available/Update) (payload req))
+        ((Ok {sessionUpdate "available_commands_update" availableCommands (:array {name "read" input (None)})}) true)
+        (_ false)))))
+
+(test "an omitted command input decodes as None"
+  (match ((json/decode available/Command)
+    (json/of (new MissingInputFixture "read" "Read a file")))
+    ((Ok {name "read" description "Read a file" input (None)}) true)
+    (_ false)))
+
+(test "an explicit null command input decodes as None"
+  (match ((json/decode available/Command)
+    (json/of (new InputFixture "read" "Read a file" (variant _ Null))))
+    ((Ok {name "read" description "Read a file" input (None)}) true)
+    (_ false)))
+
+(test "a hinted command input decodes"
+  (match ((json/decode available/Command)
+    (json/of (new InputFixture "search" "Search records"
+      (json/of (new available/Hint "path")))))
+    ((Ok {name "search" description "Search records"
+      input (Some {hint "path"})}) true)
+    (_ false)))
+
+(test "an empty menu still sends an available commands update"
+  (let req (available/notify "session-17" (array/literal available/Command))
+    (match ((json/decode available/Update) (payload req))
+      ((Ok {sessionUpdate "available_commands_update" availableCommands (:array)}) true)
+      (_ false))))
+
+(test "a command without a hint writes an explicit null"
+  (let value (json/of (new available/Command "read" "Read a file" (variant _ None)))
+    (match (json/field value "input")
+      ((Some (Null)) true)
+      (_ false))))
+
+(test "available commands retain caller order and input hints"
+  (let/* [
+    (first (new available/Command "first" "First command" (variant _ Some (new available/Hint "path"))))
+    (second (new available/Command "second" "Second command" (variant _ None)))
+    (req (available/notify "session-17" (array/literal _ first second)))]
+    (match ((json/decode available/Update) (payload req))
+      ((Ok {availableCommands (:array {name "first" input (Some {hint "path"})} {name "second" input (None)})}) true)
+      (_ false))))
+
+(test "a malformed non-null hint is rejected"
+  (match ((json/decode available/Command)
+    (json/of (new InputFixture "read" "Read a file"
+      (json/of (new BadHint 42)))))
+    ((Err _) true)
+    ((Ok _) false)))
+
+(test "a command input object must include its hint"
+  (match ((json/decode available/Command)
+    (json/of (new InputFixture "read" "Read a file" (variant _ Object (array/literal _)))))
+    ((Err _) true)
+    ((Ok _) false)))
+
+(test "a missing required description is rejected"
+  (match ((json/decode available/Command)
+    (json/of (new MissingDescriptionFixture "read")))
+    ((Err _) true)
+    ((Ok _) false)))
+
+(struct/private Menu [(sessionUpdate text/T) (availableCommands (array/T json/T))] :derive [json/Encode])
+
+(test "a malformed hint rejects the whole menu"
+  (let menu (new Menu "available_commands_update" (array/literal _
+    (json/of (new MissingInputFixture "read" "Read a file"))
+    (json/of (new InputFixture "find" "Find records" (json/of (new BadHint 42))))))
+    (match ((json/decode available/Update) (json/of menu))
+      ((Err _) true)
+      (_ false))))

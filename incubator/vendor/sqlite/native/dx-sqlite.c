@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { PREPARE, BIND, STEP, READ, FINISH };
+enum { PREPARE, BIND, STEP, READ, FINISH, EXECUTE };
 enum { EMPTY = -1, TRAILING = -2, NUL_BYTE = -3, BUSY = -4 };
 
 // The guest uses little-endian memory even on a big-endian host.
@@ -119,6 +119,15 @@ static int dispatch(dx_sqlite *db, uint8_t *p, size_t capacity, int op, int a, i
       return read_column(stmt, a, b, p, capacity);
     case FINISH:
       return dx_sqlite_finish(db);
+    case EXECUTE: {
+      int rc;
+      do {
+        rc = sqlite3_step(stmt);
+      } while (rc == SQLITE_ROW);
+      if (rc != SQLITE_DONE) return rc;
+      rc = sqlite3_reset(stmt);
+      return rc == SQLITE_OK ? sqlite3_clear_bindings(stmt) : rc;
+    }
     default:
       return SQLITE_MISUSE;
   }

@@ -1,0 +1,193 @@
+(import view)
+(import std/byte-array)
+(import std/equal)
+(import std/gen)
+(import std/iter)
+(import std/option)
+
+(fn/private i [(n i32/T)] i64/T (i64/from-i32 n))
+
+(fn/private found [(v view/T) (needle byte-array/T) (at i64/T)] bool/T
+  (match (view/find v needle)
+    ((Some offset) (i64/= at offset))
+    (_ false)))
+
+(test "empty and overlong patterns require no access and single bytes need no copy"
+  (let/* [
+    (calls (array/literal _ 0))
+    (v (view/of-source (i 1)
+      (lambda [start end byte]
+        (do (array/set calls 0 (+ (array/get calls 0) 1))
+          (if (and (i64/= start (i 0)) (i64/= end (i 1)) (= byte 255)) start (i -1))))
+      (lambda [_ _ _ _] (trap))))]
+    (and
+      (found v (byte-array/literal) (i 0))
+      (found (view/of-bytes (byte-array/literal)) (byte-array/literal) (i 0))
+      (option/is-none (view/find v (byte-array/literal 0 0)))
+      (= (array/get calls 0) 0)
+      (found v (byte-array/literal 255) (i 0))
+      (= (array/get calls 0) 1))))
+
+(test "nested slices return the first relative match and observe changes to borrowed bytes"
+  (let/* [
+    (bytes (byte-array/literal 9 0 255 0 255 0 255 0 255 9))
+    (needle (byte-array/literal 0 255))]
+    (match (view/slice (view/of-bytes bytes) (i 1) (i 9))
+      ((Some outer)
+        (match (view/slice outer (i 1) (i 7))
+          ((Some inner)
+            (and
+              (found inner needle (i 1))
+              (do (byte-array/set bytes 3 5) (found inner needle (i 3)))
+              (do (byte-array/set bytes 6 5) (option/is-none (view/find inner needle)))))
+          (_ false)))
+      (_ false))))
+
+(test "a match can be longer than two transfer pages"
+  (let/* [
+    (n 131075)
+    (needle (byte-array/repeat 65 n))
+    (data (byte-array/repeat 65 (+ 3 n)))]
+    (do
+      (byte-array/set needle (- n 1) 66)
+      (byte-array/set data (+ n 2) 66)
+      (found (view/of-bytes data) needle (i 3)))))
+
+(test "overlapping prefixes can fall back more than once across a block boundary"
+  (let/* [
+    (end 65537)
+    (bytes (byte-array/create (+ end 6)))
+    (needle (byte-array/literal 97 98 97 97 98 97 97))]
+    (do
+      ; The first two candidates fail so the first block starts at byte one.
+      (byte-array/set bytes 6 97)
+      (byte-array/set bytes 7 97)
+      (byte-array/copy bytes (- end 6) needle 0 6)
+      (byte-array/copy bytes end needle 1 6)
+      (found (view/of-bytes bytes) needle (i (- end 1))))))
+
+(test "search skips a large gap and copies the final two bytes without narrowing the offset"
+  (let/* [
+    (end (i64/literal "9223372036854775807"))
+    (first (i64/- end (i 2)))
+    (v (view/of-source end
+      (lambda [from limit target]
+        (if (and (i64/= from (i 1)) (i64/= limit end) (= target 7))
+          (i64/- end (i 1)) (i -1)))
+      (lambda [from out at n]
+        (if (and (i64/= from first) (= n 2))
+          (do (byte-array/set out at 0) (byte-array/set out (+ at 1) 7))
+          (trap)))))]
+    (and
+      (option/is-none (view/find v (byte-array/literal 0 8)))
+      (found v (byte-array/literal 0 7) first))))
+
+(test "a page with no partial match skips a distant gap before the last possible match"
+  (let/* [
+    (end (i64/literal "9223372036854775807"))
+    (last (i64/- end (i 129)))
+    (first (byte-array/create 65536))
+    (needle (byte-array/repeat 1 129))
+    (v (view/of-source end
+      (lambda [start limit target]
+        (if (and (i64/= limit end) (= target 7))
+          (if (i64/<= start (i 128)) (i 128) (i64/- end (i 1)))
+          (trap)))
+      (lambda [from out at count]
+        (if (and (i64/= from (i 0)) (= count 65536))
+          (byte-array/copy out at first 0 count)
+          (if (and (i64/= from last) (= count 129))
+            (byte-array/copy out at needle 0 count)
+            (trap))))))]
+    (do
+      (byte-array/set first 128 7)
+      (byte-array/set needle 128 7)
+      (found v needle last))))
+
+(test "a search outside the requested range cannot trigger an out-of-range copy"
+  (let calls (array/literal _ 0)
+    (and
+      (iter/all (iter/range 0 2) (lambda [side]
+        (let v (view/of-source (i 12)
+          (lambda [lo hi _] (if (= side 0) (i64/- lo (i 1)) hi))
+          (lambda [_ _ _ _] (array/set calls 0 (+ 1 (array/get calls 0)))))
+          (match (view/slice v (i 4) (i 9))
+            ((Some part) (option/is-none (view/find part (byte-array/literal 0 0))))
+            (_ false)))))
+      (= (array/get calls 0) 0))))
+
+(struct/private Calls [(mut finds i32/T) (mut copies i32/T) (mut bytes i32/T)])
+
+(fn/private counted [(bytes byte-array/T) (calls Calls)] view/T
+  (let source (view/of-bytes bytes)
+    (view/of-source (view/length source)
+      (lambda [start end byte]
+        (do
+          (set calls finds (+ (get calls finds) 1))
+          (match (view/slice source start end)
+            ((Some part)
+              (match (view/find-byte part byte)
+                ((Some delta) (i64/+ start delta))
+                (_ (i -1))))
+            (_ (trap)))))
+      (lambda [from out at count]
+        (do
+          (set calls copies (+ (get calls copies) 1))
+          (set calls bytes (+ (get calls bytes) count))
+          (if (view/read-into source from out at count) () (trap)))))))
+
+(test "distant false candidates copy just the requested bytes"
+  (let/* [
+    (bytes (byte-array/create 65536))
+    (calls (new Calls 0 0 0))]
+    (do
+      (byte-array/set bytes 1 7)
+      (byte-array/set bytes 1025 7)
+      (byte-array/set bytes 65534 8)
+      (byte-array/set bytes 65535 7)
+      (and
+        (found (counted bytes calls) (byte-array/literal 8 7) (i 65534))
+        (<= (get calls finds) 3)
+        (<= (get calls bytes) 6)))))
+
+(test "frequent final bytes use bounded copies and carry a partial match into the last short block"
+  (let/* [
+    (at 262144)
+    (n (+ at 3))
+    (bytes (byte-array/repeat 65 n))
+    (calls (new Calls 0 0 0))]
+    (do
+      (byte-array/set bytes at 66)
+      (and
+        (found (counted bytes calls) (byte-array/literal 66 65 65) (i at))
+        (<= (get calls finds) 6)
+        (<= (get calls copies) 6)
+        (<= (get calls bytes) (+ n 3))))))
+
+(test "matches and misses agree at both probe and page boundaries"
+  (iter/all (iter/of-array (array/literal _ 2 127 128 129 65535 65536 65537))
+    (lambda [n]
+      (let/* [
+        (needle (byte-array/repeat 1 n))
+        (bytes (byte-array/repeat 1 (+ (* n 2) 1)))
+        (v (view/of-bytes bytes))]
+        (do
+          (byte-array/set needle 0 255)
+          (and
+            (option/is-none (view/find v needle))
+            (do (byte-array/set bytes (+ n 1) 255)
+              (found v needle (i (+ n 1))))))))))
+
+(fn/private reference [(bytes byte-array/T) (needle byte-array/T)] (option/T i64/T)
+  (let n (byte-array/length needle)
+    (option/map (iter/find (iter/range 0 (+ 1 (- (byte-array/length bytes) n))) (lambda [start]
+      (iter/all (iter/range 0 n)
+        (lambda [j] (= (byte-array/get bytes (+ start j)) (byte-array/get needle j)))))) i)))
+
+(test "generated binary sequences agree with comparing every possible start" [seed]
+  (let/* [
+    (bit (gen/below 2))
+    ([items pattern] (gen/sample (gen/both (gen/array bit 48) (gen/array bit 10)) seed))
+    (bytes (byte-array/of-array items))
+    (needle (byte-array/of-array pattern))]
+    (equal/same (view/find (view/of-bytes bytes) needle) (reference bytes needle))))

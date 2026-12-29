@@ -19,9 +19,17 @@
       (or (<= extra 0) (!= (memory/grow scratch extra) -1)))))
 
 (fn/private write [(bytes byte-array/T) (n i32/T)] unit/T
-  (if (= n 0) ()
-    (let at (- n 1)
-      (do (memory/store-byte scratch at (byte-array/get bytes at)) (write bytes at)))))
+  (if (< n 4)
+    (if (= n 0) ()
+      (let at (- n 1)
+        (do (memory/store-byte scratch at (byte-array/get bytes at)) (write bytes at))))
+    (let at (- n 4)
+      (do
+        (memory/store-byte scratch at (byte-array/get bytes at))
+        (memory/store-byte scratch :offset 1 at (byte-array/get bytes (+ at 1)))
+        (memory/store-byte scratch :offset 2 at (byte-array/get bytes (+ at 2)))
+        (memory/store-byte scratch :offset 3 at (byte-array/get bytes (+ at 3)))
+        (write bytes at)))))
 
 ; Copies a SQL string or bound value into the scratch buffer.
 (fn stage [(bytes byte-array/T)] bool/T
@@ -29,9 +37,17 @@
     (and (reserve n) (do (write bytes n) true))))
 
 (fn/private copy [(out byte-array/T) (n i32/T)] byte-array/T
-  (if (= n 0) out
-    (let at (- n 1)
-      (do (byte-array/set out at (memory/load-byte scratch (+ at 8))) (copy out at)))))
+  (if (< n 4)
+    (if (= n 0) out
+      (let at (- n 1)
+        (do (byte-array/set out at (memory/load-byte scratch :offset 8 at)) (copy out at))))
+    (let at (- n 4)
+      (do
+        (byte-array/set out at (memory/load-byte scratch :offset 8 at))
+        (byte-array/set out (+ at 1) (memory/load-byte scratch :offset 9 at))
+        (byte-array/set out (+ at 2) (memory/load-byte scratch :offset 10 at))
+        (byte-array/set out (+ at 3) (memory/load-byte scratch :offset 11 at))
+        (copy out at)))))
 
 ; Takes a snapshot of the current text, blob or error message.
 (fn bytes [] byte-array/T
@@ -57,3 +73,6 @@
 
 ; Releases the active statement.
 (fn finish [] i32/T (request 4 0 0 0))
+
+; Discards result rows and resets the statement and its bindings after success.
+(fn execute [] i32/T (request 5 0 0 0))
