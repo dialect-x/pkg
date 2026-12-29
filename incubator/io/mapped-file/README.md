@@ -1,182 +1,107 @@
-# Read-only file views
+# Memory mapping for WASI components
 
-Use `file/mapped` to search a large file or copy a small range into dX.
-The application chooses one regular file and maps it with the [Wasmtime adapter](native/dx-mapped-file.h).
-A guest can read the entire file.
-It receives no file descriptor, host address or path.
+Use [`dx:mmap/mapping@0.1.0`](wit/mmap.wit) to map regular files or allocate anonymous memory on a 64-bit POSIX host.
+A file descriptor and its mappings have independent lifetimes.
+Map a page-aligned range, close the descriptor and use each region until the guest unmaps or drops it.
 
-**Keep the contents and file size stable throughout the mapping.**
-A private mapping does not freeze a file.
-Truncation by another writer can terminate the host process.
-For a live stream, use [Stream](../../../stable/io/stream) instead.
+The [native provider](native/provider.c) calls the operating system's [`mmap`](https://man7.org/linux/man-pages/man3/mmap.3p.html), `mprotect`, `msync`, `madvise`, `mincore` and `munmap`.
+This package defines the WIT contract.
+File descriptors and addresses stay in the host.
+For read-only slices, record iteration and a core Wasm adapter for an application-selected file, see [file views](view.md).
 
-## Try a view
+**Keep every mapped file at least as large as the mapped range.**
+Truncation by another writer can terminate the host process with a bus error.
+A private mapping is copy-on-write and does not guarantee a snapshot of concurrent file changes.
+Run trusted guests because the provider opens files with the host process's permissions.
 
-The `view` namespace also works on byte arrays without the native adapter.
-A slice borrows its bytes and starts counting at zero.
-Changes to an underlying array remain visible through its slices.
+## Count bytes before the first newline
 
-```dx
-(import view)
-(import std/option)
-(import std/utf8)
-
-(fn/private first-line [(v view/T)] (option/T text/T)
-  (let/* [
-    (limit (i64/from-i32 4097))
-    (size (view/length v))
-    (head (try/option (view/slice v (i64/from-i32 0) (if (i64/< size limit) size limit))))
-    (end (try/option (view/find-byte head 10)))
-    (line (try/option (view/read head (i64/from-i32 0) (i64/low-bits end))))]
-    (match (utf8/decode line)
-      ((Ok s) (variant _ Some s))
-      (_ (variant _ None)))))
-
-(test "the reader copies only the first line"
-  (let input (view/of-bytes (byte-array/literal 72 105 10 255))
-    (match (first-line input) ((Some "Hi") true) (_ false))))
-
-(test "a delimiter after the search limit does not complete the line"
-  (let b (byte-array/repeat 65 4098)
-    (do
-      (byte-array/set b 4097 10)
-      (match (first-line (view/of-bytes b)) ((None) true) (_ false)))))
-```
-
-The slice limits the search to 4,096 bytes of content plus one LF byte.
-The final copy excludes LF.
-
-## Scan records without copying them
-
-`view/records` returns an iterator of borrowed views.
-Pass `10` for LF-delimited records or `0` for NUL-delimited names.
-Each pull searches for one terminator and excludes it from the result.
-Two adjacent terminators produce an empty record between them.
-A final terminator adds no extra record and a nonempty unterminated suffix counts as a record.
-An empty view or a terminator outside 0 through 255 yields no records.
-
-This example skips a binary record, finds the first record containing `=` and copies only that record.
-It checks the 64-bit length before converting it to a copy count.
-
-```dx
-(import view)
-(import std/iter)
-(import std/option)
-(import std/utf8)
-
-(fn/private assignment [(v view/T)] (option/T text/T)
-  (let/* [
-    (records (view/records v 10))
-    (row (try/option (iter/find records (lambda [r] (option/is-some (view/find-byte r 61))))))
-    (n (view/length row))]
-    (if (i64/> n (i64/from-i32 1024)) (variant _ None)
-      (let data (try/option (view/read row (i64/from-i32 0) (i64/low-bits n)))
-        (match (utf8/decode data)
-          ((Ok s) (variant _ Some s))
-          (_ (variant _ None)))))))
-
-(test "only the matching record needs to be UTF-8"
-  (let v (view/of-bytes (byte-array/literal 255 10 120 61 49 10 255))
-    (match (assignment v) ((Some "x=1") true) (_ false))))
-```
-
-Each record starts at offset zero and borrows the same source as its parent.
-An LF search leaves CR in the record.
-Use the [line reader](../line-reader) for bounded UTF-8 input arriving in chunks.
-On a mapping, each pull makes one host search when bytes remain.
-For many short records, scanning pages copied with `read-into` can be faster.
-
-## Choose an operation
-
-Offsets and lengths of views use signed 64-bit integers.
-Copy counts and destination indices use signed 32-bit integers.
-All ranges include their start and exclude their end.
-
-| Operation | Result |
-| --- | --- |
-| `view/length v` | Counts the bytes in `v`. |
-| `view/slice v start end` | Borrows that part of the view or returns `None` for an invalid range. |
-| `view/find-byte v byte` | Returns the first relative offset or `None` for an absent or invalid byte. |
-| `view/records v byte` | Yields a borrowed view for each record separated by that byte. |
-| `view/read v offset count` | Copies exactly that many bytes into a new array or returns `None` for an invalid range. |
-| `view/read-into v offset out at count` | Copies into an existing array or returns `false` without writing if either range is invalid. |
-| `view/find v bytes` | Returns the first relative offset of the byte sequence or `None` if absent. |
-
-A single-byte search runs directly on the host bytes.
-Reads copy through one 64 KiB transfer page into a WasmGC array.
-Use `read-into` with a reusable buffer to bound guest memory.
-For another source with a known size, supply the two callbacks described by [`view/of-source`](view.dx).
-Use this constructor only when every valid range can be searched and copied in full.
-
-### Find a sequence across pages
-
-Use `view/find` for delimiters containing several bytes, including those that straddle a 64 KiB transfer boundary.
-An empty pattern matches at zero even in an empty view.
-Offsets count bytes from the start of the view.
-
-```dx
-(import view)
-(import std/option)
-
-(fn/private header [(v view/T)] (option/T view/T)
-  (let end (try/option (view/find v (byte-array/literal 13 10 13 10)))
-    (view/slice v (i64/from-i32 0) end)))
-
-(test "the first blank line ends the borrowed header"
-  (let v (view/of-bytes (byte-array/literal 65 13 10 66 13 10 13 10 67))
-    (match (header v)
-      ((Some head) (i64/= (view/length head) (i64/from-i32 4)))
-      (_ false))))
-```
-
-The search asks the source for a possible final byte before copying data.
-It checks isolated short candidates in a reusable buffer.
-For long patterns or frequent candidates it uses a prefix table and carries partial matches between blocks.
-The extra space depends on the pattern length and a block of at most 64 KiB.
-
-## Embed a mapped file
-
-[Pin the package](../../../README.md#try-a-package) at `incubator/io/mapped-file` with the dependency name `input`.
-Save this module as `check.dx` and run `dx build --module check.dx -o check.wasm`.
-
-```lisp
-(import input/file)
-(import input/view)
-(import std/option)
-
-; Checks the first four bytes of an image before decoding it.
-(fn png-prefix [] bool/T
-  (match (view/read (file/mapped) (i64/from-i32 0) 4)
-    ((Some b)
-      (and (= (byte-array/get b 0) 137) (= (byte-array/get b 1) 80)
-        (= (byte-array/get b 2) 78) (= (byte-array/get b 3) 71)))
-    (_ false)))
-```
-
-The ordinary `dx run` host does not provide the `dx_mapped_file_v1` import.
-Get the [C source](native/dx-mapped-file.c) and [header](native/dx-mapped-file.h) from the same package revision as the dX code.
-The [test host](tools/check-host.c) shows how to link and call the module.
-
-1. Open a regular file for reading on a 64-bit POSIX host.
-2. Call `dx_mapped_file_link(linker, fd)` before instantiating the guest.
-   Handle any returned Wasmtime error and close the descriptor.
-3. Use the linker only for guests that should share that file.
-   Each instance can still read its mapping after the linker is deleted.
-4. Release the stores and linker when done.
-   Wasmtime unmaps the file when it drops the last reference to the host function.
-
-Empty files work without a mapping.
-A nonempty file must fit in the available virtual address space.
-
-## Run the checks
-
-With dX v0.19.0, a C11 compiler and the Wasmtime 48 C API, run these commands from the collection root.
+Use dX v0.21.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with WASI and component support.
+Run these commands from the collection root.
 
 ```sh
-dx test incubator/io/mapped-file
-dx test incubator/io/mapped-file/README.md
+set -eu
 export WASMTIME_C_API=/absolute/path/to/wasmtime-c-api
-bash incubator/io/mapped-file/tools/test-host.sh
+work=$(mktemp -d)
+bash tools/build-host.sh -o "$work/host" mmap
+bash tools/build-example.sh mmap "$work/guest"
+printf '🍋Hello\nsecond' > "$work/data"
+"$work/host" "$work/guest/app.wasm" "$work/data"
 ```
 
-Add `--sparse` to the last command on a filesystem with sparse file support to exercise a read across the 4 GiB boundary.
+The [command](example/app.dx.in) prints `9` because the first line contains a four-byte emoji and five ASCII characters.
+It maps the file and uses a native byte search.
+Only the offset crosses back to the guest.
+An empty file returns zero without a mapping.
+
+## Use the contract
+
+The [example project](example/lib.dx.in) loads the published contract through `(depend files)` in its target world.
+To consume a [Git pin](../../../README.md#try-a-package), change the local `files` dependency to a Git dependency on `incubator/io/mapped-file` and run `dx fetch`.
+Add `import dx:mmap/mapping@0.1.0;` to your [WIT world](example/app.wit).
+Generate the guest modules with `dx deps --wit --target app --write-adapters app` and verify them with `dx deps --wit --target app --check-adapters app`.
+Build a [host](../../../tools/README.md) with the same contract to run the resulting component.
+
+For example, the following function writes four bytes at the start of a writable file.
+It extends shorter files and preserves any remaining bytes.
+
+```lisp
+(import incoming :as mm)
+(import wit-type :as t)
+(import std/result)
+
+(fn/private store [(r t/resource--region)] (result/T unit/T t/record--system-error)
+  (let zero (i64/from-i32 0)
+    (do
+      (try/result (mm/mapping--region--write r zero (byte-array/literal 1 2 3 4)))
+      (mm/mapping--region--sync r zero (i64/from-i32 4) (variant _ case-wait)))))
+
+; Stores a four-byte header through a shared mapping.
+(fn header [(file t/resource--file)] (result/T unit/T t/record--system-error)
+  (let/* [
+    (length (i64/from-i32 4))
+    (_ (try/result (mm/mapping--file--extend file length)))
+    (r (try/result (mm/mapping--file--map file (i64/from-i32 0) length (variant _ case-shared) (variant _ case-read-write))))
+    (answer (store r))]
+    (do (t/drop--region r) answer)))
+```
+
+## Choose the mapping
+
+| Operation | Behavior |
+| --- | --- |
+| `open`, `file.size`, `file.extend`, `file.close` | Read-only and read-write require an existing file. Create opens a new or existing file without truncation. Extend uses `ftruncate` only to grow a writable file. Coordinate size changes with other writers. |
+| `file.map` | Map a nonempty range within the file. The file offset must be a multiple of `page-size()`. The length can end partway through a page. |
+| `anonymous` | Allocate zero-filled pages with the requested access and sharing mode. |
+| `region.protect`, `region.access` | Select no access, read, write or read-write. Shared writable mappings require a writable file. Private writes are possible on a read-only file. |
+| `region.split` | At an interior page boundary, keep the prefix in the original resource and take ownership of the suffix. Protect or unmap either independently. |
+| `region.read`, `region.write` | Transfer bytes by value. Use bounded chunks because the component runtime also needs storage for byte lists. |
+| `region.fill`, `region.find-byte`, `region.copy-within` | Work directly on the native mapping. Search returns a region-relative byte offset. Copy accepts overlaps. |
+| `region.sync` | Request synchronous or asynchronous writeback of a shared file range with [`msync`](https://man7.org/linux/man-pages/man3/msync.3p.html). Explicit sync reports errors before unmapping. |
+| `region.advise` | Pass an access hint to [`madvise`](https://man7.org/linux/man-pages/man2/madvise.2.html). The `dont-need` hint can discard private changes on Linux. |
+| `region.residency` | Return one byte per page from [`mincore`](https://man7.org/linux/man-pages/man2/mincore.2.html). A value of one reports a resident page at the time of the call. |
+| `region.unmap` | Release all pages owned by this region and report the system result. |
+
+Offsets and lengths use unsigned 64-bit WIT integers except for the 32-bit byte count of a single read.
+The dX adapters use the bit patterns of `i64/T` and `i32/T`.
+Byte operations allow an empty range at the end.
+Sync, advice and residency require a page-aligned start and a positive length.
+Get the page size from the host because it differs between systems.
+
+Drop each resource through `wit-type` even after a successful explicit close or unmap.
+The host releases remaining resources on teardown.
+Errors contain a native errno code, symbolic name when known and diagnostic.
+Use the name for portable checks such as `EINVAL` for an invalid range or `EACCES` for a forbidden operation.
+After an operating-system [`mprotect` failure](https://man7.org/linux/man-pages/man3/mprotect.3p.html), the provider blocks byte access until protection succeeds again.
+This interface supports data mappings with host-selected addresses and does not expose executable mappings or fixed addresses.
+
+## Check the implementation
+
+```sh
+bash incubator/io/mapped-file/tools/test-provider.sh
+bash incubator/io/mapped-file/tools/test-provider.sh --sparse --sanitize
+```
+
+The [tests](tools/check.dx.in) exercise every operation through a WASI command.
+The optional sparse case maps a 4 GiB file plus four bytes on a filesystem that supports sparse files.
+The sanitizer build needs AddressSanitizer and UndefinedBehaviorSanitizer.

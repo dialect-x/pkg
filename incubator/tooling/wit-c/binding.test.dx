@@ -62,6 +62,21 @@
           (text/contains h "wit_write_s32(error)")))
       (_ false))))
 
+(test "the operation list preserves the owner of methods with the same name"
+  (let source (document
+    (text/format "{'name':'row','kind':'resource'},{'name':'table','kind':'resource'},"
+      "{'kind':{'handle':{'borrow':0}}},{'kind':{'handle':{'borrow':1}}}")
+    "'row':0,'table':1"
+    (text/format
+      "'[method]row.close':{'kind':{'method':0},'params':[{'name':'self','type':2}]},"
+      "'[method]table.close':{'kind':{'method':1},'params':[{'name':'self','type':3}]},"
+      (read-call "'s32'")))
+    (and
+      (match (binding/functions source "demo:sample/api@1.0.0")
+        ((Ok (:array "[method]row.close" "[method]table.close" "read-all")) true)
+        (_ false))
+      (result/is-err (binding/functions source "demo:sample/api@1.0.1")))))
+
 (test "the generator rejects a method on the wrong resource"
   (rejected
     (document

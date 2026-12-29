@@ -24,31 +24,23 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 export DX_CACHE_DIR="$work/cache"
 bash tools/build-host.sh -o "$work/host" sqlite
-package=incubator/vendor/sqlite
-mkdir "$work/cli" "$work/io" "$work/wit" "$work/sqlite" "$work/stream"
-cp stable/io/stream/{lib,chunk}.dx "$work/stream/"
-cp tools/wasi/cli.wit "$work/cli/"
-cp tools/wasi/io.wit "$work/io/"
-cp -R "$package/wit" "$package/lib.dx" "$package/database.dx" "$package/host.dx" "$work/sqlite/"
-cp "$package/example/app.wit" "$work/wit/"
-cp "$package/example/lib.dx.in" "$work/lib.dx"
-cp "$package/example/app.dx.in" "$work/app.dx"
+bash tools/build-example.sh sqlite "$work/guest"
 cd "$work"
-dx deps --wit --target app --write-adapters app
-dx build --target app -o kv.wasm
-./host kv.wasm notes.db title "Ada's notebook"
-./host kv.wasm notes.db title
+./host guest/app.wasm notes.db title "Ada's notebook"
+./host guest/app.wasm notes.db title
 ```
 
 Both commands print `Ada's notebook`.
 Run `sqlite3 notes.db 'SELECT k,v FROM kv'` to read the same row with the native SQLite shell.
 The temporary directory contains the database, generated adapters, component and host.
+The [example builder](../../../tools/build-example.sh) stages the project and runs the generation and build commands below.
 
 ## Use the contract in your project
 
 Start with the [world](example/app.wit) and [target](example/lib.dx.in).
 Replace the local `(depend store (path "sqlite"))` with a [pinned dependency](../../../README.md#try-a-package) on `incubator/vendor/sqlite` and run `dx fetch`.
 Keep `(depend store)` in the target's world so dX loads the WIT package from that pin.
+Keep the example’s local stream dependency or pin `stable/io/stream` at the same revision.
 The [stream library](../../../stable/io/stream) divides each line into writes of at most 4,096 bytes, including the final newline.
 The command imports a [subset of WASI CLI](../../../tools/wasi/cli.wit) and [WASI I/O](../../../tools/wasi/io.wit) for arguments and output.
 Use the same collection revision to [build the native host](../../../tools/build-host.sh).
@@ -80,7 +72,7 @@ For example, the following function binds a key and copies the first result befo
 ```
 
 Use `dx deps --wit --target app --check-adapters app` to check that generated files match the current world.
-Inspect the final component with `wasm-tools component wit kv.wasm` to see which methods it needs.
+Inspect the final component with `wasm-tools component wit guest/app.wasm` to see which methods it needs.
 The native host runs the `wasi:cli/run` export and supplies the SQLite imports.
 Plain `dx run` does not supply this provider.
 

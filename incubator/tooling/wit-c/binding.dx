@@ -175,3 +175,8 @@
 ; Selects a versioned interface such as example:store/data@1.0.0 and prefixes its native symbols.
 (fn header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
   (result/map (def/parse document id prefix) emit))
+
+; Lists the linker names of a supported interface in declaration order, including method owners.
+(fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)
+  (result/map (def/parse document id "host")
+    (lambda [api] (array/map (get api functions) (lambda [f] (get f name))))))

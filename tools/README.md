@@ -1,0 +1,51 @@
+# Native providers for WASI commands
+
+Choose a [SQLite](../incubator/vendor/sqlite) database, [memory mapping](../incubator/io/mapped-file) or both when building a native command host.
+The host registers only the requested WIT interfaces alongside WASI.
+Native providers run with the process's permissions.
+Use trusted components and inputs.
+
+Use dX v0.21.0, wasm-tools 1.264.0, a C11 compiler and the Wasmtime 48 C API with component and WASI support.
+For SQLite, install development headers and a library at version 3.37 or later.
+The examples run on Apple Silicon macOS and Linux ARM64.
+
+## Run both providers
+
+Run the following commands from the collection root.
+
+```sh
+set -eu
+export WASMTIME_C_API=/absolute/path/to/wasmtime-c-api
+work=$(mktemp -d)
+bash tools/build-host.sh -o "$work/host" sqlite mmap
+bash tools/build-example.sh both "$work/guest"
+"$work/host" "$work/guest/app.wasm" "$work/test.db"
+```
+
+The [dX guest](example/app.dx.in) creates a SQLite table, closes the writer and maps the first 16 bytes read-only to verify the SQLite header.
+Pass a fresh database path on each run.
+Use `sqlite` or `mmap` with both scripts for a single provider and its own example.
+
+The [example builder](build-example.sh) creates an editable project and runs dX to generate guest adapters from the [world](example/app.wit).
+After editing `app.dx`, run `dx build --target app -o app.wasm` in the guest directory.
+The [host builder](build-host.sh) generates the C callback declarations and Wasmtime bindings with [wit-c](../incubator/tooling/wit-c).
+The provider implementations handle pointers, native errors and lifetimes.
+For a custom host, register the generated interfaces as in [host.c](host.c).
+
+## Check the interface from C
+
+[wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) can generate an independent C guest from the same world.
+The [C example](example/guest.c) writes bytes into anonymous memory and reads them back through a bound SQLite parameter.
+It drops the region before using the copied bytes and drops the connection before executing the statement.
+
+```sh
+bash tools/test-providers.sh
+bash tools/test-c-guest.sh
+```
+
+The first check also verifies the diagnostic when either provider is missing.
+The second requires `wit-bindgen` and Zig with WASI support.
+It was tested with wit-bindgen 0.64.1 and Zig 0.17.1.
+The [script](test-c-guest.sh) runs `wit-bindgen c`, builds a core Wasm reactor and uses `wasm-tools component new` to produce the command.
+The same native host accepts both guests.
+Pass `--sanitize` to either test to check the host with AddressSanitizer and UndefinedBehaviorSanitizer.
