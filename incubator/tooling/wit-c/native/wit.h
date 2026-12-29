@@ -22,6 +22,17 @@ typedef struct { const uint8_t *data; size_t size; } wit_bytes;
 // Describes a generated interface and its functions.
 typedef struct wit_interface wit_interface;
 
+// Defines a resource method with no arguments and a WIT result.
+// The guard receives the borrowed receiver and error output.
+// Only a successful guard evaluates the value expression with the receiver named self.
+#define WIT_GETTER(resource, method, ok_type, error_type, guard, value) \
+  static bool resource##_##method(wit_call *call, resource *self, ok_type *out, error_type *error) { \
+    (void)call; \
+    if (!guard(self, error)) return false; \
+    *out = (value); \
+    return true; \
+  }
+
 // Creates an empty resource table for one guest instance.
 wit_host *wit_host_new(void);
 
