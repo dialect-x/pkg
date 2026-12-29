@@ -143,7 +143,7 @@ For each pointer, give one WIT type after `=` in C declaration order, starting w
 | `const char *` | `string` | Borrows non-null, NUL-terminated UTF-8. |
 | `const char *` | `option<string>` | Allows a null pointer for absence. |
 | `const uint8_t *` followed by `size_t` | `list<u8>` | Borrows a read-only byte range for the call. |
-| `prefix_name *` | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
+| `prefix_name *` or an explicitly mapped struct pointer | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
 
 For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
 Check the library's documentation for ownership, encoding and buffer length requirements.
@@ -163,27 +163,47 @@ From dX, pass the parsed symbol graph, interface identifier, prefix and selectio
 
 For a parameter such as `sqlite3_stmt *`, select `borrow<stmt>` with the prefix `sqlite3`.
 The generator emits one WIT resource for the struct and reuses it across functions.
-The [Clang example](tools/test-clang.sh) selects seven functions that inspect a [prepared statement](https://www.sqlite.org/c3ref/stmt.html).
+The C name defaults to the interface prefix, an underscore and the resource name with hyphens changed to underscores.
+Use `--struct PREFIX_RESOURCE=TAG` when the native struct has a different tag.
+For example, `sqlite3_get_autocommit` takes `sqlite3 *`.
+The following commands call that resource `connection` in WIT and bind the generated C type `sqlite3_connection` to `struct sqlite3`.
 
 ```sh
-dx run "$root/main.dx" --from-clang demo:sqlite/api@1.0.0 sqlite3 \
+api=demo:sqlite/api@1.0.0
+dx run "$root/main.dx" --struct sqlite3_connection=sqlite3 --from-clang "$api" sqlite3 \
+  'get-autocommit=borrow<connection>' 'db-readonly=borrow<connection>,string' \
   'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-index=borrow<stmt>,string' < api.json > api.wit
+wasm-tools component wit api.wit --json |
+  dx run "$root/main.dx" --struct sqlite3_connection=sqlite3 --direct "$api" sqlite3 > api.h
 ```
 
-Clang must identify the parameter as a pointer to the matching struct tag.
+The C tag stays out of the WIT.
+Pass the same mapping when generating each provider that uses this resource, including a provider that imports it under another name.
+The key always uses the declaring provider's prefix and original resource name.
+Repeat `--struct` before the mode for additional mappings.
+Each key must refer to a used resource and each resulting struct tag must be distinct.
+From dX, pass a map from prefixed names to tags as `:structs` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
+Clang must identify a pointer to the named struct.
 Both `struct sqlite3_stmt *` and the equivalent `sqlite3_stmt *` typedef work.
-A pointer to a numeric typedef such as `api_count *` cannot serve as a resource.
-The native call may use the pointer until it returns.
+With an explicit mapping, the importer also follows a single `typedef struct Tag Alias;` when the symbol graph includes that declaration.
+For example, LibYAML declares `yaml_emitter_t` with the tag `yaml_emitter_s`.
+Use `--struct yaml_emitter=yaml_emitter_s` and select `'emitter-set-width=borrow<emitter>'` with the prefix `yaml`.
+A numeric typedef, a qualified alias and a pointer alias cannot stand in for the struct.
 Never select a borrow for a function that frees a handle, takes ownership or saves the pointer.
 C prototypes alone cannot express that distinction.
 
-The [provider](tools/clang-call.c) implements `database.prepare-first` as a typed callback because SQLite returns a new statement through a double pointer.
-The `database` interface imports `stmt` from `api` and the guest receives an owned handle on success.
-Empty input returns `none` and a failure preserves SQLite's result code.
-Only the provider's `sqlite3_drop_stmt` releases that handle with [sqlite3_finalize](https://www.sqlite.org/c3ref/finalize.html).
-The [client](tools/clang-call.dx.in) keeps two statements open, drops one and reads metadata from the other.
-The host checks both finalizations and closes the database.
+The [complete example](tools/test-clang.sh) binds twenty existing SQLite functions.
+The [dX client](tools/clang-call.dx.in) opens two independent databases, checks that a SQL error stays on one connection and runs a query on the other.
+It binds two integers, [steps](https://www.sqlite.org/c3ref/step.html) to a row, reads three columns and reaches the end.
+
+The `database` interface imports both resources from `api`.
+The [provider](tools/clang-call.c) uses typed callbacks for `open-memory` and `prepare-first` because SQLite returns these handles through double pointers.
+Successful calls transfer ownership to the guest.
+Empty SQL returns `none` and a failure preserves SQLite's result code.
+Drop the [statements](https://www.sqlite.org/c3ref/finalize.html) before [closing](https://www.sqlite.org/c3ref/close.html) their connection.
+The host counts both finalizations and both successful closes.
 
 ## Call existing C functions directly
 

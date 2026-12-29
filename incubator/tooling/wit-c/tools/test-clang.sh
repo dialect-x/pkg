@@ -23,22 +23,29 @@ extract() {
 }
 id=demo:sqlite/api@1.0.0
 factory=demo:sqlite/database@1.0.0
+generate_sqlite() {
+  dx run "$root/main.dx" --struct sqlite3_connection=sqlite3 "$@"
+}
 extract "$include/sqlite3.h" > sqlite.json
-dx run "$root/main.dx" --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
+generate_sqlite --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string \
   'stmt-readonly=borrow<stmt>' 'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
-  'bind-parameter-index=borrow<stmt>,string' 'sql=option<string>,borrow<stmt>' < sqlite.json > sqlite/api.wit
+  'bind-parameter-index=borrow<stmt>,string' 'sql=option<string>,borrow<stmt>' \
+  'bind-int=borrow<stmt>' 'step=borrow<stmt>' 'column-int=borrow<stmt>' \
+  'errcode=borrow<connection>' 'errmsg=string,borrow<connection>' \
+  'db-readonly=borrow<connection>,string' 'get-autocommit=borrow<connection>' < sqlite.json > sqlite/api.wit
 cat > sqlite/database.wit <<'WIT'
 package demo:sqlite@1.0.0;
 interface database {
-  use api.{stmt};
-  prepare-first: func(sql: string) -> result<option<stmt>, s32>;
+  use api.{connection, stmt};
+  open-memory: func() -> result<connection, s32>;
+  prepare-first: func(db: borrow<connection>, sql: string) -> result<option<stmt>, s32>;
 }
 WIT
 wasm-tools component wit sqlite --json > api.json
-dx run "$root/main.dx" --direct "$id" sqlite3 < api.json > api.h
-dx run "$root/main.dx" "$factory" db "$id=sqlite3" < api.json > database.h
+generate_sqlite --direct "$id" sqlite3 < api.json > api.h
+generate_sqlite "$factory" db "$id=sqlite3" < api.json > database.h
 cat > lib.dx <<'DX'
 ; Builds the generated SQLite client.
 (library "client"
@@ -65,41 +72,74 @@ bash "$root/../../../tools/check-interface.sh" client.wasm sqlite "$factory"
   -L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime -lsqlite3 -o host
 ./host client.wasm
 
-cat > limits.h <<'C'
+cat > sample.h <<'C'
 int sample_add(int a, int b);
 int sample_inspect(const char value[static 16]);
 int sample_print(const char *format, ...);
 typedef int sample_value;
 int sample_change(sample_value *out);
-struct sample_node;
-int sample_size(struct sample_node *node);
+struct Node;
+typedef struct Node Handle;
+int sample_size(struct Node *node);
+struct Info;
+int sample_count(Handle *node, struct Info *info);
+typedef const struct Node ReadOnly;
+int sample_check(ReadOnly *node);
 C
-extract "$work/limits.h" > limits.json
+extract "$work/sample.h" > sample.json
 reject() {
   local stem=$1 reason=$2
   shift 2
-  if dx run "$root/main.dx" --from-clang "$@" > "$stem.wit" 2> "$stem.err"; then
+  if dx run "$root/main.dx" "$@" > "$stem.wit" 2> "$stem.err"; then
     echo "Unexpectedly accepted $stem" >&2
     exit 1
   fi
   test ! -s "$stem.wit"
   grep -Eq "$reason" "$stem.err"
 }
-reject inspect 'Array parameters' demo:sample/api@1.0.0 sample add inspect=string < limits.json
-reject print 'Variadic functions' demo:sample/api@1.0.0 sample add print=string < limits.json
-reject numeric 'Unsupported C type' demo:sample/api@1.0.0 sample 'change=borrow<value>' < limits.json
-reject unmarked 'Select borrow<stmt>' "$id" sqlite3 column-count < sqlite.json
-reject other 'Select borrow<stmt>' "$id" sqlite3 'column-count=borrow<blob>' < sqlite.json
-reject open 'sqlite3_open: Unsupported C type sqlite3 \* *\*$' "$id" sqlite3 threadsafe open=string < sqlite.json
+reject inspect 'Array parameters' --from-clang demo:sample/api@1.0.0 sample add inspect=string < sample.json
+reject print 'Variadic functions' --from-clang demo:sample/api@1.0.0 sample add print=string < sample.json
+reject numeric 'Unsupported C type' --from-clang demo:sample/api@1.0.0 sample 'change=borrow<value>' < sample.json
+reject unmarked 'Select borrow<stmt>' --from-clang "$id" sqlite3 column-count < sqlite.json
+reject other 'Select borrow<stmt>' --from-clang "$id" sqlite3 'column-count=borrow<blob>' < sqlite.json
+reject open 'sqlite3_open: Unsupported C type sqlite3 \* *\*$' --struct sqlite3_connection=sqlite3 \
+  --from-clang "$id" sqlite3 threadsafe open=string < sqlite.json
+reject missing-tag 'Unsupported C type sqlite3' --from-clang "$id" sqlite3 'errcode=borrow<connection>' < sqlite.json
+reject duplicate-tag 'Duplicate C struct mapping' --struct api_db=DB --struct api_db=Other --direct "$id" sqlite3 < api.json
+reject repeated-tag 'Duplicate C struct tag' --struct sample_node=Node --struct sample_other=Node \
+  --from-clang demo:sample/api@1.0.0 sample 'size=borrow<node>' < sample.json
+reject unused-tag 'Unused C struct mapping' --struct sample_missing=Node \
+  --from-clang demo:sample/api@1.0.0 sample add < sample.json
+reject qualified 'Unsupported C type' --struct sample_node=Node \
+  --from-clang demo:sample/api@1.0.0 sample 'check=borrow<node>' < sample.json
+reject numeric-tag 'Unsupported C type' --struct sample_node=sample_value \
+  --from-clang demo:sample/api@1.0.0 sample 'change=borrow<node>' < sample.json
+reject bad-tag 'Invalid C struct tag' --struct 'sqlite3_connection=sqlite3 *' --direct "$id" sqlite3 < api.json
 # A second declaration can have the same pointer width and a different struct tag.
-dx run "$root/main.dx" --from-clang demo:sample/api@1.0.0 sample 'size=borrow<node>' < limits.json > node.wit
-wasm-tools component wit node.wit --json | dx run "$root/main.dx" --direct demo:sample/api@1.0.0 sample > node.h
+tags=(--struct sample_node=Node --struct sample_info=Info)
+dx run "$root/main.dx" "${tags[@]}" --from-clang demo:sample/api@1.0.0 sample \
+  'size=borrow<node>' 'count=borrow<node>,borrow<info>' < sample.json > node.wit
+wasm-tools component wit node.wit --json |
+  dx run "$root/main.dx" "${tags[@]}" --direct demo:sample/api@1.0.0 sample > node.h
+cat > matching.c <<'C'
+#include "sample.h"
+#include "node.h"
+static void sample_drop_node(Handle *value) { (void)value; }
+static void sample_drop_info(struct Info *value) { (void)value; }
+C
+check_header() {
+  "${CC:-cc}" -std=c11 -fsyntax-only -I"$root/native" -isystem "$sdk/include" "$1"
+}
+check_header matching.c
 cat > wrong.c <<'C'
 struct sample_other;
+struct Node;
+struct Info;
 int sample_size(struct sample_other *node);
+int sample_count(struct Node *node, struct Info *info);
 #include "node.h"
 C
-if "${CC:-cc}" -std=c11 -fsyntax-only -I. -I"$root/native" -isystem "$sdk/include" wrong.c 2> wrong.err; then
+if check_header wrong.c 2> wrong.err; then
   echo 'Unexpectedly accepted a different resource type' >&2
   exit 1
 fi

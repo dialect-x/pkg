@@ -168,22 +168,29 @@
             (text/format "  return " (read p target "v") ";\n")
             (text/format "  (void)c;\n  return " (write p target "v") ";\n")))))))
 
-(fn/private definition [(p text/T) (d def/Definition) (providers (map/T text/T text/T))] text/T
+(fn/private resource-name [(p text/T) (d def/Definition) (providers (map/T text/T text/T))] text/T
+  (match (get d origin)
+    ((Some {id id name name}) (text/format (map/get-or providers id "") "_" (def/ident name)))
+    ((None) (text/format p "_" (def/ident (get d name))))))
+
+(fn/private definition [(p text/T) (d def/Definition) (providers (map/T text/T text/T))
+  (structs (map/T text/T text/T))] text/T
   (let/* [
     (name (def/ident (get d name)))
     (t (text/format p "_" name))
     (parts (get d parts))]
     (match (get d kind)
       ("resource"
-        (match (get d origin)
-          ((Some {id id name resource})
-            (let owner (map/get-or providers id "")
-              (text/format "extern const wit_interface " owner "_interface;\n"
-                "typedef struct " owner "_" (def/ident resource) " " t ";\n")))
-          ((None)
-            (text/format "typedef struct " t " " t ";\n"
-              "static void " p "_drop_" name "(" t " *value);\n"
-              "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))))
+        (let/* [
+          (key (resource-name p d providers))
+          (alias (text/format "typedef struct " (map/get-or structs key key) " " t ";\n"))]
+          (match (get d origin)
+            ((Some {id id})
+              (text/format "extern const wit_interface " (map/get-or providers id "") "_interface;\n" alias))
+            ((None)
+              (text/format alias
+                "static void " p "_drop_" name "(" t " *value);\n"
+                "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n")))))
       ("type" (alias p t parts))
       ("record" (product p t parts false))
       ("tuple" (product p t parts true))
@@ -290,13 +297,6 @@
       (if (= (map/size used) (+ 1 (map/size providers))) (variant _ Ok ())
         (raise "Unused WIT resource provider")))))
 
-(fn/private c-name [(s text/T) (i i32/T)] bool/T
-  (if (= i (text/code-unit-length s)) (> i 0)
-    (match (text/code-unit-at s i)
-      ((:or (:range 65 90) (:range 97 122)) (c-name s (+ i 1)))
-      ((:or 95 (:range 48 57)) :when (> i 0) (c-name s (+ i 1)))
-      (_ false))))
-
 (fn/private underlying [(names (map/T text/T def/Type)) (t def/Type)] def/Type
   (match t
     ((Named name _) (map/get-or names name t))
@@ -338,7 +338,7 @@
         (_ (if (or (get f fallible) (and (text/starts-with (get f name) "[")
           (! (text/starts-with (get f name) "[method]"))))
           (raise "Direct C bindings require infallible freestanding functions or methods") ()))
-        (_ (if (and (c-name target 0) (! (text/starts-with target "wcb_")) (! (text/starts-with target "wit_")))
+        (_ (if (def/c-symbol target)
           () (raise (text/format "Invalid direct C symbol " target))))
         (params (try/result (array/try-map (get f params) (lambda [arg]
           (variant _ Ok (with arg {item (try/result (direct-type names (get arg item) true))}))))))
@@ -346,9 +346,12 @@
         (variant _ Ok (call p (with f {params params ok ok}) (variant _ Some target)))))))
 
 (fn/private emit [(api def/Interface) (direct (map/T text/T text/T)) (providers (map/T text/T text/T))
-  (names (map/T text/T def/Type))] (result/T text/T text/T)
+  (names (map/T text/T def/Type)) (tags (option/T (map/T text/T text/T)))] (result/T text/T text/T)
   (let/* [
     (p (get api prefix))
+    (structs (option/value-or tags ((map/create text/T text/T))))
+    (_ (try/result (def/check-structs structs (array/map (get api resources) (lambda [d]
+      (resource-name p d providers))))))
     (callbacks (try/result (array/try-map (get api functions) (lambda [f]
       (result/map-error (bind p f direct names) (lambda [s] (text/format (get f name) " - " s)))))))
     (functions (array/map (get api functions) (lambda [f]
@@ -363,7 +366,7 @@
         ((None)
           (text/format "  {.name = \"" (get d name) "\", .drop = wcb_drop_" p "_" (def/ident (get d name)) "},\n"))))))]
     (variant _ Ok (text/format "// Generated for " (get api name) " by wit-c.\n#include \"wit-binding.h\"\n\n"
-      (text/join (array/map (get api types) (lambda [d] (definition p d providers))) "\n") "\n"
+      (text/join (array/map (get api types) (lambda [d] (definition p d providers structs))) "\n") "\n"
       (text/join callbacks "\n") "\n"
       (registry "resource" p resources)
       (registry "function" p functions)
@@ -376,9 +379,11 @@
 ; Selects a versioned interface such as example:store/data@1.0.0 and prefixes its native symbols.
 ; @param providers Maps each imported resource's declaring interface ID to its C prefix.
 ; @param direct Maps selected WIT function names to C symbols declared before the generated header.
+; @param structs Maps the declaring provider’s prefixed resource names to native C struct tags.
 (fn header [(document json/T) (id text/T) (prefix text/T)
   (providers (option/T (map/T text/T text/T)) :optional)
-  (direct (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (direct (option/T (map/T text/T text/T)) :optional)
+  (structs (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (by-id (option/value-or providers ((map/create text/T text/T))))
@@ -387,7 +392,7 @@
       (try/result (check-providers api by-id))
       (if (= (map/size targets) (array/count-if (get api functions) (lambda [f] (map/contains targets (get f name)))))
         (emit api targets by-id (if (= (map/size targets) 0) ((map/create text/T def/Type))
-          (direct-names (get api types))))
+          (direct-names (get api types))) structs)
         (raise "Unknown WIT function in direct C bindings")))))
 
 (fn/private borrowed [(api def/Interface) (resource def/Definition)] bool/T
@@ -400,7 +405,9 @@
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
 ; Borrows local resources as native pointers and requires a provider destructor for each resource.
 ; Expands each byte list into a read-only pointer followed by a size_t count.
-(fn direct-header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
+; @param structs Maps prefixed resource names to native C struct tags.
+(fn direct-header [(document json/T) (id text/T) (prefix text/T)
+  (structs (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
@@ -416,7 +423,7 @@
         (array/for-each (get api functions) (lambda [f]
           (map/put targets (get f name) (text/format prefix "_" (get f symbol)))))
         ; Only the resource declarations and their destructors are needed by direct calls.
-        (emit (with api {types resources}) targets providers names)))))
+        (emit (with api {types resources}) targets providers names structs)))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)

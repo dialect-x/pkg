@@ -91,6 +91,29 @@
 ; Translates a validated kebab-case name to its C spelling.
 (fn ident [(s text/T)] text/T (text/replace s "-" "_"))
 
+(fn/private c-name [(s text/T) (i i32/T)] bool/T
+  (if (= i (text/code-unit-length s)) (> i 0)
+    (match (text/code-unit-at s i)
+      ((:or (:range 65 90) (:range 97 122)) (c-name s (+ i 1)))
+      ((:or 95 (:range 48 57)) :when (> i 0) (c-name s (+ i 1)))
+      (_ false))))
+
+; Accepts an ASCII C identifier outside the generator and runtime namespaces.
+(fn c-symbol [(s text/T)] bool/T
+  (and (c-name s 0) (! (text/starts-with s "wcb_")) (! (text/starts-with s "wit_"))))
+
+; Requires each explicit struct tag to belong to a selected resource and keeps the resulting tags distinct.
+(fn check-structs [(tags (map/T text/T text/T)) (names (array/T text/T))] (result/T unit/T text/T)
+  (if (= (map/size tags) 0) (variant _ Ok ())
+    (let/* [
+      (seen ((set/create text/T)))
+      (_ (try/result (array/try-for-each names (lambda [name]
+        (let tag (map/get-or tags name name)
+          (if (! (c-symbol tag)) (raise (text/format "Invalid C struct tag " tag))
+            (if (set/insert seen tag) (variant _ Ok ()) (raise (text/format "Duplicate C struct tag " tag)))))))))]
+      (if (= (map/size tags) (array/count-if names (lambda [s] (map/contains tags s))))
+        (variant _ Ok ()) (raise "Unused C struct mapping")))))
+
 (fn/private scalar [(token json/T)] (result/T Type text/T)
   (match token
     ((String name)
