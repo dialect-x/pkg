@@ -401,6 +401,22 @@ SCALAR(u64, uint64_t, U64, u64)
 SCALAR(f32, float, F32, f32)
 SCALAR(f64, double, F64, f64)
 
+static bool unicode_scalar(uint32_t code) {
+  return code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+}
+
+uint32_t wit_read_char(wit_call *call, const wit_val *v) {
+  if (v && v->kind == WASMTIME_COMPONENT_CHAR && unicode_scalar(v->of.character))
+    return v->of.character;
+  wit_fail(call, "Expected WIT character");
+  return 0;
+}
+
+wit_val wit_write_char(wit_call *call, uint32_t code) {
+  if (!unicode_scalar(code)) return wit_invalid(call, "Invalid WIT character");
+  return (wit_val){.kind = WASMTIME_COMPONENT_CHAR, .of.character = code};
+}
+
 wit_string wit_read_string(wit_call *call, const wit_val *v) {
   if (v && v->kind == WASMTIME_COMPONENT_STRING)
     return (wit_string){v->of.string.data, v->of.string.size};

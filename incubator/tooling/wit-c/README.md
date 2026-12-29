@@ -143,7 +143,7 @@ Link the host with SQLite, Wasmtime and the two [runtime](native) source files.
 The compiler checks that `sqlite3_libversion_number` and `sqlite3_threadsafe` return a type compatible with `int32_t` on the target.
 The [thread safety function](https://www.sqlite.org/c3ref/threadsafe.html) reports the library's compile-time setting.
 
-Direct mode accepts functions with Boolean, integer or floating-point parameters and at most one such return value.
+Direct mode accepts functions with Boolean, integer, floating-point or character parameters and at most one such return value.
 The interface must have no type declarations.
 The ordinary provider mode handles strings, bytes, resource ownership and `result` values as in the [SQLite provider](../../vendor/sqlite).
 The [Layout example](../../../tools/README.md#use-the-same-c-function-on-the-host-and-in-wasm) uses a single C implementation with both generators.
@@ -250,6 +250,7 @@ The generator rejects collisions after converting hyphens to underscores.
 | WIT | C |
 | --- | --- |
 | Boolean, integer or floating-point value | `bool`, a fixed-width integer, `float` or `double`. |
+| `char` | `uint32_t` holding one [Unicode scalar value](https://component-model.bytecodealliance.org/design/wit.html#primitive-types). |
 | `string` or `list<u8>` | `wit_string` or `wit_bytes`. |
 | Enum | Prefixed C enum with a constant per case. |
 | Flags | Named `uint32_t` mask with a constant per flag. |
@@ -260,6 +261,10 @@ The generator rejects collisions after converting hyphens to underscores.
 | Borrowed resource input or owned resource output | Pointer to a provider-defined struct. |
 | Option | Struct containing `present` and `value`. |
 | Top-level result | Boolean status and output pointers for the nonempty arms. |
+
+The [buffer example](example/buffer.wit) passes the same C storage from `list<u32>` to `list<char>`.
+The generated writer checks each character and traps on a surrogate or a value above U+10FFFF.
+U+0000 is a valid character, including inside `option<char>`.
 
 Lists, nonempty tuples, records and variants can contain scalars, strings, local enums, flags and other such aggregates.
 A named list or tuple keeps its declared name.

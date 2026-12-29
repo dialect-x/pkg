@@ -53,4 +53,8 @@ if ./example test.wasm unexpected; then exit 1; else test "$?" = 1; fi
 if ./example test.wasm trap > trapped 2> diagnostic; then exit 1; else test "$?" = 1; fi
 grep -Fq 'unreachable' diagnostic
 grep -Fx 'Released 1' trapped
+for input in surrogate 'too large'; do
+  if ./example test.wasm "$input" 2> "$input.err"; then exit 1; else test "$?" = 1; fi
+  grep -Fq 'Invalid WIT character' "$input.err"
+done
 echo 'WIT C provider checks passed'

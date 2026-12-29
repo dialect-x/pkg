@@ -22,6 +22,7 @@
 (fn/private write [(p text/T) (t def/Type) (v text/T)] text/T
   (match t
     ((Unit) "wit_unit()")
+    ((Scalar "char" _) (text/format "wit_write_char(c, " v ")"))
     ((Scalar name _) (text/format "wit_write_" name "(" v ")"))
     ((Named name) (text/format "wcb_write_" p "_" name "(c, " v ")"))
     ((Resource _ i) (text/format "wit_own(c, " i ", " v ")"))))
@@ -257,11 +258,11 @@
 
 (fn/private direct-scalar [(t def/Type)] bool/T
   (match t
-    ((Scalar (:or "bool" "s8" "u8" "s16" "u16" "s32" "u32" "s64" "u64" "f32" "f64") _) true)
+    ((Scalar (:or "bool" "char" "s8" "u8" "s16" "u16" "s32" "u32" "s64" "u64" "f32" "f64") _) true)
     (_ false)))
 
 ; Binds functions declared by a C header included before the generated file.
-; Accepts only Boolean and numeric parameters and results or an empty return.
+; Accepts Boolean, numeric and character parameters and results or an empty return.
 (fn direct-header [(document json/T) (id text/T) (prefix text/T)] (result/T text/T text/T)
   (let api (try/result (def/parse document id prefix))
     (if (and (= (array/length (get api types)) 0)
@@ -270,7 +271,7 @@
           (or (! (has-value (get f ok))) (direct-scalar (get f ok)))
           (array/all (get f params) (lambda [arg] (direct-scalar (get arg item))))))))
       (variant _ Ok (emit api true))
-      (raise "Direct C bindings require only numeric or Boolean scalars and no type declarations"))))
+      (raise "Direct C bindings require only numeric, Boolean or character scalars and no type declarations"))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)

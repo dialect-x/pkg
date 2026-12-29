@@ -29,7 +29,7 @@ interface buffer {
   type label = option<string>;
 
   /// Preserves the payload's storage type.
-  variant payload { text(string), bytes(list<u8>), labels(list<tuple<string, string>>), notes(list<label>), empty }
+  variant payload { text(string), bytes(list<u8>), labels(list<tuple<string, string>>), notes(list<label>), letters(list<option<char>>), empty }
 
   /// Owns one snapshot of a byte list.
   resource snapshot {
@@ -54,6 +54,9 @@ interface buffer {
 
   /// Returns its input unchanged.
   echo: func(input: payload) -> payload;
+
+  /// Interprets a list of Unicode scalar values as characters.
+  characters: func(codes: list<u32>) -> list<char>;
 
   /// Reports an error for an empty list.
   check: func(bytes: list<u8>) -> result;
