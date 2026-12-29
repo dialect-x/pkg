@@ -120,7 +120,51 @@ Use the code for program decisions.
 
 An error can follow a write.
 For example, SQLite can insert a row before dX rejects invalid text in its `RETURNING` output.
-Wrap related calls in an explicit [transaction](https://www.sqlite.org/lang_transaction.html) and roll back on failure when your application needs that guarantee.
+Group related calls in a [transaction](#group-related-statements) when they must succeed together.
+
+## Group related statements
+
+Call `database/transaction` with a function that returns a result.
+The callback runs once after SQLite accepts a [savepoint](https://www.sqlite.org/lang_savepoint.html).
+Returning `Ok` releases it.
+Releasing the outermost savepoint commits the transaction.
+An enclosing caller can still roll back a successful nested call.
+
+```lisp
+(import store/database :as db)
+(import std/option)
+(import std/result)
+
+(fn/private add [] (result/T db/Table db/Error)
+  (do
+    (try/result (db/run "CREATE TABLE task (title TEXT)"))
+    (db/run "INSERT INTO task VALUES (?) RETURNING title" (array/literal db/Value (variant _ Text "draft")))))
+
+; Creates the table and writes the first task in a single transaction.
+(fn check [] bool/T
+  (match (db/transaction add)
+    ((Ok table) (match (db/field table 0 "title") ((Some (Text "draft")) true) (_ false)))
+    (_ false)))
+```
+
+The callback can return its own error type.
+On a returned error or failed release, the wrapper rolls back to the savepoint and then releases it.
+If the rollback fails the wrapper stops immediately.
+
+| Failure | Meaning |
+| --- | --- |
+| `Start error` | SQLite or the adapter refused the savepoint and the callback did not run. |
+| `Action cause cleanup` | The callback returned `Err cause`. |
+| `Release error cleanup` | SQLite rejected the release after the callback succeeded. |
+
+`cleanup` is `None` if rollback and release both succeeded.
+`Some error` preserves the first cleanup error alongside the original failure.
+For example, [SQLite can roll back a transaction itself](https://www.sqlite.org/lang_transaction.html#response_to_errors_within_a_transaction), leaving no savepoint to roll back to.
+
+Let the wrapper manage the transaction and propagate statement errors promptly.
+Do not issue transaction control statements inside the callback.
+A trap bypasses guest cleanup.
+After a trap or failed cleanup, the host should finish any active statement and [check the connection state](https://www.sqlite.org/c3ref/get_autocommit.html) before reuse.
 
 ## Embed the adapter
 
