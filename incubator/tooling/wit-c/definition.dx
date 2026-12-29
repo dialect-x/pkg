@@ -27,7 +27,9 @@
 
 (enum/private State (Pending) (Visiting) (Defined Definition))
 
-(struct/private Index [(types (array/T json/T)) (local (map/T i32/T text/T))
+; An owner of -1 denotes the selected interface and other owners index the resolved interfaces.
+(struct/private Index [(types (array/T json/T)) (interfaces (array/T json/T))
+  (local (map/T i32/T text/T)) (owner i32/T)
   (names (vector/T Definition)) (resources (vector/T Definition)) (states (array/T State))])
 
 (fn/private field [(obj json/T) (key text/T)] json/T
@@ -107,18 +109,41 @@
       (map/put (get index local) key name)
       (variant _ Ok key))))
 
-(fn/private value [(index Index) (v json/T)] (result/T Type text/T)
+; A use declaration can cross an interface boundary.
+; Fields of an imported type resolve in its owner's scope.
+(fn/private foreign-name [(index Index) (owner i32/T) (key i32/T) (obj json/T)] (result/T text/T text/T)
+  (let/* [
+    (iface (try/result (at (get index interfaces) owner)))
+    (name (try/result (name-field obj)))
+    (entry (field (field iface "types") name))]
+    (match (number entry)
+      ((Ok target) :when (= key target)
+        (variant _ Ok (text/format (try/result (name-field iface)) "-" name)))
+      (_ (raise "Inconsistent WIT type owner")))))
+
+(fn/private value [(index Index) (v json/T) (alias bool/T :default false)] (result/T Type text/T)
   (match v
     ((Number _)
       (let/* [
         (key (try/result (number v)))
-        (obj (try/result (at (get index types) key)))]
+        (obj (try/result (at (get index types) key)))
+        (local (map/get (get index local) key))
+        (anonymous (match (field obj "name") ((Null) true) (_ false)))
+        (owner (if anonymous (get index owner)
+          (if (option/is-some local) -1
+            (try/result (number (field (field obj "owner") "interface"))
+              :map-error (lambda [_] "Expected a local WIT type")))))
+        (_ (if (or alias (= owner (get index owner))) () (raise "Expected a local WIT type")))
+        (name (if (or anonymous (= owner -1)) local
+          (variant _ Some (try/result (foreign-name index owner key obj)))))]
         (match (field obj "kind")
           ((Object (:array {key "list" value (String "u8")}))
             (variant _ Ok (variant _ Scalar "bytes" "wit_bytes")))
           ((String "resource") (raise "Expected a WIT handle"))
           (_
-            (let d (try/result (definition index key))
+            (let/* [
+              (scope (if (= owner (get index owner)) index (with index {owner owner})))
+              (d (try/result (definition scope key name)))]
               (variant _ Ok (variant _ Named (ident (get d name)))))))))
     (_ (scalar v))))
 
@@ -144,9 +169,9 @@
     ((Named name) name)
     (_ (trap))))
 
-(fn/private aggregate [(index Index) (key i32/T) (tag text/T) (body json/T)] (result/T Definition text/T)
+(fn/private aggregate [(index Index) (key i32/T) (tag text/T) (body json/T) (local (option/T text/T))]
+  (result/T Definition text/T)
   (let/* [
-    (local (map/get (get index local) key))
     (parts (match tag
       ((:or "list" "option") (array/literal _ (new Part "item" (try/result (value index body)))))
       ("tuple"
@@ -163,21 +188,23 @@
     (variant _ Ok (new Definition key name tag parts))))
 
 ; Adds each type after its dependencies and detects cycles during traversal.
-(fn/private definition [(index Index) (key i32/T)] (result/T Definition text/T)
+(fn/private definition [(index Index) (key i32/T) (local (option/T text/T))] (result/T Definition text/T)
   (match (array/get (get index states) key)
     ((Defined d) (variant _ Ok d))
     ((Visiting) (raise "Recursive WIT type"))
     ((Pending)
       (let/* [
         (obj (try/result (at (get index types) key)))
-        (_ (match (field obj "name")
-          ((Null) ())
-          (_ (if (! (map/contains (get index local) key)) (raise "Expected a local WIT type") ()))))
         (_ (array/set (get index states) key (variant _ Visiting)))
         (d (match (field obj "kind")
           ((String "resource")
             (new Definition key (try/result (name-field obj)) "resource" (array/literal _)))
-          ((Object (:array {key tag value body})) (try/result (aggregate index key tag body)))
+          ((Object (:array {key "type" value body}))
+            (let/* [
+              (name (try/result (result/of-option local "Expected a named WIT alias")))
+              (target (try/result (value index body true)))]
+              (new Definition key name "type" (array/literal _ (new Part "target" target)))))
+          ((Object (:array {key tag value body})) (try/result (aggregate index key tag body local)))
           (_ (raise "Unsupported WIT type definition"))))]
         (do
           (array/set (get index states) key (variant _ Defined d))
@@ -291,12 +318,13 @@
     (_ (if (valid id 0 true) () (raise "Expected an ASCII interface identifier")))
     (iface (try/result (lookup document id)))
     (types (try/result (items document "types")))
-    (index (new Index types ((map/create i32/T text/T)) ((vector/create Definition))
+    (index (new Index types (try/result (items document "interfaces"))
+      ((map/create i32/T text/T)) -1 ((vector/create Definition))
       ((vector/create Definition)) (array/repeat (variant State Pending) (array/length types))))
     (keys (try/result (array/try-map (try/result (entries iface "types"))
       (lambda [m] (declare index m)))))
     (_ (try/result (array/try-for-each keys (lambda [key]
-      (do (try/result (definition index key)) (variant _ Ok ()))))))
+      (do (try/result (definition index key (map/get (get index local) key))) (variant _ Ok ()))))))
     (functions (try/result (array/try-map (try/result (entries iface "functions"))
       (lambda [m] (result/map-error (function index m) (lambda [s] (text/format (get m key) " - " s)))))))
     (api (new Interface id short (array/of-vector (get index names))

@@ -10,15 +10,17 @@ interface buffer {
 
   /// Describes a byte range.
   record span {
-    start: u32,
-    size: u32,
+    start: offset,
+    size: length,
   }
 
-  /// Tracks snapshot lifetime.
-  record stats {
-    created: u32,
-    dropped: u32,
-  }
+  /// Measures positions in bytes.
+  type offset = u32;
+
+  /// Measures a number of bytes.
+  type length = offset;
+
+  use metrics.{totals as stats};
 
   /// Identifies the end of a rejected range.
   enum fault { start, end }
@@ -52,4 +54,16 @@ interface buffer {
 
   /// Counts creations and drops.
   counts: func() -> stats;
+}
+
+/// Shares counters independently of the snapshot operations.
+interface metrics {
+  /// Counts resource events.
+  type count = u32;
+
+  /// Tracks snapshot lifetime.
+  record totals {
+    created: count,
+    dropped: count,
+  }
 }
