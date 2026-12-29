@@ -1,0 +1,54 @@
+(import std/array)
+(import std/map)
+(import std/option)
+(import std/result)
+(import std/set)
+(import std/vector)
+
+; Tracks which output mappings the selected C functions consume.
+(struct T [(slots (map/T text/T (array/T i32/T))) (used (set/T text/T))])
+
+; Indexes the requested zero-based C parameter positions by native symbol.
+(fn create [(options (option/T (map/T text/T (array/T i32/T))))] T
+  (new T (option/value-or options ((map/create text/T (array/T i32/T)))) ((set/create text/T))))
+
+; Selects the output parameters of one direct call.
+(fn positions [(table T) (symbol text/T)] (result/T (array/T i32/T) text/T)
+  (match (map/get (get table slots) symbol)
+    ((None) (variant _ Ok (array/literal i32/T)))
+    ((Some (:array)) (raise "Expected at least one C output position"))
+    ((Some slots)
+      (do (set/insert (get table used) symbol) (variant _ Ok slots)))))
+
+; Requires every output mapping to name a selected C function.
+(fn check [(table T)] (result/T unit/T text/T)
+  (if (= (map/size (get table slots)) (set/size (get table used))) (variant _ Ok ())
+    (raise "Unused C output mapping")))
+
+; Keeps each native argument list fragment together with its prototype.
+; A borrowed byte span occupies two consecutive C parameters.
+(struct Argument [(prototype text/T) (value text/T) (width i32/T)])
+
+; Advancing past an output catches a repeated, descending or split position.
+(fn/private merge [(inputs (array/T Argument)) (slots (array/T i32/T)) (outputs (array/T Argument))
+  (i i32/T) (j i32/T) (position i32/T) (acc (vector/T Argument))] (result/T (array/T Argument) text/T)
+  (match (array/maybe-get slots j)
+    ((Some slot) :when (< slot position) (raise "Invalid C output positions"))
+    ((Some slot) :when (= slot position)
+      (do
+        (vector/push acc (array/get outputs j))
+        (merge inputs slots outputs i (+ j 1) (+ position 1) acc)))
+    (_ :when (< i (array/length inputs))
+      (let input (array/get inputs i)
+        (do
+          (vector/push acc input)
+          (merge inputs slots outputs (+ i 1) j (+ position (get input width)) acc))))
+    ((None) (variant _ Ok (array/of-vector acc)))
+    (_ (raise "Invalid C output positions"))))
+
+; Interleaves single-slot output pointers with inputs in native declaration order.
+(fn arrange [(inputs (array/T Argument)) (slots (array/T i32/T)) (outputs (array/T Argument))]
+  (result/T (array/T Argument) text/T)
+  (if (!= (array/length slots) (array/length outputs)) (raise "Invalid C output positions")
+    (if (= (array/length slots) 0) (variant _ Ok inputs)
+      (merge inputs slots outputs 0 0 0 ((vector/create Argument))))))
