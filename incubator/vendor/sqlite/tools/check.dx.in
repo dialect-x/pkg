@@ -39,6 +39,8 @@
 
 (fn unavailable [(c t/resource--connection) (code i32/T)] unit/T
   (do
+    (fails (db/database--connection--check-table c (variant _ None) "song") code)
+    (fails (db/database--connection--table-column-metadata c (variant _ None) "song" "id") code)
     (fails (db/database--connection--changes c) code)
     (fails (db/database--connection--total-changes c) code)
     (fails (db/database--connection--last-insert-rowid c) code)
@@ -54,6 +56,40 @@
 
 (fn column [(s t/resource--statement) (index i32/T)] t/variant--value
   (must (db/database--statement--column s index)))
+
+(fn declarations [(c t/resource--connection)] unit/T
+  (let/* [
+    (main (variant (option/T text/T) Some "main"))
+    (any (variant (option/T text/T) None))
+    (_ (must (db/database--connection--exec c
+      (text/format "CREATE TABLE song(id INTEGER PRIMARY KEY AUTOINCREMENT,名 TEXT NOT NULL COLLATE NOCASE,extra);"
+        "CREATE VIEW titles AS SELECT 名 FROM song;"
+        "CREATE TEMP TABLE song(名 BLOB)"))))
+    (_ (must (db/database--connection--check-table c main "song")))
+    (_ (must (db/database--connection--check-table c any "song")))
+    (name (must (db/database--connection--table-column-metadata c main "song" "名")))
+    (key (must (db/database--connection--table-column-metadata c main "song" "rowid")))
+    (extra (must (db/database--connection--table-column-metadata c main "song" "extra")))
+    (temp (must (db/database--connection--table-column-metadata c any "song" "名")))]
+    (do
+      (check "Column declaration" (match name
+        ({declared-type (Some "TEXT") collation "NOCASE" not-null true primary-key false auto-increment false} true)
+        (_ false)))
+      (check "Rowid aliases the key" (match key
+        ({declared-type (Some "INTEGER") collation "BINARY" not-null false primary-key true auto-increment true} true)
+        (_ false)))
+      (check "Implicit rowid" (match (must (db/database--connection--table-column-metadata c any "song" "rowid"))
+        ({primary-key true auto-increment false} true) (_ false)))
+      (check "No declared type" (option/is-none (get extra declared-type)))
+      (check "Temporary table shadows main" (match (get temp declared-type) ((Some "BLOB") true) (_ false)))
+      (fails (db/database--connection--check-table c any "missing") 1)
+      (fails (db/database--connection--check-table c main "titles") 1)
+      (fails (db/database--connection--table-column-metadata c main "titles" "名") 1)
+      (fails (db/database--connection--table-column-metadata c main "song" "missing") 1)
+      (fails (db/database--connection--table-column-metadata c (variant _ Some "missing") "song" "名") 1)
+      (fails (db/database--connection--check-table c (variant _ Some "main\u0000") "song") 21)
+      (fails (db/database--connection--check-table c main "song\u0000") 21)
+      (fails (db/database--connection--table-column-metadata c main "song" "名\u0000") 21))))
 
 (fn metadata [(c t/resource--connection)] unit/T
   (let/* [
@@ -744,6 +780,7 @@
       (library c)
       (state c)
       (metadata c)
+      (declarations c)
       (storage c)
       (rows c)
       (batches c)

@@ -180,6 +180,44 @@ static bool sql_connection_filename(wit_call *c, sql_connection *conn, wit_strin
   return name && optional_text(sqlite3_db_filename(conn->db, name), out, error);
 }
 
+static bool table_metadata(wit_call *c, sql_connection *conn, wit_option_string schema, wit_string table,
+                           const wit_string *column, sql_column_metadata *out, sql_error *error) {
+  if (!connected(conn, error)) return false;
+  const char *name = schema.present ? terminated(c, schema.value, error) : NULL;
+  if (schema.present && !name) return false;
+  const char *relation = terminated(c, table, error);
+  if (!relation) return false;
+  if (!column) {
+    int rc = sqlite3_table_column_metadata(conn->db, name, relation, NULL, NULL, NULL, NULL, NULL, NULL);
+    return status(c, conn->db, rc, error);
+  }
+  const char *field = terminated(c, *column, error);
+  if (!field) return false;
+  const char *type, *collation;
+  int not_null, primary_key, auto_increment;
+  int rc = sqlite3_table_column_metadata(conn->db, name, relation, field, &type, &collation,
+                                         &not_null, &primary_key, &auto_increment);
+  if (rc != SQLITE_OK) return status(c, conn->db, rc, error);
+  if (!collation) return failure(error, SQLITE_MISMATCH, "Missing column collation");
+  // Both borrowed strings remain valid until the next SQLite call.
+  out->f_not_null = not_null != 0;
+  out->f_primary_key = primary_key != 0;
+  out->f_auto_increment = auto_increment != 0;
+  return optional_text(type, &out->f_declared_type, error) &&
+         checked(wit_text(collation), &out->f_collation, error);
+}
+
+static bool sql_connection_check_table(wit_call *c, sql_connection *conn, wit_option_string schema,
+                                       wit_string table, sql_error *error) {
+  return table_metadata(c, conn, schema, table, NULL, NULL, error);
+}
+
+static bool sql_connection_table_column_metadata(wit_call *c, sql_connection *conn, wit_option_string schema,
+                                                 wit_string table, wit_string column,
+                                                 sql_column_metadata *out, sql_error *error) {
+  return table_metadata(c, conn, schema, table, &column, out, error);
+}
+
 static bool sql_connection_limit(wit_call *c, sql_connection *conn, sql_category kind, int32_t value,
                                  int32_t *out, sql_error *error) {
   (void)c;
