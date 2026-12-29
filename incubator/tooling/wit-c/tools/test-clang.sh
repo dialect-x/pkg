@@ -28,7 +28,8 @@ generate_sqlite() {
 }
 extract "$include/sqlite3.h" > sqlite.json
 integers=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64)
-generate_sqlite "${integers[@]}" --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
+outputs=(--out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4)
+generate_sqlite "${integers[@]}" "${outputs[@]}" --from-clang "$id" sqlite3 libversion=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string \
   'stmt-readonly=borrow<stmt>' 'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
@@ -37,7 +38,8 @@ generate_sqlite "${integers[@]}" --from-clang "$id" sqlite3 libversion=string li
   'step=borrow<stmt>' 'column-int=borrow<stmt>' 'column-int64=borrow<stmt>' \
   'last-insert-rowid=borrow<connection>' 'set-last-insert-rowid=borrow<connection>' \
   'errcode=borrow<connection>' 'errmsg=string,borrow<connection>' \
-  'db-readonly=borrow<connection>,string' 'get-autocommit=borrow<connection>' < sqlite.json > sqlite/api.wit
+  'db-readonly=borrow<connection>,string' 'get-autocommit=borrow<connection>' \
+  status64 'db-status=borrow<connection>' 'wal-checkpoint-v2=borrow<connection>,string' < sqlite.json > sqlite/api.wit
 cat > sqlite/database.wit <<'WIT'
 package demo:sqlite@1.0.0;
 interface database {
@@ -47,7 +49,7 @@ interface database {
 }
 WIT
 wasm-tools component wit sqlite --json > api.json
-generate_sqlite "${integers[@]}" --direct "$id" sqlite3 < api.json > api.h
+generate_sqlite "${integers[@]}" "${outputs[@]}" --direct "$id" sqlite3 < api.json > api.h
 generate_sqlite "$factory" db "$id=sqlite3" < api.json > database.h
 cat > lib.dx <<'DX'
 ; Builds the generated SQLite client.
@@ -82,6 +84,7 @@ int sample_print(const char *format, ...);
 typedef int sample_value;
 sample_value sample_echo(sample_value value);
 int sample_change(sample_value *out);
+void sample_split(int *left, double scale, sample_value *right);
 struct Node;
 typedef struct Node Handle;
 int sample_size(struct Node *node);
@@ -101,6 +104,17 @@ reject() {
   test ! -s "$stem.wit"
   grep -Eq "$reason" "$stem.err"
 }
+reject missing-out 'Expected --out' --out sample_change --direct "$id" sqlite3 < api.json
+reject duplicate-out 'Duplicate C output mapping' --out sample_change=0 --out sample_change=1 \
+  --direct "$id" sqlite3 < api.json
+for bad in '' ,0 0, -1 +1 01 1.0 2147483648; do
+  reject "invalid-out-$bad" 'Invalid C output position' --out "sample_change=$bad" \
+    --from-clang demo:sample/api@1.0.0 sample change < sample.json
+done
+reject indirect-out 'Unsupported C output|Expected a scalar output pointer' --out sqlite3_open=1 \
+  --from-clang "$id" sqlite3 threadsafe open=string < sqlite.json
+reject input-out 'Expected a scalar output pointer' --out sample_add=1 \
+  --from-clang demo:sample/api@1.0.0 sample add < sample.json
 reject integer-syntax 'Expected --integer' --integer s32 --direct "$id" sqlite3 < api.json
 reject duplicate-integer 'Duplicate C integer mapping' --integer s32=A --integer s32=B --direct "$id" sqlite3 < api.json
 reject missing-integer 'Unsupported C type sample_value' --from-clang demo:sample/api@1.0.0 sample echo < sample.json
@@ -158,6 +172,24 @@ for type in uint32_t int16_t int64_t double _Bool 'void *'; do
   fi
   grep -Fq 'Expected sample_value to match s32' range.err
 done
+# An incompatible output type can have the right width and still be the wrong pointer.
+outputs=(--out sample_change=0 --out sample_split=0,2)
+dx run "$root/main.dx" "${integer[@]}" "${outputs[@]}" \
+  --from-clang demo:sample/api@1.0.0 sample change split < sample.json > outputs.wit
+wasm-tools component wit outputs.wit --json |
+  dx run "$root/main.dx" "${integer[@]}" "${outputs[@]}" --direct demo:sample/api@1.0.0 sample > outputs.h
+cat > outputs.c <<'C'
+typedef int sample_value;
+int sample_change(sample_value *out);
+void sample_split(int *left, double scale, ITEM *right);
+#include "outputs.h"
+C
+check_header -DITEM=int outputs.c
+if check_header -DITEM=unsigned outputs.c 2> output.err; then
+  echo 'Unexpectedly accepted a different output pointer type' >&2
+  exit 1
+fi
+grep -Fq 'Wrong signature for sample_split' output.err
 cat > wrong.c <<'C'
 struct sample_other;
 struct Node;

@@ -136,7 +136,7 @@ Review it before using it as a public contract.
 
 Use a bare function name for fixed-width integers, `int`, `unsigned int`, Boolean and floating-point values or a void return.
 The C compiler checks the resulting prototypes against the header, including the assumption that `int` matches `int32_t` on the target.
-For each pointer, give one WIT type after `=` in C declaration order, starting with the return value and continuing from left to right through the arguments.
+For each pointer except a [scalar output](#return-scalar-output-parameters), give one WIT type after `=` in C declaration order, starting with the return value and continuing from left to right through the arguments.
 
 | C declaration | Selection | Required lifetime and meaning |
 | --- | --- | --- |
@@ -187,6 +187,44 @@ Typed callbacks retain the fixed-width C types.
 Each mapping must be used and each C typedef and WIT integer can appear only once.
 From dX, supply the same map as `:integers` to `clang/interface`, `binding/direct-header` or `binding/header`.
 
+### Return scalar output parameters
+
+[SQLite's status function](https://www.sqlite.org/c3ref/status.html) returns a status code and writes two 64-bit counters through pointers.
+Use `--out C_SYMBOL=POSITIONS` before both commands so the guest receives all three values.
+Reuse the Clang `api.json` from the first example.
+
+```sh
+id=demo:sqlite/counters@1.0.0
+dx run "$root/main.dx" --integer s64=sqlite3_int64 --out sqlite3_status64=1,2 \
+  --from-clang "$id" sqlite3 status64 < api.json > counters.wit
+wasm-tools component wit counters.wit --json |
+  dx run "$root/main.dx" --integer s64=sqlite3_int64 --out sqlite3_status64=1,2 \
+    --direct "$id" sqlite3 > counters.h
+```
+
+The generated WIT keeps the operation and reset flag as inputs.
+
+```wit
+status64: func(a0: s32, a1: s32) -> tuple<s32, s64, s64>;
+```
+
+Check the status code before using the current and high-water values.
+SQLite defines which counters are meaningful for [each operation](https://www.sqlite.org/c3ref/c_status_malloc_count.html).
+The provider zero-initializes each temporary in its native type and passes its address only for the duration of the call.
+An unwritten zero carries no validity information.
+
+Count C parameters from zero in increasing order.
+A byte span still occupies two positions for its pointer and length.
+List all outputs of one function in a single mapping and omit those pointers from the input type choices.
+Use the native symbol even when selecting a different WIT name in a mixed header.
+From dX, supply the same map of C symbols to position arrays as `:outputs` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
+With a hand-written WIT interface, put the C return value first unless it is `void`, then each output in declaration order.
+Use a scalar for a single output of a `void` function and a flat tuple for multiple values.
+Mark a pointer only when the library writes one Boolean, integer or floating-point value and never reads its initial contents or retains its address.
+The compiler checks the prototype but cannot infer the pointer's purpose.
+Use a typed callback for buffers, input/output parameters, handles and ownership transfers.
+
 ### Borrow a native handle
 
 For a parameter such as `sqlite3_stmt *`, select `borrow<stmt>` with the prefix `sqlite3`.
@@ -222,9 +260,10 @@ A numeric typedef, a qualified alias and a pointer alias cannot stand in for the
 Never select a borrow for a function that frees a handle, takes ownership or saves the pointer.
 C prototypes alone cannot express that distinction.
 
-The [complete example](tools/test-clang.sh) binds 25 existing SQLite functions.
+The [complete example](tools/test-clang.sh) binds 28 existing SQLite functions.
 The [dX client](tools/clang-call.dx.in) opens two independent databases, checks that a SQL error stays on one connection and runs a query on the other.
 It sets a row ID above 2⁵³ on one connection and verifies that the other connection is unaffected.
+It checks [statement memory](https://www.sqlite.org/c3ref/c_dbstatus_options.html) and the [checkpoint counts](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html) of the in-memory database.
 It binds both signed 64-bit limits, tests an oversized zero-filled blob and [steps](https://www.sqlite.org/c3ref/step.html) through a six-column result.
 
 The `database` interface imports both resources from `api`.
@@ -285,6 +324,7 @@ Use `compileoption-used` to check one name directly.
 
 Direct mode accepts Boolean, integer, floating-point, character, string and optional string parameters and at most one such return value.
 Inputs can also be byte lists or borrowed resources.
+Use [scalar output mappings](#return-scalar-output-parameters) for additional values.
 Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
 In whole-interface `--direct` mode every type must have a direct representation.
 Each resource must be local to the interface and borrowed by at least one operation.

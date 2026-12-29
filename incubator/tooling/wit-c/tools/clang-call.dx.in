@@ -11,6 +11,19 @@
         (= (incoming/api--compileoption-used name) 1)
         (check-options (+ i 1))))))
 
+; SQLite counts prepared statement memory in the current value and reports a zero high-water mark.
+(fn/private check-counters [(db t/resource--connection)] bool/T
+  (let/* [
+    (memory (incoming/api--status64 0 0))
+    (statements (incoming/api--db-status db 3 0))]
+    (and
+      (= (get memory item-0) 0)
+      (i64/>= (get memory item-1) (i64/from-i32 0))
+      (i64/>= (get memory item-2) (get memory item-1))
+      (= (get statements item-0) 0)
+      (> (get statements item-1) 0)
+      (= (get statements item-2) 0))))
+
 (fn/private statement [(db t/resource--connection) (query text/T)] bool/T
   (match (incoming/database--prepare-first db query)
     ((Ok (Some first))
@@ -23,6 +36,7 @@
             (flags (and (= (incoming/api--stmt-readonly first) 1) (= (incoming/api--stmt-readonly second) 0)))
             (_ (t/drop--stmt second))]
             (and flags
+              (check-counters db)
               (= (incoming/api--column-count first) 6)
               (match (incoming/api--column-name first 0) ((Some "☀") true) (_ false))
               (= (incoming/api--bind-parameter-count first) 5)
@@ -70,6 +84,10 @@
               (= (incoming/api--get-autocommit first) 1)
               (= (incoming/api--db-readonly first "main") 0)
               (= (incoming/api--db-readonly first "missing") -1)
+              ; Both WAL frame counts are -1 for the in-memory main database.
+              (match (incoming/api--wal-checkpoint-v2 first "main" 0)
+                ({item-0 0 item-1 -1 item-2 -1} true)
+                (_ false))
               (statement first "SELECT :name AS \"☀\", ?, :name, ?, ?, length(?)"))))
         (_ false))
         (do (t/drop--connection first) valid)))

@@ -95,6 +95,106 @@
               (map/put bad kind "NotAnInteger")
               (integer-error bad "Expected a WIT integer type"))))))))
 
+(fn/private with-outputs [(input json/T) (slots (array/T i32/T))] (result/T text/T text/T)
+  (let outputs ((map/create text/T (array/T i32/T)))
+    (do
+      (map/put outputs "api_read_all" slots)
+      (binding/direct-header input "demo:sample/api@1.0.0" "api" :outputs outputs))))
+
+(test "a scalar output is initialized and lifted from a void C function"
+  (match (with-outputs (document "" "" (read-call "'f64'")) (array/literal i32/T 0))
+    ((Ok h)
+      (and
+        (text/contains h "_Generic(&api_read_all, void (*)(double *): 1,")
+        (text/contains h "double v0 = {0};\n  (api_read_all)(&v0);\n  return wit_write_f64(v0);")
+        (! (text/contains h "wit_tuple("))))
+    (_ false)))
+
+(test "a direct tuple keeps native output pointers on either side of a byte span"
+  (let input (document
+    "{'kind':{'list':'u8'}},{'kind':{'tuple':{'types':['bool','s32','u64','f32']}}}" ""
+    "'read-all':{'kind':'freestanding','params':[{'name':'data','type':0},{'name':'n','type':'s16'}],'result':1}")
+    (and
+      (match (with-outputs input (array/literal i32/T 0 3 5))
+        ((Ok h)
+          (and
+            (text/contains h "bool (*)(int32_t *, const uint8_t *, size_t, uint64_t *, int16_t, float *): 1,")
+            (text/contains h "bool out = (api_read_all)(&v0, a0.data, a0.size, &v1, a1, &v2);")
+            (text/contains h "{wit_write_bool(out), wit_write_s32(v0), wit_write_u64(v1), wit_write_f32(v2)}")
+            (text/contains h "return wit_tuple(fields, 4);")))
+        (_ false))
+      (result/is-err (with-outputs input (array/literal i32/T 0 2 5)))
+      (result/is-err (with-outputs input (array/literal i32/T 0 3 6))))))
+
+(test "a mixed header uses native typedefs for output locals and keeps typed siblings"
+  (let/* [
+    (input (document
+      "{'kind':{'tuple':{'types':['s64','u32']}}}" ""
+      (text/format (read-call "0") ",'other':{'kind':'freestanding','params':[],'result':0}")))
+    (outputs ((map/create text/T (array/T i32/T))))
+    (integers ((map/create text/T text/T)))
+    (direct ((map/create text/T text/T)))]
+    (do
+      (map/put direct "read-all" "read_stats")
+      (map/put outputs "read_stats" (array/literal i32/T 0 1))
+      (map/put integers "s64" "big_int")
+      (match (binding/header input "demo:sample/api@1.0.0" "api" :direct direct :integers integers :outputs outputs)
+        ((Ok h)
+          (and
+            (text/contains h "_Generic(&read_stats, void (*)(big_int *, uint32_t *): 1,")
+            (text/contains h "big_int v0 = {0};")
+            (text/contains h "(wcb_target_api_read_all)(&v0, &v1);")
+            (text/contains h "return wit_tuple(fields, 2);")
+            (text/contains h "api_tuple_s64_u32 api_other(wit_call *c);")))
+        (_ false)))))
+
+(test "two direct calls can share an output tuple through WIT aliases"
+  (let/* [
+    (types (text/format
+      "{'name':'count','kind':{'type':'u32'}},"
+      "{'name':'pair','kind':{'tuple':{'types':['s32',0]}}},"
+      "{'name':'totals','kind':{'type':1}}"))
+    (names "'count':0,'pair':1,'totals':2")
+    (calls (text/format (read-call "2") ",'other':{'kind':'freestanding','params':[],'result':1}"))
+    (input (document types names calls))
+    (outputs ((map/create text/T (array/T i32/T))))]
+    (do
+      (map/put outputs "api_read_all" (array/literal i32/T 0))
+      (map/put outputs "api_other" (array/literal i32/T 0 1))
+      (match (binding/direct-header input "demo:sample/api@1.0.0" "api" :outputs outputs)
+        ((Ok h)
+          (and
+            (text/contains h "_Generic(&api_read_all, int32_t (*)(uint32_t *): 1,")
+            (text/contains h "_Generic(&api_other, void (*)(int32_t *, uint32_t *): 1,")
+            (! (text/contains h "typedef"))))
+        (_ false)))))
+
+(test "output mappings cannot enable unrelated tuples or a tuple with one member"
+  (let slot (array/literal i32/T 0)
+    (and
+      (result/is-err (with-outputs (document "{'name':'extra','kind':{'tuple':{'types':['s32','u32']}}}"
+        "'extra':0" (read-call "'u32'")) slot))
+      (result/is-err (with-outputs (document "{'kind':{'tuple':{'types':['s32']}}}" "" (read-call "0")) slot)))))
+
+(test "native outputs require matching positions, scalar fields and a selected C symbol"
+  (let/* [
+    (single (document "" "" (read-call "'u32'")))
+    (result (document "{'kind':{'tuple':{'types':['s32','s32','u64']}}}" "" (read-call "0")))
+    (outputs ((map/create text/T (array/T i32/T))))]
+    (do
+      (map/put outputs "api_other" (array/literal i32/T 0))
+      (and
+        (result/is-err (binding/direct-header single "demo:sample/api@1.0.0" "api" :outputs outputs))
+        (result/is-err (binding/header single "demo:sample/api@1.0.0" "api" :outputs outputs))
+        (result/is-err (with-outputs single (array/literal i32/T)))
+        (result/is-err (with-outputs single (array/literal i32/T 0 1)))
+        (result/is-err (with-outputs (document "" "" (read-call "'string'")) (array/literal i32/T 0)))
+        (result/is-err (with-outputs (document "" "" (read-call "null")) (array/literal i32/T 0)))
+        (result/is-err (with-outputs result (array/literal i32/T 0)))
+        (result/is-err (with-outputs result (array/literal i32/T -1 1)))
+        (result/is-err (with-outputs result (array/literal i32/T 0 0)))
+        (result/is-err (with-outputs result (array/literal i32/T 1 0)))))))
+
 (test "direct character bindings keep Unicode conversion distinct from u32"
   (let input (document "" ""
     "'first':{'kind':'freestanding','params':[{'name':'letter','type':'char'}],'result':'char'}")

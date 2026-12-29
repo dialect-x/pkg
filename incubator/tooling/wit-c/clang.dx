@@ -1,5 +1,6 @@
 (import definition :as def)
 (import integer)
+(import output)
 (import std/array)
 (import std/iter)
 (import std/json)
@@ -31,7 +32,7 @@
 
 (struct/private Selection [(prefix text/T) (resources (vector/T text/T)) (choices (iter/T text/T))
   (structs (map/T text/T text/T)) (by-tag (map/T text/T text/T)) (aliases (map/T text/T (option/T json/T)))
-  (integers integer/T)])
+  (integers integer/T) (slots (array/T i32/T))])
 
 (fn/private type-id [(f json/T)] text/T
   (match (field f "kind")
@@ -118,23 +119,49 @@
         (borrowed key raw p)
         (raise (text/format "Unsupported C type " raw))))))
 
-(fn/private parameters [(args (array/T json/T)) (at i32/T) (p Selection) (out (vector/T text/T))]
-  (result/T text/T text/T)
-  (if (= at (array/length args)) (variant _ Ok (text/join (array/of-vector out) ", "))
+; An output must be a pointer to one writable scalar.
+; Pointer-to-pointer results need a callback that deals with ownership.
+(fn/private output-type [(raw text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
+  (if (text/ends-with raw " *")
+    (let base (text/slice-code-units raw 0 (- (text/code-unit-length raw) 2))
+      (if (text/contains base "*") (raise (text/format "Unsupported C output " raw))
+        (scalar base parts p)))
+    (raise (text/format "Expected a scalar output pointer, got " raw))))
+
+(fn/private parameters [(args (array/T json/T)) (at i32/T) (p Selection)
+  (inputs (vector/T text/T)) (outputs (vector/T text/T))] (result/T text/T text/T)
+  (if (= at (array/length args))
+    (if (= (vector/length outputs) (array/length (get p slots)))
+      (variant _ Ok (text/join (array/of-vector inputs) ", ")) (raise "Invalid C output positions"))
     (let/* [
       (parts (try/result (fragments (array/get args at) "declarationFragments")))
-      (raw (try/result (spelling parts)))
-      (bytes (if (and (text/= raw "const uint8_t *") (< (+ at 1) (array/length args)))
-        (let next (try/result (fragments (array/get args (+ at 1)) "declarationFragments"))
-          (text/= (try/result (spelling next)) "size_t")) false))
-      (t (if bytes
-        (match (iter/next (get p choices))
-          ((Some "list<u8>") "list<u8>")
-          (_ (raise "Select list<u8> for a borrowed const uint8_t * and size_t")))
-        (try/result (input-type raw parts p))))]
-      (do
-        (vector/push out (text/format "a" (vector/length out) ": " t))
-        (parameters args (+ at (if bytes 2 1)) p out)))))
+      (raw (try/result (spelling parts)))]
+      (match (array/maybe-get (get p slots) (vector/length outputs))
+        ((Some slot) :when (= slot at)
+          (do
+            (vector/push outputs (try/result (output-type raw parts p)))
+            (parameters args (+ at 1) p inputs outputs)))
+        (_
+          (let/* [
+            (bytes (if (and (text/= raw "const uint8_t *") (< (+ at 1) (array/length args)))
+              (let next (try/result (fragments (array/get args (+ at 1)) "declarationFragments"))
+                (text/= (try/result (spelling next)) "size_t")) false))
+            (t (if bytes
+              (match (iter/next (get p choices))
+                ((Some "list<u8>") "list<u8>")
+                (_ (raise "Select list<u8> for a borrowed const uint8_t * and size_t")))
+              (try/result (input-type raw parts p))))]
+            (do
+              (vector/push inputs (text/format "a" (vector/length inputs) ": " t))
+              (parameters args (+ at (if bytes 2 1)) p inputs outputs))))))))
+
+; The C return value precedes outputs in declaration order.
+(fn/private result-type [(value text/T) (outputs (array/T text/T))] text/T
+  (let empty (text/= value "")
+    (match outputs
+      ((:array) (if empty "" (text/format " -> " value)))
+      ((:array one) :when empty (text/format " -> " one))
+      (_ (text/format " -> tuple<" (if empty "" (text/format value ", ")) (text/join outputs ", ") ">")))))
 
 (fn/private signature [(symbol json/T) (p Selection)] (result/T text/T text/T)
   (let/* [
@@ -146,14 +173,16 @@
     (sig (field symbol "functionSignature"))
     (returns (try/result (fragments sig "returns")))
     (ret (try/result (spelling returns)))
-    (result (if (text/= ret "void") "" (text/format " -> " (try/result (scalar ret returns p)))))
+    (value (if (text/= ret "void") "" (try/result (scalar ret returns p))))
     (args (match (json/field sig "parameters")
       ((Some (Array items)) items)
       ((None) (array/literal json/T))
       (_ (raise "Invalid C parameter list"))))
     (_ (if (= (array/length args) (array/count-if parts parameter)) ()
       (raise "C parameter count disagrees with the declaration")))
-    (inputs (try/result (parameters args 0 p (vector/create))))]
+    (outputs ((vector/create text/T)))
+    (inputs (try/result (parameters args 0 p (vector/create) outputs)))
+    (result (result-type value (array/of-vector outputs)))]
     (if (option/is-some (iter/next (get p choices))) (raise "Unused pointer type")
       (variant _ Ok (text/format "func(" inputs ")" result)))))
 
@@ -175,7 +204,7 @@
       (variant _ Ok table))))
 
 (fn/private declarations [(graph json/T) (prefix text/T) (names (array/T text/T))
-  (structs (map/T text/T text/T)) (integers integer/T)] (result/T text/T text/T)
+  (structs (map/T text/T text/T)) (integers integer/T) (outputs output/T)] (result/T text/T text/T)
   (let/* [
     (aliases ((map/create text/T (option/T json/T))))
     (table (try/result (functions graph aliases)))
@@ -201,11 +230,13 @@
           ((Some (None)) (raise (text/format "Duplicate C function " symbol)))
           (_ (raise (text/format "Missing C function " symbol)))))
         (_ (map/put table symbol (variant _ None)))
-        (selection (new Selection stem resources (iter/of-array choices) structs by-tag aliases integers))
+        (slots (try/result (output/positions outputs symbol)))
+        (selection (new Selection stem resources (iter/of-array choices) structs by-tag aliases integers slots))
         (body (try/result (signature entry selection)
           :map-error (lambda [reason] (text/format symbol ": " reason))))]
         (variant _ Ok (text/format "  %" name ": " body ";\n")))))))
     (_ (try/result (integer/check integers)))
+    (_ (try/result (output/check outputs)))
     (used (array/of-vector resources))
     (_ (try/result (def/check-structs structs (array/map used (lambda [s] (text/format stem (def/ident s)))))))
     (handles (try/result (array/try-map used (lambda [name]
@@ -220,9 +251,11 @@
 ; Each `borrow<name>` argument declares one resource for the corresponding native struct pointer.
 ; @param structs Maps prefixed resource names to C struct tags, including tags used through a plain typedef.
 ; @param integers Maps WIT integer types to C typedefs checked by the generated header.
+; @param outputs Maps C symbols to increasing zero-based positions of single-scalar output pointers.
 (fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
   (structs (option/T (map/T text/T text/T)) :optional)
-  (integers (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (integers (option/T (map/T text/T text/T)) :optional)
+  (outputs (option/T (map/T text/T (array/T i32/T))) :optional)] (result/T text/T text/T)
   (let/* [
     (_ (try/result (def/check-prefix prefix)))
     (_ (if (= (array/length names) 0) (raise "Select one or more C functions") ()))
@@ -230,7 +263,7 @@
       ((Some value) (get value path))
       (_ (raise "Expected namespace:package/interface@version"))))
     (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T)))
-      (try/result (integer/create integers)))))]
+      (try/result (integer/create integers)) (output/create outputs))))]
     (match (text/split-once path "/")
       ((Some [pkg name])
         (let version (text/slice id (text/code-unit-length path) (text/code-unit-length id))
