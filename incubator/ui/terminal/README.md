@@ -50,3 +50,25 @@ The caller supplies every name, including any help command.
     (completion/commands "/list entries\n//literal\n/find /log\n/load file" "/l")
     (array/literal text/T "/list" "/load")))
 ```
+
+## Show matching help
+
+Use `completion/rows` with the same prefix to include arguments and descriptions.
+Each match is the original row without its LF delimiter.
+Tabs, trailing spaces and any CR remain in the row.
+The caller controls how to display this text.
+
+```dx
+(import completion)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(test "help descriptions follow the same matches as Tab"
+  (let menu "/find PATH   search\n//find   send literally\n/file   open\n/quit   leave"
+    (and
+      (equal/same (completion/commands menu "/fi")
+        (array/literal text/T "/find" "/file"))
+      (equal/same (completion/rows menu "/fi")
+        (array/literal text/T "/find PATH   search" "/file   open")))))
+```

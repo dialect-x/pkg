@@ -34,3 +34,31 @@
 
 (test "a tab ends a name even before a slash"
   (equal/same (completion/commands "/first\t/second\n/third" "/s") (array/literal text/T)))
+
+(test "rows retain original lines and source order"
+  (equal/same
+    (completion/rows "/Zoo\targ\r\n /Zap desc\n//Zoo\n/Zap desc /Zebra\n/zinc\n/Zoo" "/Z")
+    (array/literal text/T "/Zoo\targ\r" "/Zap desc /Zebra" "/Zoo")))
+
+(test "rows preserve whitespace, tabs and carriage returns"
+  (equal/same
+    (completion/rows "/find [name]\n/Z\tother\n/see\r\n/?" "/")
+    (array/literal text/T "/find [name]" "/Z\tother" "/see\r" "/?")))
+
+(test "help rows and command names keep repeated entries in the same order"
+  (let menu "/one arg\n/two\n/one more\nthree"
+    (and
+      (equal/same (completion/commands menu "/") (array/literal text/T "/one" "/two" "/one"))
+      (equal/same (completion/rows menu "/") (array/literal text/T "/one arg" "/two" "/one more")))))
+
+(test "help ignores escapes and prefixes that extend past a command name"
+  (array/all (array/literal _ "" "word" "//" "//x" "/run " "/run\t" "/run\r" "/a\n" " /")
+    (lambda [prefix]
+      (= 0 (array/length (completion/rows "/run arg\n/run\targ\n/run\r\n/a\n//x" prefix))))))
+
+(test "a menu matches its command name independently of the description"
+  (and
+    (equal/same (completion/rows "/📦one first\n/📦二\tsecond\n/📄\n" "/📦")
+      (array/literal text/T "/📦one first" "/📦二\tsecond"))
+    (= 0 (array/length (completion/rows "  /help\n/x see /help\n//help\n/helpful" "/HELP")))
+    (= 0 (array/length (completion/rows "  /help\n/x see /help\n//help" "/help")))))
