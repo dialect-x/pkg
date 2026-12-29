@@ -11,10 +11,10 @@
         (= (incoming/api--compileoption-used name) 1)
         (check-options (+ i 1))))))
 
-(fn/private statement [(query text/T)] bool/T
-  (match (incoming/database--prepare-first query)
+(fn/private statement [(db t/resource--connection) (query text/T)] bool/T
+  (match (incoming/database--prepare-first db query)
     ((Ok (Some first))
-      (let valid (match (incoming/database--prepare-first "CREATE TABLE t(x)")
+      (let valid (match (incoming/database--prepare-first db "CREATE TABLE t(x)")
         ((Ok (Some second))
           (let/* [
             (saved (incoming/api--sql first))
@@ -27,12 +27,41 @@
               (= (incoming/api--bind-parameter-index first ":name") 1)
               (match (incoming/api--bind-parameter-name first 1) ((Some ":name") true) (_ false))
               (match (incoming/api--bind-parameter-name first 2) ((None) true) (_ false))
-              (match saved ((Some s) (text/= s query)) (_ false)))))
+              (match saved ((Some s) (text/= s query)) (_ false))
+              (= (incoming/api--bind-int first 1 42) 0)
+              (= (incoming/api--bind-int first 2 -7) 0)
+              (= (incoming/api--step first) 100)
+              (= (incoming/api--column-int first 0) 42)
+              (= (incoming/api--column-int first 1) -7)
+              (= (incoming/api--column-int first 2) 42)
+              (= (incoming/api--step first) 101))))
         (_ false))
         (do (t/drop--stmt first) valid)))
     (_ false)))
 
-; Checks borrowed SQLite strings, nullable results and the order of scalar and pointer arguments.
+(fn/private connections [] bool/T
+  (match (incoming/database--open-memory)
+    ((Ok first)
+      (let valid (match (incoming/database--open-memory)
+        ((Ok second)
+          (let/* [
+            (separate (and
+              (match (incoming/database--prepare-first second "  ") ((Ok (None)) true) (_ false))
+              (match (incoming/database--prepare-first second "SELECT FROM") ((Err 1) true) (_ false))
+              (= (incoming/api--errcode second) 1)
+              (> (text/code-unit-length (incoming/api--errmsg second)) 0)
+              (= (incoming/api--errcode first) 0)))
+            (_ (t/drop--connection second))]
+            (and separate
+              (= (incoming/api--get-autocommit first) 1)
+              (= (incoming/api--db-readonly first "main") 0)
+              (= (incoming/api--db-readonly first "missing") -1)
+              (statement first "SELECT :name AS \"☀\", ?, :name"))))
+        (_ false))
+        (do (t/drop--connection first) valid)))
+    (_ false)))
+
+; Checks borrowed SQLite values and distinct connection and statement handles.
 (fn run--run [] (result/T unit/T unit/T)
   (if (and
     (text/starts-with (incoming/api--libversion) "3.")
@@ -44,7 +73,5 @@
     (= (incoming/api--compileoption-used "MISSING_TEST_OPTION") 0)
     (match (incoming/api--compileoption-get 2147483647) ((None) true) (_ false))
     (check-options 0)
-    (match (incoming/database--prepare-first "  ") ((Ok (None)) true) (_ false))
-    (match (incoming/database--prepare-first "SELECT FROM") ((Err 1) true) (_ false))
-    (statement "SELECT :name AS \"☀\", ?, :name"))
+    (connections))
     (variant _ Ok ()) (raise ())))
