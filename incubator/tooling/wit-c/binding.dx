@@ -1,4 +1,5 @@
 (import definition :as def)
+(import integer)
 (import std/array)
 (import std/json)
 (import std/map)
@@ -210,23 +211,25 @@
 (fn/private local [(p text/T) (t def/Type) (name text/T)] text/T
   (if (has-value t) (text/format "  " (declaration p t name) " = {0};\n") ""))
 
-(fn/private signature [(p text/T) (f def/Function) (symbol text/T) (direct bool/T) (callee text/T)] text/T
+(fn/private signature [(p text/T) (f def/Function) (symbol text/T) (direct bool/T) (callee text/T)
+  (integers integer/T)] text/T
   (let/* [
     (params (get f params))
     (ok (get f ok))]
     (if direct
       ; Check the visible declaration before C can silently convert an argument or return value.
       (let/* [
+        (output (integer/of-wit integers ok))
         (types (array/map params (lambda [arg]
           (match (get arg item)
             ((Scalar "bytes" _) "const uint8_t *, size_t")
-            (_ (native p (get arg item)))))))
+            (_ (native p (integer/of-wit integers (get arg item))))))))
         (args (if (= (array/length types) 0) "void" (text/join types ", ")))]
-        (text/format "_Static_assert(_Generic(&" symbol ", " (declaration p ok "(*)(") args
+        (text/format "_Static_assert(_Generic(&" symbol ", " (declaration p output "(*)(") args
           "): 1, default: 0), \"Wrong signature for " symbol "\");\n"
           ; Bind unprefixed C names outside the callback where locals could hide them.
           (if (text/= callee symbol) ""
-            (text/format "static " (declaration p ok "(*const ") callee ")(" args ") = &" symbol ";\n"))))
+            (text/format "static " (declaration p output "(*const ") callee ")(" args ") = &" symbol ";\n"))))
       (let/* [
         (head (if (get f fallible) (text/format "bool " symbol) (declaration p ok symbol)))
         (args (array/map params (lambda [arg]
@@ -235,7 +238,7 @@
           (text/format (output-param p ok "out") (output-param p (get f error) "error")) ""))]
         (text/format "static " head "(wit_call *c" (text/join args "") outputs ");\n")))))
 
-(fn/private call [(p text/T) (f def/Function) (target (option/T text/T))] text/T
+(fn/private call [(p text/T) (f def/Function) (target (option/T text/T)) (integers integer/T)] text/T
   (let/* [
     (wrapper (text/format p "_" (get f symbol)))
     (symbol (option/value-or target wrapper))
@@ -263,7 +266,7 @@
       (if (has-value ok)
         (text/format "  " (declaration p ok "out") " = " start ");\n  return " (write p ok "out") ";\n")
         (text/format "  " start ");\n  return wit_unit();\n"))))]
-    (text/format (signature p f symbol direct callee)
+    (text/format (signature p f symbol direct callee integers)
       "static wit_val wcb_call_" wrapper "(wit_call *c, const wit_val *args) {\n"
       (if empty (if direct "  (void)c;\n  (void)args;\n" "  (void)args;\n")
         (text/format (text/join reads "") "  if (!wit_valid(c)) return wit_unit();\n"))
@@ -330,9 +333,9 @@
     (_ (raise "Direct C bindings require scalars, strings, optional strings, byte list inputs or borrowed resources"))))
 
 (fn/private bind [(p text/T) (f def/Function) (direct (map/T text/T text/T))
-  (names (map/T text/T def/Type))] (result/T text/T text/T)
+  (names (map/T text/T def/Type)) (integers integer/T)] (result/T text/T text/T)
   (match (map/get direct (get f name))
-    ((None) (variant _ Ok (call p f (variant _ None))))
+    ((None) (variant _ Ok (call p f (variant _ None) integers)))
     ((Some target)
       (let/* [
         (_ (if (or (get f fallible) (and (text/starts-with (get f name) "[")
@@ -343,17 +346,20 @@
         (params (try/result (array/try-map (get f params) (lambda [arg]
           (variant _ Ok (with arg {item (try/result (direct-type names (get arg item) true))}))))))
         (ok (try/result (direct-type names (get f ok) false)))]
-        (variant _ Ok (call p (with f {params params ok ok}) (variant _ Some target)))))))
+        (variant _ Ok (call p (with f {params params ok ok}) (variant _ Some target) integers))))))
 
 (fn/private emit [(api def/Interface) (direct (map/T text/T text/T)) (providers (map/T text/T text/T))
-  (names (map/T text/T def/Type)) (tags (option/T (map/T text/T text/T)))] (result/T text/T text/T)
+  (names (map/T text/T def/Type)) (tags (option/T (map/T text/T text/T)))
+  (options (option/T (map/T text/T text/T)))] (result/T text/T text/T)
   (let/* [
     (p (get api prefix))
+    (integers (try/result (integer/create options)))
     (structs (option/value-or tags ((map/create text/T text/T))))
     (_ (try/result (def/check-structs structs (array/map (get api resources) (lambda [d]
       (resource-name p d providers))))))
     (callbacks (try/result (array/try-map (get api functions) (lambda [f]
-      (result/map-error (bind p f direct names) (lambda [s] (text/format (get f name) " - " s)))))))
+      (result/map-error (bind p f direct names integers) (lambda [s] (text/format (get f name) " - " s)))))))
+    (_ (try/result (integer/check integers)))
     (functions (array/map (get api functions) (lambda [f]
       (text/format "  {\"" (get f name) "\", " (array/length (get f params)) ", "
         (if (or (get f fallible) (has-value (get f ok))) 1 0)
@@ -366,6 +372,7 @@
         ((None)
           (text/format "  {.name = \"" (get d name) "\", .drop = wcb_drop_" p "_" (def/ident (get d name)) "},\n"))))))]
     (variant _ Ok (text/format "// Generated for " (get api name) " by wit-c.\n#include \"wit-binding.h\"\n\n"
+      (integer/assertions integers)
       (text/join (array/map (get api types) (lambda [d] (definition p d providers structs))) "\n") "\n"
       (text/join callbacks "\n") "\n"
       (registry "resource" p resources)
@@ -380,10 +387,12 @@
 ; @param providers Maps each imported resource's declaring interface ID to its C prefix.
 ; @param direct Maps selected WIT function names to C symbols declared before the generated header.
 ; @param structs Maps the declaring provider’s prefixed resource names to native C struct tags.
+; @param integers Maps WIT integers in direct calls to range-checked native typedefs.
 (fn header [(document json/T) (id text/T) (prefix text/T)
   (providers (option/T (map/T text/T text/T)) :optional)
   (direct (option/T (map/T text/T text/T)) :optional)
-  (structs (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (structs (option/T (map/T text/T text/T)) :optional)
+  (integers (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (by-id (option/value-or providers ((map/create text/T text/T))))
@@ -392,7 +401,7 @@
       (try/result (check-providers api by-id))
       (if (= (map/size targets) (array/count-if (get api functions) (lambda [f] (map/contains targets (get f name)))))
         (emit api targets by-id (if (= (map/size targets) 0) ((map/create text/T def/Type))
-          (direct-names (get api types))) structs)
+          (direct-names (get api types))) structs integers)
         (raise "Unknown WIT function in direct C bindings")))))
 
 (fn/private borrowed [(api def/Interface) (resource def/Definition)] bool/T
@@ -406,8 +415,10 @@
 ; Borrows local resources as native pointers and requires a provider destructor for each resource.
 ; Expands each byte list into a read-only pointer followed by a size_t count.
 ; @param structs Maps prefixed resource names to native C struct tags.
+; @param integers Maps WIT integers in direct calls to range-checked native typedefs.
 (fn direct-header [(document json/T) (id text/T) (prefix text/T)
-  (structs (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (structs (option/T (map/T text/T text/T)) :optional)
+  (integers (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
@@ -423,7 +434,7 @@
         (array/for-each (get api functions) (lambda [f]
           (map/put targets (get f name) (text/format prefix "_" (get f symbol)))))
         ; Only the resource declarations and their destructors are needed by direct calls.
-        (emit (with api {types resources}) targets providers names structs)))))
+        (emit (with api {types resources}) targets providers names structs integers)))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)

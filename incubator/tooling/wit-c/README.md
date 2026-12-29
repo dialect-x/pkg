@@ -159,6 +159,34 @@ Run `bash "$root/tools/test-clang.sh" "$header"` with SQLite's [compile option d
 Set `CLANG` to choose the API extractor and `CC` to choose the host compiler.
 From dX, pass the parsed symbol graph, interface identifier, prefix and selection array to `clang/interface`.
 
+### Use a library's integer typedefs
+
+[SQLite's 64-bit integer types](https://www.sqlite.org/c3ref/int64.html) can have the same range as `int64_t` and `uint64_t` while using different C types.
+For example, on a platform where `int64_t` is `long`, the compiler can reject a function pointer expecting `long long`.
+Pass `--integer WIT_TYPE=C_TYPEDEF` before each mode to keep the WIT portable and check the actual C declaration.
+Use the same `api.json` extracted above.
+
+```sh
+id=demo:sqlite/values@1.0.0
+dx run "$root/main.dx" --integer s64=sqlite3_int64 --integer u64=sqlite3_uint64 \
+  --from-clang "$id" sqlite3 'bind-int64=borrow<stmt>' 'column-int64=borrow<stmt>' \
+  'bind-zeroblob64=borrow<stmt>' < api.json > values.wit
+wasm-tools component wit values.wit --json |
+  dx run "$root/main.dx" --integer s64=sqlite3_int64 --integer u64=sqlite3_uint64 \
+    --direct "$id" sqlite3 > values.h
+```
+
+The importer uses the selected typedef name to emit a WIT integer.
+The host compiler checks the typedef's signedness and range against the standard C integer limits and checks the complete function prototype.
+Compile the generated header after the library header on each target.
+Use an unqualified typedef of a standard signed or unsigned integer with the exact range of the selected 8, 16, 32 or 64-bit WIT type.
+
+A mapping applies to all direct parameters and results of that WIT type in one interface, including WIT aliases.
+For a function with an incompatible declaration, use a typed callback or a separate interface.
+Typed callbacks retain the fixed-width C types.
+Each mapping must be used and each C typedef and WIT integer can appear only once.
+From dX, supply the same map as `:integers` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
 ### Borrow a native handle
 
 For a parameter such as `sqlite3_stmt *`, select `borrow<stmt>` with the prefix `sqlite3`.
@@ -194,9 +222,10 @@ A numeric typedef, a qualified alias and a pointer alias cannot stand in for the
 Never select a borrow for a function that frees a handle, takes ownership or saves the pointer.
 C prototypes alone cannot express that distinction.
 
-The [complete example](tools/test-clang.sh) binds twenty existing SQLite functions.
+The [complete example](tools/test-clang.sh) binds 25 existing SQLite functions.
 The [dX client](tools/clang-call.dx.in) opens two independent databases, checks that a SQL error stays on one connection and runs a query on the other.
-It binds two integers, [steps](https://www.sqlite.org/c3ref/step.html) to a row, reads three columns and reaches the end.
+It sets a row ID above 2⁵³ on one connection and verifies that the other connection is unaffected.
+It binds both signed 64-bit limits, tests an oversized zero-filled blob and [steps](https://www.sqlite.org/c3ref/step.html) through a six-column result.
 
 The `database` interface imports both resources from `api`.
 The [provider](tools/clang-call.c) uses typed callbacks for `open-memory` and `prepare-first` because SQLite returns these handles through double pointers.

@@ -28,31 +28,35 @@
           (_ (raise "Expected OWNER=PREFIX or FUNCTION=SYMBOL"))))))
       (variant _ Ok out))))
 
-(fn/private run [(args (array/T text/T)) (structs (map/T text/T text/T))] (result/T text/T text/T)
+(fn/private run [(args (array/T text/T)) (structs (map/T text/T text/T)) (integers (map/T text/T text/T))]
+  (result/T text/T text/T)
   (match args
-    ((:array "--struct" entry :rest rest)
-      (match (text/split entry "=")
-        ((:array name tag)
-          (if (map/contains structs name) (raise (text/format "Duplicate C struct mapping " name))
-            (do (map/put structs name tag) (run rest structs))))
-        (_ (raise "Expected --struct PREFIX_RESOURCE=TAG"))))
+    ((:array (:as (:or "--struct" "--integer") flag) entry :rest rest)
+      (let tag (text/= flag "--struct")
+        (match (text/split entry "=")
+          ((:array key name)
+            (let table (if tag structs integers)
+              (if (map/contains table key)
+                (raise (text/format "Duplicate C " (if tag "struct" "integer") " mapping " key))
+                (do (map/put table key name) (run rest structs integers)))))
+          (_ (raise (if tag "Expected --struct PREFIX_RESOURCE=TAG" "Expected --integer TYPE=TYPEDEF"))))))
     ((:array "--from-clang" id prefix :rest names)
-      (clang/interface (try/result (document "Clang")) id prefix names :structs structs))
-    ((:array "--functions" id) :when (= (map/size structs) 0)
+      (clang/interface (try/result (document "Clang")) id prefix names :structs structs :integers integers))
+    ((:array "--functions" id) :when (and (= (map/size structs) 0) (= (map/size integers) 0))
       (result/map (binding/functions (try/result (document)) id)
         (lambda [names] (text/join (array/map names (lambda [s] (text/format s "\n"))) ""))))
     ((:array "--direct" id prefix)
-      (binding/direct-header (try/result (document)) id prefix :structs structs))
+      (binding/direct-header (try/result (document)) id prefix :structs structs :integers integers))
     ((:array id prefix :rest rest) :when (! (text/starts-with id "--"))
       (let sources (try/result (bindings rest))
         (binding/header (try/result (document)) id prefix
-          :providers (get sources providers) :direct (get sources direct) :structs structs)))
-    (_ (raise (text/format "Usage: wit-c [--struct PREFIX_RESOURCE=TAG]... INTERFACE PREFIX [OWNER=PREFIX | FUNCTION=SYMBOL ...]"
-      " | wit-c [--struct PREFIX_RESOURCE=TAG]... --direct INTERFACE PREFIX | wit-c --functions INTERFACE"
-      " | wit-c [--struct PREFIX_RESOURCE=TAG]... --from-clang INTERFACE PREFIX FUNCTION[=TYPES] ...")))))
+          :providers (get sources providers) :direct (get sources direct) :structs structs :integers integers)))
+    (_ (raise (text/format "Usage: wit-c [--struct PREFIX_RESOURCE=TAG | --integer TYPE=TYPEDEF]... "
+      "(INTERFACE PREFIX [OWNER=PREFIX | FUNCTION=SYMBOL ...] | --direct INTERFACE PREFIX"
+      " | --from-clang INTERFACE PREFIX FUNCTION[=TYPES] ...) | wit-c --functions INTERFACE")))))
 
 ; Converts selected Clang declarations to WIT or resolved WIT to a C header or operation list.
 (fn main [] unit/T
-  (match (run (cli/args) ((map/create text/T text/T)))
+  (match (run (cli/args) ((map/create text/T text/T)) ((map/create text/T text/T)))
     ((Ok output) (cli/print output))
     ((Err message) (do (cli/eprintln message) (cli/exit 1)))))
