@@ -55,6 +55,14 @@ To build a guest, [declare a component target](example/lib.dx.in) with a [world]
 Run `dx deps --wit --target app --write-adapters app` and `dx build --target app -o app.wasm` in the guest project.
 The [complete build](tools/test-host.sh) stages the sources in a temporary directory and verifies the imports and exports of the resulting component.
 
+The `--functions` mode prints the linker names of a supported interface, including each method's resource.
+Compare the contract with an independent command to see which operations the compiler retained.
+
+```sh
+wasm-tools component wit "$root/example/buffer.wit" --json |
+  dx run "$root/main.dx" --functions demo:buffer/buffer@1.0.0
+```
+
 ## Choose a host
 
 The [command helper](native/wit-command.h) accepts a component path followed by the guest arguments.

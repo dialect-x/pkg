@@ -1,0 +1,75 @@
+package dx:mmap@0.1.0;
+
+/// Maps regular files and anonymous memory without exposing process addresses.
+interface mapping {
+  /// Captures the native errno number, its symbolic name when known and a diagnostic.
+  record system-error {
+    code: s32,
+    name: string,
+    message: string,
+  }
+
+  /// Opens an existing file or creates a missing one without truncation.
+  enum open-mode { read-only, read-write, create }
+
+  /// Chooses shared updates or private copy-on-write pages.
+  enum sharing { shared, private }
+
+  /// Sets the permitted data accesses for a region.
+  enum protection { none, read, write, read-write }
+
+  /// Selects MS_SYNC or MS_ASYNC for a shared file.
+  enum flush { wait, schedule }
+
+  /// Gives the kernel an access pattern for the selected pages.
+  enum advice { normal, random, sequential, will-need, dont-need }
+
+  /// Owns a contiguous mapping until unmap or drop.
+  resource region {
+    /// Returns the accessible range length without rounding the last page up.
+    length: func() -> result<u64, system-error>;
+    /// Returns the current protection of the region.
+    access: func() -> result<protection, system-error>;
+    /// Splits at an interior page boundary and transfers ownership of the suffix.
+    split: func(offset: u64) -> result<region, system-error>;
+    /// Changes access to the entire region with mprotect.
+    protect: func(access: protection) -> result<_, system-error>;
+    /// Copies an exact range of bytes into the guest.
+    read: func(offset: u64, length: u32) -> result<list<u8>, system-error>;
+    /// Writes a guest byte slice into the region.
+    write: func(offset: u64, data: list<u8>) -> result<_, system-error>;
+    /// Fills a range in place with a single byte.
+    fill: func(offset: u64, length: u64, value: u8) -> result<_, system-error>;
+    /// Moves a range within the region and permits overlap.
+    copy-within: func(destination: u64, source: u64, length: u64) -> result<_, system-error>;
+    /// Returns the first matching region-relative offset within the range.
+    find-byte: func(offset: u64, length: u64, value: u8) -> result<option<u64>, system-error>;
+    /// Flushes a shared file range starting on a page boundary with msync.
+    sync: func(offset: u64, length: u64, how: flush) -> result<_, system-error>;
+    /// Applies madvise to a range starting on a page boundary.
+    advise: func(offset: u64, length: u64, hint: advice) -> result<_, system-error>;
+    /// Returns one mincore residency bit per page as a list of bytes.
+    residency: func(offset: u64, length: u64) -> result<list<u8>, system-error>;
+    /// Releases this range of pages immediately with munmap.
+    unmap: func() -> result<_, system-error>;
+  }
+
+  /// Owns an open regular file independently of any mapped regions.
+  resource file {
+    /// Reports the current file length in bytes.
+    size: func() -> result<u64, system-error>;
+    /// Extends a writable file to a minimum size without shrinking it.
+    extend: func(size: u64) -> result<_, system-error>;
+    /// Maps a nonempty file range at a page-aligned file offset.
+    %map: func(offset: u64, length: u64, kind: sharing, access: protection) -> result<region, system-error>;
+    /// Closes the descriptor while leaving every existing mapping usable.
+    close: func() -> result<_, system-error>;
+  }
+
+  /// Returns the host page size in bytes.
+  page-size: func() -> u64;
+  /// Opens a regular file with the selected access.
+  open: func(path: string, access: open-mode) -> result<file, system-error>;
+  /// Allocates a zero-initialized anonymous mapping.
+  anonymous: func(length: u64, kind: sharing, access: protection) -> result<region, system-error>;
+}

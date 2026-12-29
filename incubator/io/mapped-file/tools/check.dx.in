@@ -1,0 +1,226 @@
+(import incoming :as mm)
+(import wit-type :as t)
+(import std/array)
+(import std/equal)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/utf8)
+
+(fn/private report [(label text/T)] unit/T
+  (let/* [
+    (out (mm/stderr--get-stderr))
+    (bytes (match (utf8/encode (text/format label "\n")) ((Ok bytes) bytes) (_ (trap))))]
+    (do
+      (match (mm/streams--output-stream--blocking-write-and-flush out bytes)
+        ((Ok _) ())
+        ((Err (case-last-operation-failed e)) (t/drop--error e))
+        (_ ()))
+      (t/drop--output-stream out))))
+
+(fn/private check [(label text/T) (holds bool/T)] unit/T
+  (if holds () (do (report label) (trap))))
+
+(fn/private (must A) [(answer (result/T A t/record--system-error))] A
+  (match answer
+    ((Ok value) value)
+    ((Err e) (do (report (text/format (get e name) " " (get e message))) (trap)))))
+
+(fn/private (fails A) [(answer (result/T A t/record--system-error)) (name text/T)] unit/T
+  (match answer
+    ((Err e)
+      (do
+        (check (text/format "Expected " name " and received " (get e name)) (text/= name (get e name)))
+        (check "Missing errno" (> (get e code) 0))
+        (check "Missing diagnostic" (> (text/code-unit-length (get e message)) 0))))
+    (_ (do (report (text/format "Missing system error " name)) (trap)))))
+
+(fn/private overlap [(r t/resource--region)] unit/T
+  (do
+    (must (mm/mapping--region--write r (i64/from-i32 0) (byte-array/literal 1 2 3 4 5 6 7 8)))
+    (must (mm/mapping--region--copy-within r (i64/from-i32 2) (i64/from-i32 0) (i64/from-i32 4)))
+    (check "right" (equal/same (byte-array/literal 1 2 1 2 3 4 7 8)
+      (must (mm/mapping--region--read r (i64/from-i32 0) 8))))
+    (must (mm/mapping--region--copy-within r (i64/from-i32 0) (i64/from-i32 2) (i64/from-i32 4)))
+    (check "left" (equal/same (byte-array/literal 1 2 3 4 3 4 7 8)
+      (must (mm/mapping--region--read r (i64/from-i32 0) 8))))
+    (must (mm/mapping--region--copy-within r (i64/from-i32 2) (i64/from-i32 2) (i64/from-i32 4)))
+    (check "same" (equal/same (byte-array/literal 1 2 3 4 3 4 7 8)
+      (must (mm/mapping--region--read r (i64/from-i32 0) 8))))))
+
+(fn/private ranges [(r t/resource--region) (page i64/T)] unit/T
+  (let/* [
+    (zero (i64/from-i32 0))
+    (one (i64/from-i32 1))
+    (last (i64/- page one))
+    (total (i64/+ page (i64/from-i32 3)))
+    (max (i64/from-i32 -1))]
+    (do
+      (check "Zero filled" (equal/same (must (mm/mapping--region--read r last 4)) (byte-array/literal 0 0 0 0)))
+      (must (mm/mapping--region--fill r last (i64/from-i32 3) 255))
+      (check "Fill end" (equal/same (must (mm/mapping--region--read r last 4)) (byte-array/literal 255 255 255 0)))
+      (check "Relative to mapping" (match (must (mm/mapping--region--find-byte r one last 255))
+        ((Some pos) (i64/= pos last)) (_ false)))
+      (check "Missing" (option/is-none (must (mm/mapping--region--find-byte r zero last 255))))
+      (check "Empty end" (= 0 (byte-array/length (must (mm/mapping--region--read r total 0)))))
+      (must (mm/mapping--region--write r total (byte-array/literal)))
+      (fails (mm/mapping--region--read r total 1) "EINVAL")
+      (fails (mm/mapping--region--read r max 0) "EINVAL")
+      (fails (mm/mapping--region--write r total (byte-array/literal 1)) "EINVAL")
+      (fails (mm/mapping--region--fill r one max 1) "EINVAL")
+      (fails (mm/mapping--region--copy-within r one zero total) "EINVAL")
+      (fails (mm/mapping--region--copy-within r zero one total) "EINVAL")
+      (fails (mm/mapping--region--find-byte r one max 0) "EINVAL")
+      (fails (mm/mapping--region--sync r zero page (variant _ case-wait)) "EINVAL")
+      (fails (mm/mapping--region--advise r one one (variant _ case-random)) "EINVAL")
+      (fails (mm/mapping--region--residency r zero zero) "EINVAL")
+      (must (mm/mapping--region--advise r zero page (variant _ case-sequential)))
+      (let bits (must (mm/mapping--region--residency r zero total))
+        (check "One bit per page" (and (= (byte-array/length bits) 2)
+          (<= (byte-array/get bits 0) 1) (<= (byte-array/get bits 1) 1)))))))
+
+(fn/private split [(r t/resource--region) (page i64/T)] unit/T
+  (let/* [
+    (zero (i64/from-i32 0))
+    (last (i64/- page (i64/from-i32 1)))
+    (_ (fails (mm/mapping--region--split r last) "EINVAL"))
+    (_ (fails (mm/mapping--region--split r zero) "EINVAL"))
+    (tail (must (mm/mapping--region--split r page)))]
+    (do
+      (check "Prefix length" (i64/= page (must (mm/mapping--region--length r))))
+      (check "Suffix length" (i64/= (i64/from-i32 3) (must (mm/mapping--region--length tail))))
+      (fails (mm/mapping--region--split r page) "EINVAL")
+      (fails (mm/mapping--region--read r last 2) "EINVAL")
+      (check "Suffix bytes" (equal/same (must (mm/mapping--region--read tail zero 3)) (byte-array/literal 255 255 0)))
+      (must (mm/mapping--region--protect r (variant _ case-none)))
+      (check "No access" (match (must (mm/mapping--region--access r)) ((case-none) true) (_ false)))
+      (fails (mm/mapping--region--read r last 1) "EACCES")
+      (fails (mm/mapping--region--write r last (byte-array/literal 9)) "EACCES")
+      (must (mm/mapping--region--write tail zero (byte-array/literal 42)))
+      (must (mm/mapping--region--protect r (variant _ case-write)))
+      (fails (mm/mapping--region--read r last 1) "EACCES")
+      (must (mm/mapping--region--write r last (byte-array/literal 9)))
+      (must (mm/mapping--region--protect r (variant _ case-read)))
+      (fails (mm/mapping--region--write r last (byte-array/literal 7)) "EACCES")
+      (check "Restored" (equal/same (must (mm/mapping--region--read r last 1)) (byte-array/literal 9)))
+      (must (mm/mapping--region--unmap r))
+      (fails (mm/mapping--region--unmap r) "EINVAL")
+      (fails (mm/mapping--region--length r) "EINVAL")
+      (fails (mm/mapping--region--read r zero 0) "EINVAL")
+      (t/drop--region r)
+      (check "Independent suffix" (equal/same (must (mm/mapping--region--read tail zero 3)) (byte-array/literal 42 255 0)))
+      (t/drop--region tail))))
+
+(fn/private anonymous [(page i64/T)] unit/T
+  (let/* [
+    (size (i64/+ page (i64/from-i32 3)))
+    (r (must (mm/mapping--anonymous size (variant _ case-shared) (variant _ case-read-write))))]
+    (do
+      (fails (mm/mapping--anonymous (i64/from-i32 0) (variant _ case-private) (variant _ case-read)) "EINVAL")
+      (fails (mm/mapping--anonymous (i64/from-i32 -1) (variant _ case-private) (variant _ case-read)) "EOVERFLOW")
+      (ranges r page)
+      (split r page))))
+
+(fn/private shared [(path text/T) (page i64/T)] unit/T
+  (let/* [
+    (zero (i64/from-i32 0))
+    (one (i64/from-i32 1))
+    (n (i64/from-i32 5))
+    (size (i64/+ page n))
+    (file (must (mm/mapping--open path (variant _ case-create))))]
+    (do
+      (check "New file" (i64/= zero (must (mm/mapping--file--size file))))
+      (fails (mm/mapping--file--map file zero one (variant _ case-private) (variant _ case-read)) "EINVAL")
+      (must (mm/mapping--file--extend file size))
+      (must (mm/mapping--file--extend file one))
+      (check "No truncation" (i64/= size (must (mm/mapping--file--size file))))
+      (fails (mm/mapping--file--extend file (i64/from-i32 -1)) "EOVERFLOW")
+      (fails (mm/mapping--file--map file one one (variant _ case-shared) (variant _ case-read)) "EINVAL")
+      (fails (mm/mapping--file--map file zero zero (variant _ case-shared) (variant _ case-read)) "EINVAL")
+      (fails (mm/mapping--file--map file page (i64/+ n one) (variant _ case-shared) (variant _ case-read)) "EINVAL")
+      (let/* [
+        (writer (must (mm/mapping--file--map file page n (variant _ case-shared) (variant _ case-read-write))))
+        (reader (must (mm/mapping--file--map file zero size (variant _ case-shared) (variant _ case-read))))
+        (bytes (byte-array/literal 0 66 255 67 10))]
+        (do
+          (must (mm/mapping--file--close file))
+          (fails (mm/mapping--file--size file) "EBADF")
+          (fails (mm/mapping--file--close file) "EBADF")
+          (t/drop--file file)
+          (must (mm/mapping--region--write writer zero bytes))
+          (fails (mm/mapping--region--sync writer one one (variant _ case-wait)) "EINVAL")
+          (must (mm/mapping--region--sync writer zero n (variant _ case-schedule)))
+          (must (mm/mapping--region--sync writer zero n (variant _ case-wait)))
+          (check "Shared changes" (equal/same bytes (must (mm/mapping--region--read reader page 5))))
+          (check "Offset applied" (equal/same (byte-array/literal 0 0 0 0 0)
+            (must (mm/mapping--region--read reader zero 5))))
+          (t/drop--region writer)
+          (t/drop--region reader))))))
+
+(fn/private private-copy [(path text/T) (page i64/T)] unit/T
+  (let/* [
+    (zero (i64/from-i32 0))
+    (n (i64/from-i32 5))
+    (file (must (mm/mapping--open path (variant _ case-read-only))))
+    (ro (must (mm/mapping--file--map file page n (variant _ case-shared) (variant _ case-read))))
+    (copy (must (mm/mapping--file--map file page n (variant _ case-private) (variant _ case-read-write))))]
+    (do
+      (fails (mm/mapping--file--map file page n (variant _ case-shared) (variant _ case-read-write)) "EACCES")
+      (fails (mm/mapping--file--extend file (i64/+ page page)) "EACCES")
+      (t/drop--file file)
+      (fails (mm/mapping--region--protect ro (variant _ case-read-write)) "EACCES")
+      (must (mm/mapping--region--fill copy zero n 97))
+      (check "Private changes" (equal/same (byte-array/literal 97 97 97 97 97)
+        (must (mm/mapping--region--read copy zero 5))))
+      (fails (mm/mapping--region--sync copy zero n (variant _ case-wait)) "EINVAL")
+      (t/drop--region copy)
+      (check "Private changes stayed private" (equal/same (byte-array/literal 0 66 255 67 10)
+        (must (mm/mapping--region--read ro zero 5))))
+      (t/drop--region ro))))
+
+(fn/private sparse [(path text/T)] unit/T
+  (let/* [
+    (zero (i64/from-i32 0))
+    (four (i64/from-i32 4))
+    (high (i64/literal "4294967296"))
+    (length (i64/+ high four))
+    (file (must (mm/mapping--open path (variant _ case-create))))
+    (_ (must (mm/mapping--file--extend file length)))
+    (all (must (mm/mapping--file--map file zero length (variant _ case-shared) (variant _ case-read-write))))
+    (tail (must (mm/mapping--file--map file high four (variant _ case-shared) (variant _ case-read))))
+    (bytes (byte-array/literal 1 2 3 4))]
+    (do
+      (t/drop--file file)
+      (check "Wide mapping" (i64/= length (must (mm/mapping--region--length all))))
+      (must (mm/mapping--region--write all high bytes))
+      (must (mm/mapping--region--sync all high four (variant _ case-wait)))
+      (check "Wide file offset" (equal/same bytes (must (mm/mapping--region--read tail zero 4))))
+      (check "Wide match" (match (must (mm/mapping--region--find-byte all high four 4))
+        ((Some at) (i64/= at (i64/+ high (i64/from-i32 3)))) (_ false)))
+      (check "Low bytes stayed zero" (equal/same (byte-array/literal 0 0 0 0)
+        (must (mm/mapping--region--read all zero 4))))
+      (t/drop--region tail)
+      (t/drop--region all))))
+
+(fn/private bytes [] unit/T
+  (let r (must (mm/mapping--anonymous (i64/from-i32 8) (variant _ case-private) (variant _ case-read-write)))
+    (do
+      (overlap r)
+      (t/drop--region r))))
+
+; Checks the mapped regions through the generated imports.
+(fn run--run [] (result/T unit/T unit/T)
+  (let page (mm/mapping--page-size)
+    (match (mm/environment--get-arguments)
+      ((:array _ "verify" path)
+        (do
+          (fails (mm/mapping--open "name\u0000suffix" (variant _ case-create)) "EINVAL")
+          (fails (mm/mapping--open "." (variant _ case-read-only)) "ENODEV")
+          (fails (mm/mapping--open path (variant _ case-read-write)) "ENOENT")
+          (bytes)
+          (anonymous page)
+          (shared path page)
+          (private-copy path page)
+          (variant _ Ok ())))
+      ((:array _ "sparse" path) (do (sparse path) (variant _ Ok ())))
+      (_ (raise ())))))

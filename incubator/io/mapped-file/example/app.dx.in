@@ -1,0 +1,47 @@
+(import incoming :as mm)
+(import wit-type :as t)
+(import std/array)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/utf8)
+
+(fn/private count [(file t/resource--file)] (result/T i64/T t/record--system-error)
+  (let/* [
+    (zero (i64/from-i32 0))
+    (size (try/result (mm/mapping--file--size file)))]
+    (if (i64/= size zero) (variant _ Ok zero)
+      (let/* [
+        (r (try/result (mm/mapping--file--map file zero size (variant _ case-private) (variant _ case-read))))
+        (found (mm/mapping--region--find-byte r zero size 10))]
+        (do
+          (t/drop--region r)
+          (variant _ Ok (option/value-or (try/result found) size)))))))
+
+(fn/private line-size [(path text/T)] (result/T i64/T t/record--system-error)
+  (let/* [
+    (file (try/result (mm/mapping--open path (variant _ case-read-only))))
+    (answer (count file))]
+    (do (t/drop--file file) answer)))
+
+(fn/private write [(out t/resource--output-stream) (message text/T)] (result/T unit/T unit/T)
+  (let answer (match (utf8/encode (text/format message "\n"))
+    ((Ok bytes)
+      (match (mm/streams--output-stream--blocking-write-and-flush out bytes)
+        ((Ok _) (variant (result/T unit/T unit/T) Ok ()))
+        ((Err (case-last-operation-failed e)) (do (t/drop--error e) (variant _ Err ())))
+        (_ (variant _ Err ()))))
+    (_ (variant _ Err ())))
+    (do (t/drop--output-stream out) answer)))
+
+; Prints the byte count before the first LF without transferring the file to the guest.
+(fn run--run [] (result/T unit/T unit/T)
+  (match (mm/environment--get-arguments)
+    ((:array _ path)
+      (match (line-size path)
+        ((Ok n) (write (mm/stdout--get-stdout) (text/format n)))
+        ((Err e)
+          (do
+            (write (mm/stderr--get-stderr) (text/format (get e name) " " (get e message)))
+            (raise ())))))
+    (_ (do (write (mm/stderr--get-stderr) "Usage: first-line FILE") (raise ())))))

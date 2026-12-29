@@ -1,2 +1,2 @@
-; Provides read-only views of a mapped file or an in-memory byte array.
+; Provides the memory mapping WIT contract and read-only views of files or byte arrays.
 (library "mapped-file" (expose file view))
