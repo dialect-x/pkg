@@ -424,6 +424,42 @@
         (result/is-err (binding/header input "demo:sample/api@1.0.0" "api" :bytes bytes))
         (result/is-err (binding/direct-header input "demo:sample/api@1.0.0" "api" :bytes bytes))))))
 
+(fn buffer-call [(spec text/T) (length text/T :default "'u32'") (payload text/T :default "1")
+  (symbol text/T :default "api_fill")] (result/T text/T text/T)
+  (let/* [
+    (doc (document (text/format "{'name':'bytes','kind':{'list':'u8'}},{'name':'data','kind':{'type':0}},"
+      "{'kind':{'result':{'ok':" payload ",'err':'s32'}}}") "'bytes':0,'data':1"
+      (text/format "'fill':{'kind':'freestanding','params':[{'name':'offset','type':'s32'},"
+        "{'name':'length','type':" length "}],'result':2}")))
+    (status ((map/create text/T i32/T)))
+    (buffers ((map/create text/T text/T)))]
+    (do
+      (map/put status "api_fill" 0)
+      (map/put buffers symbol spec)
+      (binding/direct-header doc "demo:sample/api@1.0.0" "api" :buffers buffers :success status))))
+
+(test "a named byte result uses the checked length and the native buffer prototype"
+  (match (buffer-call "1,void *,int,8192")
+    ((Ok h)
+      (and
+        (text/contains h "_Generic(&api_fill, int32_t (*)(int32_t, void *, int)")
+        (text/contains h "wit_output_buffer(c, a1, 8192)")
+        (text/contains h "(api_fill)(a0, buffer, (int)a1);")
+        (text/contains h "if (out != 0) return wit_result(false, wit_write_s32(out));\n  return wit_result(true, wit_write_bytes(c, v0));")))
+    (_ false)))
+
+(test "a writable span requires an exact position, unsigned length, bounded allocation and byte result"
+  (let valid "1,void *,int,4"
+    (and
+      (result/is-err (buffer-call valid :length "'s32'"))
+      (result/is-err (buffer-call valid :payload "'s32'"))
+      (result/is-err (buffer-call valid :symbol "api_other"))
+      (array/all (array/literal text/T "0,void *,int,4" "2,void *,int,4" "3,void *,int,4"
+        "1,const void *,int,4" "1,char *,int,4" "1,uint8_t *,short,4" "1,uint8_t *,int"
+        "-1,void *,int,4" "1,void *,int,0" "1,void *,int,-1" "1,void *,int,2147483648"
+        "1,void *,int,4+" "1,void *,int,4,5")
+        (lambda [spec] (result/is-err (buffer-call spec)))))))
+
 (test "a named byte list expands only at the selected C function"
   (let input (document "{'name':'octets','kind':{'list':'u8'}}" "'octets':0" (text/format
     "'put':{'kind':'freestanding','params':[{'name':'data','type':0}]},"

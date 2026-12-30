@@ -130,6 +130,47 @@
       (result/is-err (run "const void *, int, const uint8_t *, int" choice))
       (result/is-err (generate decl (array/literal text/T choice))))))
 
+(test "Clang preserves buffer and scalar output order"
+  (let/* [
+    (decl (function "mix" "int" (array/literal text/T
+      "const uint8_t *" "size_t" "int *" "uint8_t *" "size_t" "double *" "int")))
+    (buffers ((map/create text/T text/T)))
+    (outputs ((map/create text/T (array/T i32/T))))
+    (success ((map/create text/T i32/T)))
+    (_ (map/put success "api_mix" 0))
+    (run (lambda [buffer slots]
+      (do
+        (map/put buffers "api_mix" buffer)
+        (map/put outputs "api_mix" slots)
+        (clang/interface (graph decl) "demo:math/world@1.0.0" "api"
+          (array/literal text/T "mix=list<u8>")
+          :outputs outputs :buffers buffers :success success))))
+    (slots (array/literal i32/T 2 5))
+    (valid "3, uint8_t *, size_t, 64")]
+    (and
+      (match (run valid slots)
+        ((Ok wit) (text/contains wit "%mix: func(a0: list<u8>, a1: u32, a2: s32) -> result<tuple<s32, list<u8>, f64>, s32>;"))
+        (_ false))
+      (result/is-err (run "1, uint8_t *, size_t, 64" slots))
+      (result/is-err (run "3, uint8_t *, int, 64" slots))
+      (result/is-err (run valid (array/literal i32/T 2 4 5))))))
+
+(test "Clang requires a checked status and both writable buffer parameters"
+  (let/* [
+    (buffers ((map/create text/T text/T)))
+    (success ((map/create text/T i32/T)))
+    (_ (map/put buffers "api_fill" "0, void *, int, 32"))
+    (run (lambda [args]
+      (clang/interface (graph (function "fill" "int" args)) "demo:math/world@1.0.0" "api"
+        (array/literal text/T "fill") :buffers buffers :success success)))
+    (valid (array/literal text/T "void *" "int"))]
+    (and
+      (result/is-err (run valid))
+      (do (map/put success "api_fill" 0) (result/is-ok (run valid)))
+      (result/is-err (run (array/literal text/T "void *")))
+      (result/is-err (run (array/literal text/T "const void *" "int")))
+      (result/is-err (run (array/literal text/T "void *" "unsigned int"))))))
+
 (test "Clang applies byte mappings by C symbol and leaves other functions on the default"
   (let/* [
     (a (function "store" "void" (array/literal text/T "const void *" "size_t")))

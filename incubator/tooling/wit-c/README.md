@@ -154,7 +154,8 @@ Review it before using it as a public contract.
 
 Use a bare function name for fixed-width integers, `int`, `unsigned int`, Boolean and floating-point values or a void return.
 The C compiler checks the resulting prototypes against the header, including the assumption that `int` matches `int32_t` on the target.
-For each pointer except a [scalar output](#return-scalar-output-parameters), give one WIT type after `=` in C declaration order, starting with the return value and continuing from left to right through the arguments.
+Give the pointer choices after `=` in C declaration order, starting with the return value.
+Omit [scalar outputs](#return-scalar-output-parameters) and [output buffers](#return-a-byte-buffer) from those choices.
 
 | C declaration | Selection | Required lifetime and meaning |
 | --- | --- | --- |
@@ -162,6 +163,7 @@ For each pointer except a [scalar output](#return-scalar-output-parameters), giv
 | `const char *` | `option<string>` | Allows a null pointer for absence. |
 | `const char **` marked with `--out` | `string` or `option<string>` | Receives a [borrowed string](#return-borrowed-strings) through a writable slot. |
 | `const uint8_t *` followed by `size_t` or an [explicit byte range](#borrow-a-byte-range) | `list<u8>` | Borrows a read-only byte range for the call. |
+| Writable pointer and byte count marked with `--buffer` | Omit | Accepts a `u32` length and returns that many bytes on success. |
 | `prefix_name *` or an explicitly mapped struct pointer | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
 
 For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
@@ -231,11 +233,46 @@ wasm-tools component wit blob.wit --json |
 
 The guest calls `blob-write: func(a0: borrow<blob>, a1: list<u8>, a2: s32) -> result<_, s32>`.
 The [provider](tools/clang-call.c) opens the handle and defines its destructor.
-Use a typed callback for writable buffers such as the destination of [`sqlite3_blob_read`](https://www.sqlite.org/c3ref/blob_read.html).
+To read the bytes back, add an [output buffer](#return-a-byte-buffer).
 
-For multiple byte lists, specify every pointer and count in declaration order in one mapping.
+For multiple input byte lists, specify every read-only pointer and count in declaration order in one mapping.
 Omit scalar parameters, borrowed handles and output positions from that mapping.
 From dX, pass a map from C symbols to the same comma-separated type strings as `:bytes` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
+### Return a byte buffer
+
+Use `--buffer SYMBOL=POSITION,POINTER,COUNT,LIMIT` with [`--success`](#check-a-c-status-before-reading-outputs) when a function fills a caller-provided buffer.
+For example, [`sqlite3_blob_read`](https://www.sqlite.org/c3ref/blob_read.html) takes a blob handle, a destination, a byte count and an offset.
+The following binding allows at most 64 KiB per call.
+
+```sh
+id=demo:sqlite/api@1.0.0
+dx run "$root/main.dx" --buffer 'sqlite3_blob_read=1,void *,int,65536' --success sqlite3_blob_read=0 \
+  --from-clang "$id" sqlite3 'blob-read=borrow<blob>' < api.json > read.wit
+wasm-tools component wit read.wit --json |
+  dx run "$root/main.dx" --buffer 'sqlite3_blob_read=1,void *,int,65536' --success sqlite3_blob_read=0 \
+    --direct "$id" sqlite3 > read.h
+```
+
+The guest calls `blob-read: func(a0: borrow<blob>, a1: u32, a2: s32) -> result<list<u8>, s32>`.
+The two integer arguments are the requested length and the offset in the blob.
+The [client](tools/clang-call.dx.in) checks a range containing zero and high bytes and reads a saved result after closing the handle.
+
+Count native parameters from zero.
+The pointer must be `void *` or `uint8_t *` followed immediately by `int` or `size_t`.
+The count type here supplies the native declaration even when the interface maps ordinary `u32` values with `--integer`.
+Set a positive byte limit up to 2,147,483,647 that fits the native count type.
+A larger request traps before the binding allocates the buffer or calls C.
+The host supplies a non-null, zero-initialized destination even for a zero-length request.
+The C function may write at most the requested number of bytes and must never retain the pointer.
+On success the guest receives the entire requested length, including any unwritten zeroes.
+On failure it receives only the original status code.
+Use a typed callback for a short read whose actual length comes from the library.
+
+Each function can have one output buffer.
+For additional [outputs](#return-scalar-output-parameters), list only their positions in `--out` and place the byte list in native output order in the WIT tuple.
+For example, the [mixed provider](tools/string-call.c) uses `--out pad=2,5` and `--buffer 'pad=3,uint8_t *,size_t,4'` to produce `tuple<s32, list<u8>, u32>`.
+From dX, pass the same map of C symbols to comma-separated buffer specifications as `:buffers` to `clang/interface`, `binding/direct-header` or `binding/header`.
 
 ### Return scalar output parameters
 
@@ -265,7 +302,7 @@ An unwritten zero carries no validity information.
 
 Count C parameters from zero in increasing order.
 A byte span still occupies two positions for its pointer and length.
-List all outputs of one function in a single mapping.
+List the scalar and borrowed string outputs of one function in a single mapping.
 Omit scalar outputs from the pointer type choices.
 Use the native symbol even when selecting a different WIT name in a mixed header.
 From dX, supply the same map of C symbols to position arrays as `:outputs` to `clang/interface`, `binding/direct-header` or `binding/header`.
@@ -276,7 +313,7 @@ In the dX guest, match two values as a pair and use fields such as `item-0` and 
 Mark a scalar output only when the library writes one Boolean, integer or floating-point value.
 For every output, the function must neither read the initial value nor retain the slot's address.
 The compiler checks the prototype but cannot infer the pointer's purpose.
-Use a typed callback for writable buffers, input/output parameters, handle outputs and ownership transfers.
+Use a typed callback for input/output parameters, handle outputs and ownership transfers.
 
 ### Check a C status before reading outputs
 
@@ -426,6 +463,7 @@ Use `compileoption-used` to check one name directly.
 
 Direct mode accepts Boolean, integer, floating-point, character, string and optional string parameters and at most one such return value.
 Inputs can also be byte lists or borrowed resources.
+Use `--buffer` for a [bounded byte result](#return-a-byte-buffer).
 Use `--out` for additional [scalar values](#return-scalar-output-parameters) or [borrowed strings](#return-borrowed-strings).
 Use [`--success`](#check-a-c-status-before-reading-outputs) to map a signed status and its outputs to a WIT result.
 Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
@@ -453,7 +491,7 @@ For `sqlite3_status64`, supply the [integer typedef](#use-a-librarys-integer-typ
 Use each WIT function name exactly once and spell the C name as an ASCII identifier starting with a letter.
 The prefixes `wit_` and `wcb_` belong to the runtime and generator.
 The named function must have a visible declaration.
-Use typed callbacks for constructors, static functions, owned handles, byte list results and other lists.
+Use typed callbacks for constructors, static functions, owned handles and lists other than the supported byte ranges.
 Aggregates and `result` values need callbacks unless the [output](#return-scalar-output-parameters) or [status](#check-a-c-status-before-reading-outputs) mappings cover them.
 
 Use [`--bytes`](#borrow-a-byte-range) when the C function borrows byte ranges with different native types.

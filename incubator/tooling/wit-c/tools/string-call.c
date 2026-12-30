@@ -11,6 +11,18 @@ static bool matches(const uint8_t *data, int length, uint32_t offset, const void
   return offset <= size && count <= size - offset && (!count || !memcmp(data + offset, part, count));
 }
 
+// Writes into the caller's zeroed buffer with scalar outputs on either side of it.
+static int pad(const uint8_t *data, size_t n, int32_t *tag, uint8_t *dest, size_t size,
+               uint32_t *used, uint8_t byte) {
+  if (!dest || size > 4) abort();
+  if (n > size) return -7;
+  *tag = -2;
+  *used = (uint32_t)n;
+  if (n) memcpy(dest, data, n);
+  if (n < size) dest[n] = byte;
+  return 1;
+}
+
 // Returns a borrowed pointer inside the argument or injects a malformed result.
 // Its name also matches a local variable inside the generated callback.
 static const char *out(const char *value) {

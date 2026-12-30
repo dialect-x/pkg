@@ -2,6 +2,7 @@
 #define DX_WIT_BINDING_H
 
 #include <limits.h>
+#include <string.h>
 #include "wit.h"
 
 // Shares the component value representation with generated bindings.
@@ -134,6 +135,18 @@ static inline wit_bytes wit_read_bytes_int(wit_call *call, const wit_val *v) {
     return (wit_bytes){0};
   }
   return wit_read_bytes(call, v);
+}
+
+// Reserves zeroed call storage and supplies a non-null pointer even for an empty result.
+static inline uint8_t *wit_output_buffer(wit_call *call, uint32_t size, uint32_t limit) {
+  if (!wit_valid(call)) return NULL;
+  if (size > limit) {
+    wit_fail(call, "WIT byte count exceeds the C output buffer limit");
+    return NULL;
+  }
+  uint8_t *data = wit_alloc(call, size ? size : 1);
+  if (data) memset(data, 0, size);
+  return data;
 }
 
 // Validates and copies a UTF-8 slice including embedded NULs.
