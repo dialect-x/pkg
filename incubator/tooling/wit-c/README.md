@@ -712,7 +712,12 @@ Provider callback signatures stay the same.
   Invalid results trap before the component receives them.
   Call `wit_valid_text` inside a callback to report malformed native data as a typed WIT error instead.
 - Keep returned strings, lists and their elements valid until the binding copies them after the callback returns.
-  Borrow stable native data, use `wit_copy` for a temporary string or allocate call storage with `wit_alloc`.
+  Borrow stable native data or use `wit_copy` to preserve a temporary string.
+  Use `wit_alloc` for typed storage and `wit_alloc_bytes` for byte buffers.
+  Packed byte inputs and output buffers have byte alignment even when the C parameter is `void *`.
+  If a library requires stricter alignment, use a callback with `wit_alloc`.
+  Both keep the storage alive through result conversion and record a trap if allocation fails.
+  A zero-length request to `wit_alloc_bytes` reserves one writable byte.
   A pointer to a local array expires too soon.
 - A resource input borrows the provider's native pointer for the call.
   Returning an owned resource transfers one non-null native pointer to the host.

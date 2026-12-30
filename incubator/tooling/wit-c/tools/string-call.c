@@ -130,9 +130,24 @@ static uint32_t path_length(wit_call *c, wit_string v) {
   return (uint32_t)v.size;
 }
 
+// Keeps exact fits, empty requests and spilled buffers live at the same time.
+static bool check_storage(wit_call *c) {
+  const size_t sizes[] = {255, 0, 1024, 1, 127, 128, 128, 1};
+  enum { count = sizeof sizes / sizeof sizes[0] };
+  unsigned char *p[count];
+  for (size_t i = 0; i < count; ++i) {
+    p[i] = wit_alloc_bytes(c, sizes[i]);
+    if (!p[i]) return false;
+    memset(p[i], (int)(i + 1), sizes[i] ? sizes[i] : 1);
+  }
+  for (size_t i = 0; i < count; ++i)
+    for (size_t j = 0; j < (sizes[i] ? sizes[i] : 1); ++j)
+      if (p[i][j] != i + 1) return false;
+  return true;
+}
+
 // Returns either a length-delimited string or arbitrary bytes through the error arm.
 static bool path_piece(wit_call *c, uint8_t mode, wit_string *out, wit_bytes *error) {
-  (void)c;
   static const uint8_t data[] = {0, 255, 128};
   switch (mode) {
     case 0: *out = (wit_string){"a\0b", 3}; return true;
@@ -156,6 +171,9 @@ static bool path_piece(wit_call *c, uint8_t mode, wit_string *out, wit_bytes *er
       *out = (wit_string){0};
       return true;
     }
+    case 8:
+      *out = wit_copy(c, wit_text(check_storage(c) ? "stored" : "overlap"));
+      return true;
     default: abort();
   }
 }

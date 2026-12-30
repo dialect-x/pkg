@@ -55,6 +55,11 @@ void *wit_data(wit_call *);
 // Returns NULL on allocation failure and records a trap for this call.
 void *wit_alloc(wit_call *, size_t);
 
+// Reserves temporary byte storage through conversion of the result.
+// Use wit_alloc for typed objects that need stricter alignment.
+// An empty request reserves one byte and an allocation failure records a trap and returns NULL.
+void *wit_alloc_bytes(wit_call *, size_t);
+
 // Borrows a NUL-terminated UTF-8 string without its terminator.
 wit_string wit_text(const char *);
 

@@ -358,7 +358,7 @@ static bool mm_region_residency(wit_call *c, mm_region *r, uint64_t offset, uint
   if (!pages(c, r, offset, length, error)) return false;
   uint64_t count = (length - 1) / mm_page_size(c) + 1;
   if (count > UINT32_MAX) return fail(error, EOVERFLOW);
-  uint8_t *bits = wit_alloc(c, (size_t)count);
+  uint8_t *bits = wit_alloc_bytes(c, (size_t)count);
   if (!bits) return false;
   // Darwin takes char * and Linux takes unsigned char * for the byte vector.
   if (mincore(r->base + offset, (size_t)length, (void *)bits)) return fail(error, errno);
