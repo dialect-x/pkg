@@ -72,21 +72,32 @@
         ((Some kind) :when (typedef parts name) (variant _ Ok kind))
         (_ (raise (text/format "Unsupported C type " name)))))))
 
-; Uses the generated resource name after resolving a native struct tag.
-(fn resource [(key text/T) (raw text/T) (p Selection) (owned bool/T)] (result/T text/T text/T)
+(enum Position (Argument) (Slot) (Return))
+
+; A raw pointer return requires an explicit transfer in the Clang selection.
+(fn resource [(key text/T) (raw text/T) (p Selection) (position Position)] (result/T text/T text/T)
   (let/* [
     (first (text/code-unit-length (get p prefix)))
     (name (text/replace (text/slice-code-units key first (text/code-unit-length key)) "_" "-"))
     (_ (if (wit-id/is-identifier name) () (raise (text/format "Unsupported C type " raw))))
-    (required (text/format (if owned "own<" "borrow<") name ">"))
-    (resources (get p resources))]
-    (match (iter/next (get p choices))
-      ((Some choice) :when (text/= choice required)
-        (do
-          (if (option/is-some (vector/find-index resources (lambda [s] (text/= s name)))) ()
-            (vector/push resources name))
-          (variant _ Ok (if owned (text/format "%" name) (text/format "borrow<%" name ">")))))
-      (_ (raise (text/format "Select " required (if owned " for an owned " " for a borrowed ") raw))))))
+    (borrow (match position ((Argument) true) (_ false)))
+    (required (text/format (if borrow "borrow<" "own<") name ">"))
+    (resources (get p resources))
+    (handle (text/format "%" name))
+    (choice (option/value-or (iter/next (get p choices)) ""))
+    (result (match position
+      ((Return)
+        (if (> (array/length (get (get p plan) slots)) 0) (raise "An owned handle must be the only C output")
+          (let optional (text/format "option<" required ">")
+            (if (text/= choice required) handle
+              (if (text/= choice optional) (text/format "option<" handle ">")
+                (raise (text/format "Select " required " or " optional " for an owned " raw)))))))
+      (_ :when (text/= choice required) (if borrow (text/format "borrow<" handle ">") handle))
+      (_ (raise (text/format "Select " required (if borrow " for a borrowed " " for an owned ") raw)))))]
+    (do
+      (if (option/is-some (vector/find-index resources (lambda [s] (text/= s name)))) ()
+        (vector/push resources name))
+      (variant _ Ok result))))
 
 (fn tagged [(parts (array/T json/T)) (tag text/T)] bool/T
   (let id (text/format "c:@S@" tag)
@@ -110,7 +121,7 @@
           (_ (raise (text/format "Unsupported C type " name " *"))))))))
 
 ; Resolves a struct pointer through the same tag and alias checks for borrows and new handles.
-(fn pointer [(raw text/T) (parts (array/T json/T)) (p Selection) (owned bool/T)] (result/T text/T text/T)
+(fn pointer [(raw text/T) (parts (array/T json/T)) (p Selection) (position Position)] (result/T text/T text/T)
   (if (and (text/ends-with raw " *") (! (text/= raw "const char *")))
     (let/* [
       (base (text/slice-code-units raw 0 (- (text/code-unit-length raw) 2)))
@@ -119,15 +130,15 @@
       (key (map/get-or (get p by-tag) tag tag))]
       (if (and (text/starts-with key (get p prefix)) (text/= tag (map/get-or (get p structs) key key))
         (tagged parts tag))
-        (resource key raw p owned)
+        (resource key raw p position)
         (raise (text/format "Unsupported C type " raw))))
-    (if owned (raise "Expected an owned C struct double pointer") (scalar raw parts p))))
+    (match position ((Slot) (raise "Expected an owned C struct double pointer")) (_ (scalar raw parts p)))))
 
 ; Removes one pointer level regardless of the spacing Clang uses between stars.
 (fn output-type [(raw text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
   (if (text/ends-with raw "*")
     (let base (text/trim (text/slice-code-units raw 0 (- (text/code-unit-length raw) 1)))
-      (if (get (get p plan) owned) (pointer base parts p true)
+      (if (get (get p plan) owned) (pointer base parts p (variant _ Slot))
         (if (and (text/contains base "*") (! (text/= base "const char *")))
           (raise (text/format "Unsupported C output " raw))
           (scalar base parts p))))
@@ -175,7 +186,7 @@
                     (_ (raise (text/format "Select list<u8> for a borrowed " raw " and " count))))
                   (raise (text/format "Unsupported C type pair " raw ", " count
                     " for a byte span, expected " data ", " size " from --bytes or the default"))))
-              (try/result (pointer raw parts p false))))]
+              (try/result (pointer raw parts p (variant _ Argument)))))]
             (do
               (vector/push inputs (text/format "a" (vector/length inputs) ": " t))
               (parameters args (+ at (if bytes 2 1)) p inputs outputs))))))))
@@ -205,7 +216,7 @@
     (value (if (option/is-some (get (get p plan) release))
       (if (text/= ret "char *") (try/result (string-type p "allocated char *"))
         (raise "A C deallocator requires a char * return"))
-      (if (text/= ret "void") "" (try/result (scalar ret returns p)))))
+      (if (text/= ret "void") "" (try/result (pointer ret returns p (variant _ Return))))))
     (_ (if (and checked (! (text/= value "s32"))) (raise "A C success code requires an s32 return value") ()))
     (args (match (json/field sig "parameters")
       ((Some (Array items)) items)
@@ -286,8 +297,9 @@
 
 ; Generates a WIT interface from selected functions in a Clang C symbol graph.
 ; By default each name selects the prefixed C symbol with hyphens translated to underscores.
-; A suffix such as `=option<string>,borrow<stmt>` declares borrowed pointer types in return-then-argument order.
-; Each `borrow<name>` or `own<name>` selects a resource for the corresponding native struct.
+; A suffix such as `=option<string>,borrow<stmt>` declares pointer types in return-then-argument order.
+; Selects a native struct with `borrow<name>` for arguments and `own<name>` for new handles.
+; Accepts `option<own<name>>` for a nullable return.
 ; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
 ; @param structs Maps prefixed resource names to C struct tags, including tags used through a plain typedef.
 ; @param integers Maps WIT integer types to C typedefs checked by the generated header.

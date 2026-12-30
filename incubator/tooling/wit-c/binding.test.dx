@@ -624,7 +624,50 @@
     (result/is-err (tagged-direct "api_unknown" "StoreDB"))
     (result/is-err (tagged-direct "store" "StoreDB"))))
 
-(test "a typed callback can own the resource borrowed by a direct function"
+(test "direct WIT constructors and static functions transfer required and nullable handle returns"
+  (let source (document
+    (text/format "{'name':'row','kind':'resource'},{'kind':{'handle':{'own':0}}},"
+      "{'kind':{'option':1}},{'name':'found','kind':{'type':2}}")
+    "'row':0,'found':3" (text/format
+      "'[constructor]row':{'kind':{'constructor':0},'params':[{'name':'id','type':'s32'}],'result':1},"
+      "'[static]row.find':{'kind':{'static':0},'params':[{'name':'id','type':'s32'}],'result':3}"))
+    (match (binding/direct-header source "demo:sample/api@1.0.0" "api")
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&api_new_row, api_row *(*)(int32_t)")
+          (text/contains h "_Generic(&api_row_find, api_row *(*)(int32_t)")
+          (text/contains h "api_row *out = (api_new_row)(a0);")
+          (text/contains h "return wit_own(c, 0, out);")
+          (text/contains h "return wit_option(out ? wit_own(c, 0, out) : wit_unit());")))
+      (_ false))))
+
+(test "a nullable handle can be the only use of its resource but cannot be a scalar output"
+  (let/* [
+    (source (document (text/format "{'name':'row','kind':'resource'},"
+      "{'kind':{'handle':{'own':0}}},{'kind':{'option':1}}") "'row':0" (read-call "2")))
+    (slots ((map/create text/T (array/T i32/T))))
+    (_ (map/put slots "api_read_all" (array/literal i32/T 0)))]
+    (and
+      (result/is-ok (binding/direct-header source "demo:sample/api@1.0.0" "api"))
+      (result/is-err (binding/direct-header source "demo:sample/api@1.0.0" "api" :outputs slots)))))
+
+(test "direct factories resolve borrowed and returned resource aliases to the original C tag and slot"
+  (let source (document
+    (text/format "{'name':'row','kind':'resource'},{'name':'image','kind':{'type':0}},"
+      "{'name':'snapshot','kind':{'type':1}},{'kind':{'handle':{'own':2}}},"
+      "{'kind':{'option':3}},{'kind':{'handle':{'borrow':1}}}")
+    "'row':0,'image':1,'snapshot':2" (text/format
+      "'obtain':{'kind':'freestanding','params':[],'result':4},"
+      "'duplicate':{'kind':'freestanding','params':[{'name':'old','type':5}],'result':3}"))
+    (match (binding/direct-header source "demo:sample/api@1.0.0" "api")
+      ((Ok h) (and
+        (text/contains h "_Generic(&api_obtain, api_row *(*)(void)")
+        (text/contains h "_Generic(&api_duplicate, api_row *(*)(api_row *)")
+        (text/contains h "wit_borrow(c, &args[0], 0)")
+        (text/contains h "return wit_own(c, 0, out);")))
+      (_ false))))
+
+(test "a typed callback or direct factory can supply the resource borrowed by a direct function"
   (let input (document (text/format
     "{'name':'file','kind':'resource'},{'kind':{'handle':{'borrow':0}}},{'kind':{'handle':{'own':0}}}")
     "'file':0" (text/format
@@ -636,8 +679,14 @@
           (text/contains h "static api_file *api_open(wit_call *c);")
           (text/contains h "_Generic(&file_size, uint32_t (*)(api_file *)")))
         (_ false))
-      (result/is-err (mapped input "open" "file_open"))
-      (result/is-err (binding/direct-header input "demo:sample/api@1.0.0" "api")))))
+      (match (mapped input "open" "file_open")
+        ((Ok h)
+          (and
+            (text/contains h "_Generic(&file_open, api_file *(*)(void)")
+            (text/contains h "api_file *out = (wcb_target_api_open)();")
+            (text/contains h "return wit_own(c, 0, out);")))
+        (_ false))
+      (result/is-ok (binding/direct-header input "demo:sample/api@1.0.0" "api")))))
 
 (test "direct C selections reject unknown functions, invalid names and unsupported contracts"
   (let source (document "" "" (read-call "'u32'"))
@@ -650,7 +699,7 @@
         "'put':{'kind':'freestanding','params':[{'name':'words','type':0}]}") "put" "put_words"))
       (result/is-err (mapped (document "{'kind':{'result':{'ok':'string'}}}" "" (read-call "0")) "read-all" "label"))
       (result/is-err (mapped (document "{'name':'file','kind':'resource'}" "'file':0"
-        "'[static]file.size':{'kind':{'static':0},'params':[],'result':'u32'}") "[static]file.size" "size")))))
+        "'[static]file.size':{'kind':{'static':0},'params':[],'result':0}") "[static]file.size" "size")))))
 
 (test "direct bindings leave ownership and error handling to providers"
   (array/all (array/literal _

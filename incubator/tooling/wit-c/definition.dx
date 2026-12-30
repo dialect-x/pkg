@@ -12,13 +12,19 @@
 (export/enum Use (Both) (Input) (Output))
 
 ; Describes a supported argument or return value.
-(export/enum Type (Unit) (Scalar text/T text/T) (Named text/T Use) (Resource text/T i32/T Use))
+; Only a direct C return lowers an optional handle to a nullable pointer.
+(export/enum Type
+  (Unit)
+  (Scalar text/T text/T)
+  (Named text/T Use)
+  (Resource text/T i32/T Use)
+  (NullableResource text/T i32/T))
 
 ; Checks whether a resolved type can be passed in the requested direction.
 (export/fn supports [(item Type) (input bool/T)] bool/T
   (match item
     ((:or (Named _ (Input)) (Resource _ _ (Input))) input)
-    ((:or (Named _ (Output)) (Resource _ _ (Output))) (! input))
+    ((:or (Named _ (Output)) (Resource _ _ (Output)) (NullableResource _ _)) (! input))
     (_ true)))
 
 ; Names a field, case or parameter with its resolved type.

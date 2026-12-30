@@ -55,6 +55,14 @@ static int make_token(int mode, struct path_token **out) {
   }
 }
 
+// Reuses the released slots for two new handles with distinct values.
+static struct path_token *create_token(int id) {
+  if (!id) return NULL;
+  if (id == live.id) return &live;
+  if (id == failed.id) return &failed;
+  abort();
+}
+
 static int token_id(struct path_token *value) { return value->id; }
 static uint32_t drop_count(void) { return dropped; }
 
@@ -112,7 +120,8 @@ static void parts(const char **path, const char *value, const char **name) {
 
 // Requires immediate cleanup of the failed output and a later drop of the surviving handle.
 static void path_drop_token(path_token *value) {
-  if (dropped >= 2 || value != (dropped ? &live : &failed)) abort();
+  static struct path_token *const expected[] = {&failed, &live, &live, &failed};
+  if (dropped >= sizeof expected / sizeof *expected || value != expected[dropped]) abort();
   ++dropped;
 }
 

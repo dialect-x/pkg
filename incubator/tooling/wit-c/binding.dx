@@ -18,7 +18,7 @@
     ((Unit) "void")
     ((Scalar _ c) c)
     ((Named name _) (text/format p "_" name))
-    ((Resource name _ _) (text/format p "_" name " *"))))
+    ((:or (Resource name _ _) (NullableResource name _)) (text/format p "_" name " *"))))
 
 (fn read [(p text/T) (t def/Type) (v text/T)] text/T
   (match t
@@ -34,12 +34,13 @@
       (text/format "wit_write_" name "(c, " v ")"))
     ((Scalar name _) (text/format "wit_write_" name "(" v ")"))
     ((Named name _) (text/format "wcb_write_" p "_" name "(c, " v ")"))
+    ((NullableResource _ i) (text/format "wit_option(" v " ? wit_own(c, " i ", " v ") : wit_unit())"))
     ((Resource _ i _) (text/format "wit_own(c, " i ", " v ")"))))
 
 ; Keep all pointer stars beside the declarator, including a constructor's double pointer.
 (fn declaration [(p text/T) (t def/Type) (name text/T)] text/T
   (text/format (native p t)
-    (match t ((:or (Resource _ _ _) (Scalar (:or "c_string" "nullable_c_string") _)) "") (_ " ")) name))
+    (match t ((:or (Resource _ _ _) (NullableResource _ _) (Scalar (:or "c_string" "nullable_c_string") _)) "") (_ " ")) name))
 
 (fn field [(p text/T) (part def/Part)] text/T
   (text/format (declaration p (get part item) (text/format "f_" (def/ident (get part name)))) ";"))
@@ -381,9 +382,14 @@
       (if (= (map/size used) (+ 1 (map/size providers))) (variant _ Ok ())
         (raise "Unused WIT resource provider")))))
 
+; Resolves the original C struct while keeping the handle's borrow or transfer direction.
 (fn underlying [(names (map/T text/T def/Type)) (t def/Type)] def/Type
   (match t
     ((Named name _) (map/get-or names name t))
+    ((Resource name slot use)
+      (match (map/get names name)
+        ((Some (Resource base _ (Both))) (variant _ Resource base slot use))
+        (_ t)))
     (_ t)))
 
 (struct Calls [(names (map/T text/T def/Type)) (tuples (map/T text/T (array/T def/Part)))
@@ -400,7 +406,10 @@
           ((:as _ parts) :when (text/= (get d kind) "tuple") (map/put tuples name parts))
           ((:array {item item})
             (match (pair/make (get d kind) (underlying names item))
-              (["type" (:as (Scalar _ _) target)] (map/put names name target))
+              (["type" (:as (:or (Scalar _ _) (Resource _ _ _) (NullableResource _ _)) target)]
+                (map/put names name target))
+              (["option" (Resource resource slot (Output))]
+                (map/put names name (variant _ NullableResource resource slot)))
               (["type" (:as (Named t _) target)] :when (map/contains tuples t) (map/put names name target))
               (["list" (Scalar "u8" _)] (map/put names name (variant _ Scalar "bytes" "wit_bytes")))
               (["option" (Scalar "string" _)]
@@ -412,7 +421,8 @@
   (match (underlying names t)
     ((Scalar "string" _) (variant _ Ok (variant _ Scalar "c_string" "const char *")))
     ((:as (Resource _ _ (Input)) value) :when input (variant _ Ok value))
-    ((Resource _ _ _) (raise "Owned resources require --own or a typed C callback"))
+    ((:or (Resource _ _ _) (NullableResource _ _))
+      (raise "An owned handle must be the only C output"))
     ((:as (:or (Unit) (Scalar _ _)) value) (variant _ Ok value))
     (_ (raise "Direct C bindings require scalars, strings, optional strings, byte lists or borrowed resources"))))
 
@@ -435,13 +445,15 @@
   (result/T text/T text/T)
   (let/* [
     (success (get plan success))
-    (items (if (get plan owned)
-      (match (get f ok)
-        ((:as (Resource _ _ (Output)) handle) (array/literal def/Type handle))
-        (_ (raise "Expected an owned resource in the success arm")))
-      (try/result (results calls (get f ok)))))
     (slots (get plan slots))
     (n (array/length slots))
+    (items (match (underlying (get calls names) (get f ok))
+      ((:as (Resource _ _ (Output)) t) :when (get plan owned) (array/literal def/Type t))
+      (_ :when (get plan owned) (raise "Expected an owned resource in the success arm"))
+      ((:as (:or (Resource _ _ (Output)) (NullableResource _ _)) t)
+        (if (or (!= n 0) (option/is-some success)) (raise "An owned handle must be the only C output")
+          (array/literal def/Type t)))
+      (_ (try/result (results calls (get f ok))))))
     (extra (- (array/length items) n))
     (ret (match success
       ((Some _) :when (= extra 0)
@@ -475,8 +487,6 @@
     ((None) (variant _ Ok (callback p f)))
     ((Some target)
       (let/* [
-        (_ (if (and (text/starts-with (get f name) "[") (! (text/starts-with (get f name) "[method]")))
-          (raise "Direct C bindings require freestanding functions or methods") ()))
         (plan (try/result (output/plan (get calls outputs) target)))
         (success (get plan success))
         (_ (if (get f fallible)
@@ -500,6 +510,8 @@
     (tuples ((map/create text/T (array/T def/Part))))
     (calls (new Calls names tuples ((set/create text/T)) integers outputs (mapping/create bytes)))
     (_ (if (= (map/size direct) 0) () (direct-types types calls)))
+    (_ (if (and only-direct (! (array/all (get api resources) (lambda [d] (used-resource api names d)))))
+      (raise "Direct C bindings require a borrow or an owned result for each resource") ()))
     (structs (option/value-or tags ((map/create text/T text/T))))
     (_ (try/result (def/check-structs structs (array/map (get api resources) (lambda [d]
       (resource-name p d providers))))))
@@ -510,7 +522,7 @@
     (_ (try/result (mapping/check (get calls bytes) "bytes")))
     (_ (if (and only-direct (!= (array/length types)
       (+ (map/size names) (+ (array/length (get api resources)) (set/size (get calls used-tuples))))))
-      (raise "Direct C bindings require scalar aliases, optional strings, byte lists, output tuples or local resources") ()))
+      (raise "Direct C bindings require scalar aliases, optional strings or resources, byte lists, output tuples or local resources") ()))
     (definitions (if only-direct (get api resources) types))
     (functions (array/map (get api functions) (lambda [f]
       (text/format "  {\"" (get f name) "\", " (array/length (get f params)) ", "
@@ -536,6 +548,7 @@
 
 ; Generates one typed C provider header from the JSON output of wasm-tools component wit.
 ; Selects a versioned interface such as example:store/data@1.0.0 and prefixes its native symbols.
+; A direct resource or optional resource return transfers ownership of each non-null pointer.
 ; @param providers Maps each imported resource's declaring interface ID to its C prefix.
 ; @param direct Maps selected WIT function names to C symbols declared before the generated header.
 ; @param structs Maps the declaring provider’s prefixed resource names to native C struct tags.
@@ -567,17 +580,20 @@
         (emit api targets by-id false structs integers (output/create outputs success buffers owned releases) bytes)
         (raise "Unknown WIT function in direct C bindings")))))
 
-(fn used-resource [(api def/Interface) (resource def/Definition)] bool/T
+(fn used-resource [(api def/Interface) (names (map/T text/T def/Type)) (resource def/Definition)] bool/T
   (let name (def/ident (get resource name))
     (array/any (get api functions) (lambda [f]
       (or
-        (match (get f ok) ((Resource t _ (Output)) (text/= t name)) (_ false))
+        (match (underlying names (get f ok))
+          ((:or (Resource t _ (Output)) (NullableResource t _)) (text/= t name))
+          (_ false))
         (array/any (get f params) (lambda [arg]
-          (match (get arg item) ((Resource t _ (Input)) (text/= t name)) (_ false)))))))))
+          (match (underlying names (get arg item)) ((Resource t _ (Input)) (text/= t name)) (_ false)))))))))
 
 ; Binds every function to a C declaration visible before the generated header.
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
-; Borrows local resources as native pointers and requires a provider destructor for each resource.
+; Borrows input resources and transfers owned pointer returns to the guest.
+; Requires a provider destructor for each resource.
 ; Expands each byte list into a read-only pointer followed by a size_t or checked int count.
 ; Lifts selected outputs after a raw return value or into the success arm of a checked call.
 ; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
@@ -603,9 +619,6 @@
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
     (overrides (mapping/create symbols))
-    (resources (get api resources))
-    (_ (if (array/all resources (lambda [d] (used-resource api d))) ()
-      (raise "Direct C bindings require a borrow or an owned result for each resource")))
     (providers ((map/create text/T text/T)))
     (_ (try/result (check-providers api providers)))]
     (do

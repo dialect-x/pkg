@@ -120,6 +120,21 @@
         (do (t/drop--stmt first) valid)))
     (_ false)))
 
+; Resets the first builder and keeps using the second after releasing the first.
+(fn check-builders [(db t/resource--connection)] bool/T
+  (let/* [
+    (first (incoming/api--str-new db))
+    (second (incoming/api--str-new db))
+    (_ (incoming/api--str-appendall first "discard"))
+    (_ (incoming/api--str-appendall second "xy"))
+    (_ (incoming/api--str-reset first))
+    (empty (= (incoming/api--str-length first) 0))
+    (_ (incoming/api--str-appendall first "abc"))
+    (_ (t/drop--str first))
+    (_ (incoming/api--str-appendall second "z"))
+    (valid (and (= (incoming/api--str-errcode second) 0) (= (incoming/api--str-length second) 3)))]
+    (do (t/drop--str second) (and empty valid))))
+
 (fn connections [] bool/T
   (match (incoming/api--open ":memory:")
     ((Ok first)
@@ -138,6 +153,7 @@
               (= (incoming/api--errcode first) 0)))
             (_ (t/drop--connection second))]
             (and separate
+              (check-builders first)
               (= (incoming/api--get-autocommit first) 1)
               (= (incoming/api--db-readonly first "main") 0)
               (= (incoming/api--db-readonly first "missing") -1)
