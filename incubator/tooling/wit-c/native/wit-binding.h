@@ -147,7 +147,7 @@ static inline uint8_t *wit_output_buffer(wit_call *call, uint32_t size, uint32_t
     wit_fail(call, "WIT byte count exceeds the C output buffer limit");
     return NULL;
   }
-  uint8_t *data = wit_alloc(call, size ? size : 1);
+  uint8_t *data = wit_alloc_bytes(call, size);
   if (data) memset(data, 0, size);
   return data;
 }

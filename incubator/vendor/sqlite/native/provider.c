@@ -572,7 +572,7 @@ static bool retain_payloads(wit_call *c, sql_value *values, size_t count, size_t
     }
     void *copy = NULL;
     if (n) {
-      copy = wit_alloc(c, n);
+      copy = wit_alloc_bytes(c, n);
       if (!copy) return false;
       const void *source = text ? (const void *)v->of.f_text.data : (const void *)v->of.f_blob.data;
       memcpy(copy, source, n);
@@ -686,7 +686,7 @@ static bool sql_blob_handle_read(wit_call *c, sql_blob_handle *handle, uint32_t 
     if (rc != SQLITE_OK) return status(c, handle->owner->db, rc, error);
     return failure(error, SQLITE_ERROR, "Invalid blob range");
   }
-  uint8_t *bytes = wit_alloc(c, length ? length : 1);
+  uint8_t *bytes = wit_alloc_bytes(c, length);
   if (!bytes) return false;
   int rc = sqlite3_blob_read(handle->blob, bytes, (int)length, (int)offset);
   if (!status(c, handle->owner->db, rc, error)) return false;

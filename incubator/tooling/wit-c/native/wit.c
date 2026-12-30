@@ -42,6 +42,8 @@ struct wit_call {
   wasmtime_context_t *context;
   wasmtime_error_t *error;
   temp *allocations;
+  unsigned char *bytes;
+  size_t remaining;
 };
 
 void *wit_data(wit_call *call) { return call->owner->data; }
@@ -63,11 +65,29 @@ void *wit_alloc(wit_call *call, size_t size) {
   return block->data;
 }
 
+enum { byte_block = 256 };
+
+void *wit_alloc_bytes(wit_call *call, size_t size) {
+  if (!size) size = 1;
+  if (size > call->remaining) {
+    // Keep the remaining space for smaller requests when this one needs more than half a block.
+    if (size > byte_block / 2) return wit_alloc(call, size);
+    unsigned char *block = wit_alloc(call, byte_block);
+    if (!block) return NULL;
+    call->bytes = block;
+    call->remaining = byte_block;
+  }
+  unsigned char *data = call->bytes;
+  call->bytes += size;
+  call->remaining -= size;
+  return data;
+}
+
 wit_string wit_text(const char *s) { return (wit_string){s, strlen(s)}; }
 
 wit_string wit_copy(wit_call *call, wit_string s) {
   if (!s.size) return wit_text("");
-  char *data = wit_alloc(call, s.size);
+  char *data = wit_alloc_bytes(call, s.size);
   if (!data) return wit_text("");
   memcpy(data, s.data, s.size);
   return (wit_string){data, s.size};
@@ -190,7 +210,9 @@ static wasmtime_error_t *invoke(void *data, wasmtime_context_t *context,
   const wit_function *f = &cb->owner->api->functions[cb->index];
   if (nargs != f->nargs || nresults != f->nresults)
     return wasmtime_error_new("Unexpected WIT argument or result count");
-  wit_call call = {.owner = cb->owner, .context = context};
+  // The callback and result conversion share the same storage until this invocation returns.
+  unsigned char bytes[byte_block];
+  wit_call call = {.owner = cb->owner, .context = context, .bytes = bytes, .remaining = sizeof bytes};
   wit_val value = f->invoke(&call, args);
   if (nresults && !call.error) *results = value;
   else if (value.kind != UINT8_MAX) wasmtime_component_val_delete(&value);
@@ -330,12 +352,15 @@ wit_val wit_tuple(wit_val *values, size_t n) {
   return out;
 }
 
+static bool valid_list(wit_call *call, const wit_val *v, size_t width) {
+  if (v && v->kind == WASMTIME_COMPONENT_LIST && width && v->of.list.size <= SIZE_MAX / width)
+    return true;
+  wit_fail(call, "Expected a WIT list that fits in memory");
+  return false;
+}
+
 void *wit_list_storage(wit_call *call, const wit_val *v, size_t width) {
-  if (!v || v->kind != WASMTIME_COMPONENT_LIST || !width || v->of.list.size > SIZE_MAX / width) {
-    wit_fail(call, "Expected a WIT list that fits in memory");
-    return NULL;
-  }
-  return wit_alloc(call, v->of.list.size * width);
+  return valid_list(call, v, width) ? wit_alloc(call, v->of.list.size * width) : NULL;
 }
 
 wit_val wit_list(wit_call *call, const void *data, size_t n) {
@@ -525,7 +550,7 @@ bool wit_valid_text(wit_string text) {
 const char *wit_terminate(wit_call *call, wit_string s) {
   if (!s.size) return "";
   if (!s.data || s.size == SIZE_MAX || memchr(s.data, 0, s.size)) return NULL;
-  char *copy = wit_alloc(call, s.size + 1);
+  char *copy = wit_alloc_bytes(call, s.size + 1);
   if (!copy) return NULL;
   memcpy(copy, s.data, s.size);
   copy[s.size] = 0;
@@ -553,9 +578,10 @@ wit_val wit_write_nullable_c_string(wit_call *call, const char *s) {
 }
 
 wit_bytes wit_read_bytes(wit_call *call, const wit_val *v) {
-  uint8_t *data = wit_list_storage(call, v, sizeof *data);
-  if (!data) return (wit_bytes){0};
+  if (!valid_list(call, v, 1)) return (wit_bytes){0};
   size_t n = v->of.list.size;
+  uint8_t *data = wit_alloc_bytes(call, n);
+  if (!data) return (wit_bytes){0};
   for (size_t i = 0; i < n; ++i) {
     data[i] = wit_read_u8(call, &v->of.list.data[i]);
     if (!wit_valid(call)) return (wit_bytes){0};
