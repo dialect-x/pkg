@@ -6,7 +6,7 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-Use [dX v0.34.0](https://github.com/dialect-x/dx/releases/tag/v0.34.0) to test the [stable](stable) and [incubator](incubator) packages together.
+Use [dX v0.35.0](https://github.com/dialect-x/dx/releases/tag/v0.35.0) to test the [stable](stable) and [incubator](incubator) packages together.
 The collection uses [explicit source exports](https://github.com/dialect-x/dx/blob/v0.26.0/releases/v0.26.0.md#upgrading-from-v0250).
 For dX v0.25.0, pin the [last collection with public declarations by default](https://github.com/dialect-x/pkg/tree/f3b429774dcd3c7032facb1450fe12006b34e17983b884de8c4d519e48452fc6).
 The [incubator](incubator) holds newer APIs.
@@ -185,36 +185,33 @@ Every reference to the [same package directory](https://github.com/dialect-x/dx/
 
 ### Review a new pin offline
 
-[Prepare an update](https://github.com/dialect-x/dx/blob/v0.33.0/docs/spec/dependencies.md#keeping-the-current-project-usable) in a separate directory.
+[Prepare an update](https://github.com/dialect-x/dx/blob/v0.35.0/docs/spec/dependencies.md#accepting-a-manifest-and-lock-together) in a separate directory.
 Start in the panels project above.
 The proposed manifest changes only the Frame commit.
-Keep the original manifest and lock together while you check the new request.
+dX saves the original manifest and lock in `proposal/base` and starts the review with a separate copy of each file.
 
 ```sh
 review=$(mktemp -d)
-mkdir "$review/original" "$review/proposal"
-cp lib.dx dx.lock "$review/original/"
-first=c9e602961dc6f3a4a41cff6b2b54bc2e701a00e32a89b3dae9a0fa5f65ce08d9
+proposal=$review/proposal
 next=f6e16e6d60c3cfd60dbc7037dc9a19398b2fc17a66ff3a1cae53bce0fe709df6
-sed "s/$first/$next/" lib.dx > "$review/proposal/lib.dx"
-dx fetch --plan --candidate "$review/proposal"
+dx fetch --prepare-update "$proposal" --pin draw "$next"
+dx fetch --plan --candidate "$proposal"
 ```
 
 After approving the Git request, resolve the proposal and inspect the two interfaces in the same shell.
-Only `--print-lock` needs Git.
+Only `--resolve-update` needs Git.
 
 ```sh
-proposal=$review/proposal
-dx fetch --print-lock --candidate "$proposal" > "$proposal/dx.lock"
-dx deps --compare-lock dx.lock --candidate "$proposal" --files
+dx fetch --resolve-update "$proposal"
+dx deps --compare-lock --candidate "$proposal" --files
 dx deps --json --candidate "$proposal" > "$review/graph"
 dx help --library . --dependency draw --candidate "$proposal" --search rgba
 dx deps --wit --dependency ui --candidate "$proposal" --target provider
 dx check --candidate "$proposal" panels.test.dx
 dx test --candidate "$proposal" panels.test.dx
 dx test panels.test.dx
-cmp lib.dx "$review/original/lib.dx"
-cmp dx.lock "$review/original/dx.lock"
+cmp lib.dx "$proposal/base/lib.dx"
+cmp dx.lock "$proposal/base/dx.lock"
 ```
 
 The direct plan shows the new Frame commit.
@@ -224,26 +221,19 @@ For an update that changes declarations, [compare the dX and WIT reports](#compa
 
 If you decline the update, the accepted project is ready to use.
 To continue the example, install the reviewed files and compare the resulting graph.
-Pause other writers while replacing the manifest and accepting the lock.
-The helper checks both originals first and restores the manifest if lock verification fails.
+Keep the proposal in trusted storage and pause readers and writers during installation.
+dX checks both files against the saved baseline, verifies the local snapshots and restores the manifest if replacing the lock fails.
+The two replacements are separate, so keep the baseline until you have checked the result.
 
 ```sh
-accept_update() (
-  cmp lib.dx "$1/lib.dx" || exit 1
-  cmp dx.lock "$1/dx.lock" || exit 1
-  cp "$2/lib.dx" lib.dx || exit 1
-  if ! dx fetch --accept-lock "$2/dx.lock"; then
-    cp "$1/lib.dx" lib.dx
-    exit 1
-  fi
-  cmp dx.lock "$2/dx.lock"
-)
-accept_update "$review/original" "$proposal"
+dx fetch --accept-update "$proposal"
+cmp lib.dx "$proposal/lib.dx"
+cmp dx.lock "$proposal/dx.lock"
 dx deps --json | cmp - "$review/graph"
 dx test panels.test.dx
 ```
 
-The [shipping example](https://github.com/dialect-x/dx/blob/v0.33.0/docs/guide/package-updates.md) covers a change inside a dependency and an optional waiting period.
+The [shipping example](https://github.com/dialect-x/dx/blob/v0.35.0/docs/guide/package-updates.md) covers a change inside a dependency and an optional waiting period.
 
 ### Move the reviewed packages offline
 
@@ -275,20 +265,20 @@ See the [warehouse example](https://github.com/dialect-x/dx/blob/v0.18.0/release
 
 ### Send just the new package
 
-Keep both projects and the `accept_update` function from the previous steps.
+Keep both projects and the `next` and `transfer` variables from the previous steps.
 Propose [Color](stable/graphics/color) at the same revision as Frame and Layout.
 Run these commands in the sending project.
 
 ```sh
-mkdir "$transfer/original" "$transfer/proposal"
-cp lib.dx dx.lock "$transfer/original/"
-cat > "$transfer/proposal/lib.dx" <<DX
+proposal=$transfer/proposal
+dx fetch --prepare-update "$proposal"
+cat >| "$proposal/lib.dx" <<DX
 (library "panels"
   (depend ui (git "https://github.com/dialect-x/pkg.git" "$next" "stable/graphics/layout"))
   (depend draw (git "https://github.com/dialect-x/pkg.git" "$next" "stable/graphics/frame"))
   (depend palette (git "https://github.com/dialect-x/pkg.git" "$next" "stable/graphics/color")))
 DX
-dx fetch --plan --candidate "$transfer/proposal"
+dx fetch --plan --candidate "$proposal"
 ```
 
 Check that the only addition is Color.
@@ -296,9 +286,8 @@ After reviewing the Git request, try a swatch alongside the existing pixel test.
 The extra test has a separate file name so ordinary test discovery can still use the original manifest.
 
 ```sh
-proposal=$transfer/proposal
-dx fetch --print-lock --candidate "$proposal" > "$proposal/dx.lock"
-dx deps --compare-lock dx.lock --candidate "$proposal"
+dx fetch --resolve-update "$proposal"
+dx deps --compare-lock --candidate "$proposal"
 cat > swatch.dx <<'DX'
 (import palette/color)
 
@@ -311,13 +300,14 @@ dx test --candidate "$proposal" panels.test.dx swatch.dx
 dx test panels.test.dx
 ```
 
-Use the [receiver's earlier lock](https://github.com/dialect-x/dx/blob/v0.33.0/docs/guide/package-updates.md#send-only-new-snapshots) to skip the two snapshots it already has.
+Use the [receiver's earlier lock](https://github.com/dialect-x/dx/blob/v0.35.0/docs/guide/package-updates.md#send-only-new-snapshots) to skip the two snapshots it already has.
 Preview the transfer and export the new package before installing the update.
+Pause access to each project while replacing its files.
 
 ```sh
 dx fetch --locked --plan --candidate "$proposal" --since-lock "$transfer/panels/dx.lock"
 dx fetch --locked --export "$transfer/update" --candidate "$proposal" --since-lock "$transfer/panels/dx.lock"
-accept_update "$transfer/original" "$proposal"
+dx fetch --accept-update "$proposal"
 mv swatch.dx color.test.dx
 dx fetch --locked --plan . "$transfer/panels"
 ```
@@ -332,7 +322,9 @@ The last report counts Layout and Frame twice under `requested` and once each un
 | Both projects together | 3 | 16 | 25,653 |
 | Update only | 1 | 3 | 4,939 |
 
-Deliver the proposed manifest, lock and swatch test alongside the update.
+Send the entire `proposal` directory with its `base` files.
+Include the swatch test and the new snapshot in the same transfer.
+Verify the received files before using them.
 The receiving project can now review all three packages offline.
 Check the original project again before installing the proposal.
 
@@ -345,10 +337,11 @@ cp color.test.dx "$transfer/panels/swatch.dx"
   mv ../update ../delivered
   dx test --candidate ../proposal panels.test.dx swatch.dx
   dx test panels.test.dx
-  accept_update ../original ../proposal
+  dx fetch --accept-update ../proposal
   mv swatch.dx color.test.dx
   dx test panels.test.dx color.test.dx
 )
+cmp lib.dx "$transfer/panels/lib.dx"
 cmp dx.lock "$transfer/panels/dx.lock"
 ```
 
@@ -377,41 +370,39 @@ If the receiver has lost both its cache and the original export, send a [full ex
 
 An update can change a Wasm interface without changing the declarations available to a dX caller.
 This example uses two published revisions of [SQLite](incubator/vendor/sqlite) and the [C binding generator](incubator/tooling/wit-c).
-Start in an empty directory with [dX v0.33.0](https://github.com/dialect-x/dx/releases/tag/v0.33.0), Git and `wasm-tools`.
+Start in an empty directory with [dX v0.35.0](https://github.com/dialect-x/dx/releases/tag/v0.35.0), Git and `wasm-tools`.
+Leave room for a new `proposal` directory beside the project.
 Save SQLite’s [WIT package](https://github.com/dialect-x/dx/blob/v0.28.0/docs/spec/components.md#comparing-a-wit-package) before preparing the update.
 Omit `--target` because this package provides interfaces without defining a client world.
 
 ```sh
-select_packages() {
-  cat <<DX
+first=b376de80cbfe22f6112b4a33ef2dfb9eaab7deee8f3c79500e4e2cfaf1be75ec
+second=93080f08ba0a185570d447e84d68031e7e0ad11980c51b9d492203beb1aaef3f
+cat > lib.dx <<DX
 (library "audit"
-  (depend db (git "https://github.com/dialect-x/pkg.git" "$1" "incubator/vendor/sqlite"))
-  (depend gen (git "https://github.com/dialect-x/pkg.git" "$1" "incubator/tooling/wit-c")))
+  (depend db (git "https://github.com/dialect-x/pkg.git" "$first" "incubator/vendor/sqlite"))
+  (depend gen (git "https://github.com/dialect-x/pkg.git" "$first" "incubator/tooling/wit-c")))
 DX
-}
-select_packages b376de80cbfe22f6112b4a33ef2dfb9eaab7deee8f3c79500e4e2cfaf1be75ec >lib.dx
 dx fetch
-mkdir original proposal
-cp lib.dx dx.lock original/
 dx deps --json --wit --dependency db --api >sqlite.json
-select_packages 93080f08ba0a185570d447e84d68031e7e0ad11980c51b9d492203beb1aaef3f >proposal/lib.dx
-dx fetch --plan --candidate proposal
+dx fetch --prepare-update ../proposal --pin db "$second" --pin gen "$second"
+dx fetch --plan --candidate ../proposal
 ```
 
 After reviewing the Git requests, fetch the two proposed packages.
 
 ```sh
-dx fetch --print-lock --candidate proposal >proposal/dx.lock
+dx fetch --resolve-update ../proposal
 ```
 
 The remaining steps work offline.
 Compare [public dX declarations](https://github.com/dialect-x/dx/blob/v0.28.0/docs/spec/dependencies.md#comparing-public-dx-declarations) across the two locks and inspect SQLite’s WIT separately.
 
 ```sh
-dx deps --compare-lock dx.lock --candidate proposal --api >source-changes
-dx deps --wit --dependency db --candidate proposal --compare-api sqlite.json >wit-changes
-cmp lib.dx original/lib.dx
-cmp dx.lock original/dx.lock
+dx deps --compare-lock --candidate ../proposal --api >source-changes
+dx deps --wit --dependency db --candidate ../proposal --compare-api sqlite.json >wit-changes
+cmp lib.dx ../proposal/base/lib.dx
+cmp dx.lock ../proposal/base/dx.lock
 cat source-changes wit-changes
 ```
 
@@ -419,22 +410,14 @@ The generator changes three signatures, `binding/direct-header`, `binding/header
 SQLite shows `(api)` because its public dX declarations stay the same.
 Its WIT report adds the record `column-metadata` and two connection methods, `check-table` and `table-column-metadata`.
 
-To accept the proposal, run the following commands in the same directory.
+To accept the proposal, pause access to the project and run the following commands in the same directory.
 Each `cmp` succeeds silently when the installed data matches the review.
 
 ```sh
-(
-  set -e
-  cmp lib.dx original/lib.dx
-  cmp dx.lock original/dx.lock
-  cp proposal/lib.dx lib.dx
-  if ! dx fetch --accept-lock proposal/dx.lock; then
-    cp original/lib.dx lib.dx
-    exit 1
-  fi
-)
-cmp dx.lock proposal/dx.lock
-dx deps --compare-lock original/dx.lock --api | cmp - source-changes
+dx fetch --accept-update ../proposal
+cmp lib.dx ../proposal/lib.dx
+cmp dx.lock ../proposal/dx.lock
+dx deps --compare-lock ../proposal/base/dx.lock --api | cmp - source-changes
 dx deps --wit --dependency db --compare-api sqlite.json | cmp - wit-changes
 ```
 
