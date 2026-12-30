@@ -122,9 +122,30 @@ You can use the same [document markers](#read-several-documents) for a single va
 
 `config/read` rejects multiple documents.
 Both readers reject directives, tags, anchors, aliases and complex keys.
-A key and its colon must fit on one line.
+An implicit key and its colon must fit on one line.
 The limit of 1,024 Unicode characters before the colon includes quotes, escapes and spaces.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
+
+## Explicit keys in block mappings
+
+Start an [explicit entry](https://yaml.org/spec/1.2.2/#822-block-mappings) with `?` followed by whitespace or a line break.
+Use a plain, quoted or block scalar for the key.
+It can span several lines or exceed the implicit key limit.
+The writer always uses implicit keys and still reports `KeyLimit` for a key that is too long.
+
+Align `:` with `?` on a following line or omit the value to get null.
+A sequence or mapping can start on the same line as this colon.
+An explicit key and an implicit one with the same decoded text are duplicates.
+The error points at the start of the second key, including its `?` if present.
+
+```dx
+(import config)
+
+(test "read a list under a folded key"
+  (match (config/read "? >-\n  build\n  targets\n: - macos\n  - linux\n")
+    ((Ok (Object (:array {key "build targets" value (Array (:array (String "macos") (String "linux")))}))) true)
+    (_ false)))
+```
 
 ## Flow collections
 

@@ -49,7 +49,7 @@
   (set p at (spaces (get p s) (+ (get p at) 1))))
 
 (fn end [(p Reader)] bool/T
-  (or (= (peek p) -1) (= (peek p) 35)))
+  (match (peek p) ((:or -1 35) true) (_ false)))
 
 (fn indent [(s text/T) (i i32/T)] i32/T
   (if (= (unit s i) 32) (indent s (+ i 1)) i))
@@ -109,8 +109,8 @@
 (fn marker [(p Reader) (word text/T)] bool/T
   (and (= (get p at) 0) (text/starts-with (get p s) word) (separated (get p s) 3)))
 
-(fn dash [(p Reader)] bool/T
-  (and (= (peek p) 45) (separated (get p s) (+ (get p at) 1))))
+(fn indicator [(p Reader) (c i32/T)] bool/T
+  (and (= (peek p) c) (separated (get p s) (+ (get p at) 1))))
 
 (fn line-end [(p Reader)] bool/T
   (or (= (peek p) -1)
@@ -147,7 +147,7 @@
       (set body pending 0)
       (set body ordinary ordinary))))
 
-(fn finish-body [(body Body)] (result/T json/T Error)
+(fn finish-body [(body Body)] (result/T text/T Error)
   (let/* [
     (out (get body out))
     (n (get body pending))
@@ -157,9 +157,9 @@
       (_ (if (and (> (text/builder-length out) 0) (> n 0)) 1 0))))]
     (do
       (text/append out (text/repeat "\n" count))
-      (variant _ Ok (variant _ String (text/of-builder out))))))
+      (variant _ Ok (text/of-builder out)))))
 
-(fn content [(p Reader) (margin i32/T) (body Body)] (result/T json/T Error)
+(fn content [(p Reader) (margin i32/T) (body Body)] (result/T text/T Error)
   (if (! (more p)) (do (try/result (next p)) (finish-body body))
     (let/* [
       (terminated (try/result (read-line p true)))
@@ -186,7 +186,7 @@
 
 (fn sign [(c i32/T)] bool/T (or (= c 43) (= c 45)))
 
-(fn multiline [(p Reader) (margin i32/T)] (result/T json/T Error)
+(fn multiline [(p Reader) (margin i32/T)] (result/T text/T Error)
   (let/* [
     (fold (= (peek p) 62))
     (start (+ (get p at) 1))
@@ -552,7 +552,7 @@
 
 (fn line-value [(p Reader) (depth i32/T) (margin i32/T)] (result/T json/T Error)
   (match (peek p)
-    ((:or 62 124) (multiline p margin))
+    ((:or 62 124) (variant _ Ok (variant _ String (try/result (multiline p margin)))))
     (_ (let/* [
       (minimum (if (= depth 0) 0 (+ margin 1)))
       (value (try/result
@@ -566,25 +566,44 @@
   (result/T json/T Error)
   (do
     (try/result (next p))
-    (if (or (> (get p at) margin) (and mapping (= (get p at) margin) (dash p)))
+    (if (or (> (get p at) margin) (and mapping (= (get p at) margin) (indicator p 45)))
       (block-value p depth margin)
       (variant _ Ok (variant _ Null)))))
+
+; Sequence entries and explicit mapping values both allow a compact block after the indicator.
+(fn block-child [(p Reader) (depth i32/T) (margin i32/T) (mapping bool/T)] (result/T json/T Error)
+  (do
+    (advance p)
+    (if (end p) (below p depth margin mapping) (block-value p depth margin))))
 
 (fn block-array [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/T))]
   (result/T json/T Error)
   (do
-    (advance p)
-    (let value (try/result (if (end p) (below p depth margin false) (block-value p depth margin)))
-      (do
-        (vector/push items value)
-        (if (and (= (get p at) margin) (dash p))
-          (block-array p depth margin items)
-          (variant _ Ok (variant _ Array (array/of-vector items))))))))
+    (vector/push items (try/result (block-child p depth margin false)))
+    (if (and (= (get p at) margin) (indicator p 45))
+      (block-array p depth margin items)
+      (variant _ Ok (variant _ Array (array/of-vector items))))))
 
 (fn boundary [(p Reader)] bool/T
-  (or (end p) (marker p "...") (marker p "---")))
+  (match (peek p)
+    ((:or -1 35) true)
+    (46 (marker p "..."))
+    (45 (marker p "---"))
+    (_ false)))
 
-(fn block-map [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/Member))
+(fn explicit-key [(p Reader) (margin i32/T)] (result/T text/T Error)
+  (do
+    (advance p)
+    (if (end p)
+      (do
+        (try/result (next p))
+        (if (<= (get p at) margin) (raise (error p (get p at) (variant _ Syntax))) ())) ())
+    (match (peek p)
+      ((:or 62 124) (multiline p margin))
+      (_ (let token (try/result (word p false (+ margin 1)))
+        (do (try/result (finish p)) (variant _ Ok (get token value))))))))
+
+(fn implicit-entry [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/Member))
   (seen (set/T text/T)) (token Token)]
   (result/T json/T Error)
   (let/* [
@@ -592,24 +611,43 @@
     (value (try/result (if (end p) (below p depth margin true) (line-value p depth margin))))]
     (do
       (vector/push items (new json/Member name value))
-      (if (or (!= (get p at) margin) (boundary p) (dash p))
-        (variant _ Ok (variant _ Object (array/of-vector items)))
-        (let next-key (try/result (word p false))
-          (block-map p depth margin items seen next-key))))))
+      (block-map p depth margin items seen))))
 
-; Only the first scalar of a block can introduce a mapping.
+; Read the remaining entries after an implicit key or start from an explicit key.
+(fn block-map [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/Member))
+  (seen (set/T text/T))]
+  (result/T json/T Error)
+  (if (or (!= (get p at) margin) (boundary p) (indicator p 45))
+    (variant _ Ok (variant _ Object (array/of-vector items)))
+    (if (indicator p 63)
+      (let/* [
+        (line (get p line))
+        (name (try/result (unique-key seen line margin (try/result (explicit-key p margin)))))
+        ; The colon must align with the question mark.
+        (value (if (and (= (get p at) margin) (indicator p 58))
+          (try/result (block-child p depth margin true))
+          (variant _ Null)))]
+        (do
+          (vector/push items (new json/Member name value))
+          (block-map p depth margin items seen)))
+      (implicit-entry p depth margin items seen (try/result (word p false))))))
+
 (fn block-value [(p Reader) (depth i32/T) (parent i32/T)] (result/T json/T Error)
   (let margin (get p at)
-    (if (dash p)
-      (block-array p (try/result (enter p margin depth)) margin ((vector/create json/T)))
-      (if (match (peek p) ((:or 62 91 123 124) true) (_ false)) (line-value p depth parent)
-        (let/* [
-          (line (get p line))
-          (token (try/result (word p false (if (= depth 0) 0 (+ parent 1)))))]
-          (if (and (= (get p line) line) (= (peek p) 58))
-            (block-map p (try/result (enter p margin depth)) margin
-              ((vector/create json/Member)) ((set/create text/T)) token)
-            (do (try/result (finish p)) (variant _ Ok (scalar token)))))))))
+    (match (peek p)
+      (45 :when (indicator p 45)
+        (block-array p (try/result (enter p margin depth)) margin ((vector/create json/T))))
+      (63 :when (indicator p 63)
+        (block-map p (try/result (enter p margin depth)) margin
+          ((vector/create json/Member)) ((set/create text/T))))
+      ((:or 62 91 123 124) (line-value p depth parent))
+      (_ (let/* [
+        (line (get p line))
+        (token (try/result (word p false (if (= depth 0) 0 (+ parent 1)))))]
+        (if (and (= (get p line) line) (= (peek p) 58))
+          (implicit-entry p (try/result (enter p margin depth)) margin
+            ((vector/create json/Member)) ((set/create text/T)) token)
+          (do (try/result (finish p)) (variant _ Ok (scalar token)))))))))
 
 (fn skip-marker [(p Reader)] unit/T
   (set p at (spaces (get p s) 3)))
