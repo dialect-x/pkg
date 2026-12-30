@@ -38,6 +38,9 @@ For gzip input, first call `std/gzip`’s `decode` with an output budget.
 
 `archive/write` takes an array of regular files and a byte limit that includes headers, padding and the two-block trailer.
 It preserves input order, uses mode `0644` and sets timestamps and owner IDs to zero.
+Use `(archive/write files limit :read-only true)` for reference sources or other files that should open read-only.
+This records mode `0444` on each file.
+The extractor decides which permissions to apply.
 Sort the inputs by path before writing if the source order can vary.
 
 Each path must be unique, relative and free of NULs, colons, backslashes and empty, `.` or `..` components.
