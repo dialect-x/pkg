@@ -38,6 +38,9 @@ bool wit_valid(wit_call *);
 // Converts a borrowed component resource to its typed native pointer.
 void *wit_borrow(wit_call *, const wit_val *, size_t);
 
+// Drops a non-null native handle returned with an unsuccessful status.
+void wit_discard(wit_call *, size_t, void *);
+
 // Transfers a native resource to the component instance.
 wit_val wit_own(wit_call *, size_t, void *);
 

@@ -53,7 +53,8 @@
 (fn check-blob [(db t/resource--connection)] bool/T
   (and
     (execute db "INSERT INTO t(rowid, x, y) VALUES (1, 'blob', zeroblob(6))" false)
-    (match (incoming/database--open-blob db)
+    (match (incoming/api--blob-open db "main" "t" "y" (i64/from-i32 2) 1) ((Err 1) true) (_ false))
+    (match (incoming/api--blob-open db "main" "t" "y" (i64/from-i32 1) 1)
       ((Ok blob)
         (let/* [
           (saved (incoming/api--blob-read blob 6 0))
@@ -116,9 +117,9 @@
     (_ false)))
 
 (fn connections [] bool/T
-  (match (incoming/database--open-memory)
+  (match (incoming/api--open ":memory:")
     ((Ok first)
-      (let valid (match (incoming/database--open-memory)
+      (let valid (match (incoming/api--open ":memory:")
         ((Ok second)
           (let/* [
             (rowid (i64/literal "9007199254740993"))
@@ -157,5 +158,6 @@
     (= (incoming/api--compileoption-used "MISSING_TEST_OPTION") 0)
     (match (incoming/api--compileoption-get 2147483647) ((None) true) (_ false))
     (check-options 0)
+    (match (incoming/api--open "missing-directory/test.db") ((Err 14) true) (_ false))
     (connections))
     (variant _ Ok ()) (raise ())))

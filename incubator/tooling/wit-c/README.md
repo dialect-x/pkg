@@ -165,15 +165,15 @@ Omit [scalar outputs](#return-scalar-output-parameters) and [output buffers](#re
 | `const uint8_t *` followed by `size_t` or an [explicit byte range](#borrow-a-byte-range) | `list<u8>` | Borrows a read-only byte range for the call. |
 | Writable pointer and byte count marked with `--buffer` | Omit | Accepts a `u32` length and returns that many bytes on success. |
 | `prefix_name *` or an explicitly mapped struct pointer | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
+| `prefix_name **` or a mapped struct double pointer marked with `--own` | `own<name>` | Returns a [new handle](#return-a-native-handle) through a writable slot. |
 
 For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
 Check the library's documentation for ownership, encoding and buffer length requirements.
 A string result must remain readable until the binding copies it.
 The C library must not retain any input pointer.
-Use [typed callbacks](#construct-a-resource) to create handles, transfer ownership or translate errors.
+Use [typed callbacks](#construct-a-resource) for other ownership conventions or to translate errors.
 The importer rejects array parameters, variadic functions, callbacks and unrecognized types.
-For instance, [`sqlite3_open`](https://www.sqlite.org/c3ref/open.html) writes a database handle through `sqlite3 **`.
-The [SQLite provider](../../vendor/sqlite) represents that handle as a WIT resource and decides how to close it.
+For example, the [SQLite provider](../../vendor/sqlite) represents a connection as a WIT resource and decides how to close it.
 If any selected declaration fails, the command reports the problem on standard error and emits no partial WIT.
 
 Run `bash "$root/tools/test-clang.sh" "$header"` with SQLite's [compile option diagnostics](https://www.sqlite.org/c3ref/compileoption_get.html) enabled to build a [dX client](tools/clang-call.dx.in) and run it against the installed library.
@@ -313,7 +313,7 @@ In the dX guest, match two values as a pair and use fields such as `item-0` and 
 Mark a scalar output only when the library writes one Boolean, integer or floating-point value.
 For every output, the function must neither read the initial value nor retain the slot's address.
 The compiler checks the prototype but cannot infer the pointer's purpose.
-Use a typed callback for input/output parameters, handle outputs and ownership transfers.
+Use [`--own`](#return-a-native-handle) for a new resource and a typed callback for input/output parameters.
 
 ### Check a C status before reading outputs
 
@@ -326,6 +326,7 @@ status64: func(a0: s32, a1: s32) -> result<tuple<s64, s64>, s32>;
 ```
 
 The binding compares the C return value with the selected code before reading any output.
+On failure the binding ignores ordinary outputs and cleans up any [new handle](#return-a-native-handle).
 On success, the guest gets the outputs in declaration order.
 Use `result<_, s32>` for no outputs, `result<T, s32>` for one and a tuple for several.
 On failure, the guest gets the original signed code even if the function left every slot untouched.
@@ -404,13 +405,48 @@ It sets a row ID above 2⁵³ on one connection and verifies that the other conn
 It checks [statement memory](https://www.sqlite.org/c3ref/c_dbstatus_options.html) and the [checkpoint counts](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html) of the in-memory database.
 It binds both signed 64-bit limits, tests an oversized zero-filled blob and [steps](https://www.sqlite.org/c3ref/step.html) through a six-column result.
 
-The `database` interface imports the connection, statement and blob resources from `api`.
-The [provider](tools/clang-call.c) uses typed callbacks for `open-memory`, `prepare-first` and `open-blob` because SQLite returns these handles through double pointers.
-Successful calls transfer ownership to the guest.
-Empty SQL returns `none` and a failure preserves SQLite's result code.
+The `api` interface binds [blob opening](https://www.sqlite.org/c3ref/blob_open.html) and database opening [directly](#return-a-native-handle).
+The `database` interface borrows a connection and returns a statement from `api`.
+The [provider](tools/clang-call.c) keeps a typed callback for `prepare-first` because empty SQL can succeed without producing a statement.
+A failure preserves SQLite's result code.
 Drop the [statements](https://www.sqlite.org/c3ref/finalize.html) before [closing](https://www.sqlite.org/c3ref/close.html) their connection.
 The guest writes binary data, checks that an out-of-range write fails and reads the stored bytes back through SQL.
-The host counts four statement finalizations, one blob close and two connection closes.
+The host counts four statement finalizations, one blob close and three connection closes including a failed open.
+
+### Return a native handle
+
+Use `--own SYMBOL=POSITION` with [`--success`](#check-a-c-status-before-reading-outputs) for a C function that writes one new handle through a struct double pointer.
+The zero-based position counts native parameters.
+Choose `own<name>` for this pointer in the Clang selection.
+A handwritten interface uses the resource name as the success type.
+
+For example, [`sqlite3_open`](https://www.sqlite.org/c3ref/open.html) takes a filename and a `sqlite3 **`.
+Reuse the Clang graph in `api.json` and the [struct mapping](#borrow-a-native-handle) for a connection.
+
+```sh
+api=demo:sqlite/api@1.0.0
+open=(--struct sqlite3_connection=sqlite3 --own sqlite3_open=1 --success sqlite3_open=0)
+dx run "$root/main.dx" "${open[@]}" --from-clang "$api" sqlite3 'open=string,own<connection>' < api.json > open.wit
+wasm-tools component wit open.wit --json |
+  dx run "$root/main.dx" "${open[@]}" --direct "$api" sqlite3 > open.h
+```
+
+```wit
+resource connection;
+open: func(a0: string) -> result<connection, s32>;
+```
+
+Define `sqlite3_drop_connection` after the generated header.
+The binding starts with a null pointer.
+On success the guest receives the new handle.
+A null pointer on success traps.
+On failure it passes any non-null handle to the same destructor before returning the original error code.
+SQLite can return a connection that [needs closing](https://www.sqlite.org/c3ref/close.html) even when opening the database fails.
+
+Use this mapping only when the slot is always null or a fresh handle that is safe to destroy after the call.
+The function must never retain the address of the output slot.
+Use a typed callback if failure can leave an unspecified pointer, success can mean no handle or the call has additional outputs.
+In dX, supply the position map as `:owned` and the success code map as `:success` to `clang/interface`, `binding/direct-header` or `binding/header`.
 
 ## Call existing C functions directly
 
@@ -463,12 +499,12 @@ Use `compileoption-used` to check one name directly.
 
 Direct mode accepts Boolean, integer, floating-point, character, string and optional string parameters and at most one such return value.
 Inputs can also be byte lists or borrowed resources.
-Use `--buffer` for a [bounded byte result](#return-a-byte-buffer).
+Use `--buffer` for a [bounded byte result](#return-a-byte-buffer) or `--own` for [a new handle](#return-a-native-handle).
 Use `--out` for additional [scalar values](#return-scalar-output-parameters) or [borrowed strings](#return-borrowed-strings).
 Use [`--success`](#check-a-c-status-before-reading-outputs) to map a signed status and its outputs to a WIT result.
 Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
 In whole-interface `--direct` mode every type must have a direct representation.
-Each resource must be local to the interface and borrowed by at least one operation.
+Each resource must be local to the interface and appear as a borrow or an owned result.
 Define its destructor after the generated header.
 The generator emits the resource's struct declaration and leaves scalar aliases to the library header.
 
@@ -491,7 +527,7 @@ For `sqlite3_status64`, supply the [integer typedef](#use-a-librarys-integer-typ
 Use each WIT function name exactly once and spell the C name as an ASCII identifier starting with a letter.
 The prefixes `wit_` and `wcb_` belong to the runtime and generator.
 The named function must have a visible declaration.
-Use typed callbacks for constructors, static functions, owned handles and lists other than the supported byte ranges.
+Use typed callbacks for constructors, static functions, other ownership transfers and lists other than the supported byte ranges.
 Aggregates and `result` values need callbacks unless the [output](#return-scalar-output-parameters) or [status](#check-a-c-status-before-reading-outputs) mappings cover them.
 
 Use [`--bytes`](#borrow-a-byte-range) when the C function borrows byte ranges with different native types.

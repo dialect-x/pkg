@@ -4,6 +4,25 @@
 #include <stdlib.h>
 #include <string.h>
 
+struct path_token { int id; };
+static struct path_token live = {101}, failed = {202};
+static uint32_t dropped;
+
+// Supplies a provisional handle on one error and leaves the other error slot untouched.
+static int make_token(int mode, struct path_token **out) {
+  if (*out) abort();
+  switch (mode) {
+    case 1: *out = &live; return 7;
+    case 2: *out = &failed; return -23;
+    case 3: return -24;
+    case 4: return 7;
+    default: abort();
+  }
+}
+
+static int token_id(struct path_token *value) { return value->id; }
+static uint32_t drop_count(void) { return dropped; }
+
 // Compares a byte sequence at a given offset without interpreting NUL or high bytes.
 static bool matches(const uint8_t *data, int length, uint32_t offset, const void *part, size_t count) {
   if (!data || !part || length < 0) abort();
@@ -55,6 +74,12 @@ static void parts(const char **path, const char *value, const char **name) {
 // A library can expose both a function and a function-like macro of the same name.
 #define out(value) "macro"
 #include "path.h"
+
+// Requires immediate cleanup of the failed output and a later drop of the surviving handle.
+static void path_drop_token(path_token *value) {
+  if (dropped >= 2 || value != (dropped ? &live : &failed)) abort();
+  ++dropped;
+}
 
 static uint32_t path_length(wit_call *c, wit_string v) {
   (void)c;

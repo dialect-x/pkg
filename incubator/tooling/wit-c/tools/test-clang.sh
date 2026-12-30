@@ -28,6 +28,8 @@ generate_sqlite() {
 }
 extract "$include/sqlite3.h" > sqlite.json
 native=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64
+  --own sqlite3_open=1 --success sqlite3_open=0 \
+  --own sqlite3_blob_open=6 --success sqlite3_blob_open=0 \
   --out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4
   --out sqlite3_table_column_metadata=4,5,6,7,8
   --success sqlite3_table_column_metadata=0 --success sqlite3_bind_int=0 --success sqlite3_db_status=0
@@ -39,6 +41,7 @@ generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libvers
   'stmt-readonly=borrow<stmt>' 'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
   'bind-parameter-index=borrow<stmt>,string' 'sql=option<string>,borrow<stmt>' \
+  'open=string,own<connection>' 'blob-open=borrow<connection>,string,string,string,own<blob>' \
   'blob-bytes=borrow<blob>' 'blob-write=borrow<blob>,list<u8>' 'blob-read=borrow<blob>' \
   'bind-int=borrow<stmt>' 'bind-int64=borrow<stmt>' 'bind-zeroblob64=borrow<stmt>' \
   'step=borrow<stmt>' 'column-int=borrow<stmt>' 'column-int64=borrow<stmt>' \
@@ -50,9 +53,7 @@ generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libvers
 cat > sqlite/database.wit <<'WIT'
 package demo:sqlite@1.0.0;
 interface database {
-  use api.{connection, stmt, blob};
-  open-memory: func() -> result<connection, s32>;
-  open-blob: func(db: borrow<connection>) -> result<blob, s32>;
+  use api.{connection, stmt};
   prepare-first: func(db: borrow<connection>, sql: string) -> result<option<stmt>, s32>;
 }
 WIT
@@ -146,6 +147,11 @@ for bad in '' ,0 0, -1 +1 01 1.0 2147483648; do
   reject "invalid-out-$bad" 'Invalid C output position' --out "sample_change=$bad" \
     --from-clang demo:sample/api@1.0.0 sample change < sample.json
 done
+reject missing-own 'Expected --own SYMBOL=POSITION' --own sqlite3_open --direct "$id" sqlite3 < api.json
+reject duplicate-own 'Duplicate C own mapping' --own sqlite3_open=1 --own sqlite3_open=1 --direct "$id" sqlite3 < api.json
+reject invalid-own 'Invalid C output position' --own sqlite3_open=-1 --direct "$id" sqlite3 < api.json
+reject unchecked-own 'An owned C output requires a success code' --own sqlite3_open=1 \
+  --from-clang "$id" sqlite3 open=string < sqlite.json
 reject indirect-out 'Unsupported C output|Expected a scalar output pointer' --out sqlite3_open=1 \
   --from-clang "$id" sqlite3 threadsafe open=string < sqlite.json
 reject input-out 'Expected a scalar output pointer' --out sample_add=1 \

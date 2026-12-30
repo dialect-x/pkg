@@ -135,6 +135,57 @@
 (fn status-call [(ok text/T) (error text/T)] json/T
   (document (text/format "{'kind':{'result':{'ok':" ok ",'err':" error "}}}") "" (read-call "0")))
 
+(test "a checked handle output uses its own resource slot on success and on failure"
+  (let/* [
+    (api (document (text/format
+      "{'name':'db','kind':'resource'},{'kind':{'handle':{'borrow':0}}},"
+      "{'name':'row','kind':'resource'},{'kind':{'handle':{'own':2}}},"
+      "{'kind':{'result':{'ok':3,'err':'s32'}}}") "'db':0,'row':2"
+      (text/format "'open':{'kind':'freestanding','params':[{'name':'db','type':1},"
+        "{'name':'offset','type':'f64'}],'result':4}")))
+    (owned ((map/create text/T i32/T)))
+    (success ((map/create text/T i32/T)))
+    (run (lambda [] (binding/direct-header api "demo:sample/api@1.0.0" "api" :success success :owned owned)))
+    (_ (map/put owned "api_open" 1))]
+    (and
+      (result/is-err (run))
+      (do
+        (map/put success "api_open" -7)
+        (match (run)
+          ((Ok h)
+            (and
+              (text/contains h "_Generic(&api_open, int32_t (*)(api_db *, api_row **, double): 1,")
+              (text/contains h "api_row *v0 = {0};\n  int32_t out = (api_open)(a0, &v0, a1);")
+              (text/contains h "if (out != -7) {\n    wit_discard(c, 1, v0);")
+              (text/contains h "return wit_result(true, wit_own(c, 1, v0));")))
+          (_ false)))
+      (do (map/put owned "api_open" 3) (result/is-err (run)))
+      (do (map/remove owned "api_open") (result/is-err (run))))))
+
+(test "an owned C output requires exactly one resource and a signed error code"
+  (let/* [
+    (owned ((map/create text/T i32/T)))
+    (success ((map/create text/T i32/T)))
+    (slots ((map/create text/T (array/T i32/T))))
+    (buffers ((map/create text/T text/T)))
+    (source (lambda [error]
+      (document (text/format "{'name':'row','kind':'resource'},{'kind':{'handle':{'own':0}}},"
+        "{'kind':{'result':{'ok':1,'err':'" error "'}}}") "'row':0" (read-call "2"))))
+    (run (lambda [api] (binding/direct-header api "demo:sample/api@1.0.0" "api"
+      :success success :owned owned :outputs slots :buffers buffers)))
+    (valid (source "s32"))
+    (_ (map/put success "api_read_all" 0))
+    (_ (map/put owned "api_read_all" 0))]
+    (and
+      (result/is-ok (run valid))
+      (result/is-err (run (source "u32")))
+      (result/is-err (run (status-call "'u32'" "'s32'")))
+      (do (map/put owned "unknown" 0) (result/is-err (run valid)))
+      (do (map/remove owned "unknown") (map/put slots "api_read_all" (array/literal i32/T 1))
+        (result/is-err (run valid)))
+      (do (map/remove slots "api_read_all") (map/put buffers "api_read_all" "1,void *,int,8")
+        (result/is-err (run valid))))))
+
 (test "a checked call branches on the signed status before lifting a borrowed string"
   (let/* [
     (success ((map/create text/T i32/T)))
