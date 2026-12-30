@@ -9,8 +9,9 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 export ZIG_GLOBAL_CACHE_DIR="$work/zig-global" ZIG_LOCAL_CACHE_DIR="$work/zig-local"
 mkdir -p wit/deps
-cp "$tools/example/app.wit" wit/
-cp "$tools/wasi/cli.wit" "$tools/wasi/io.wit" \
+host=$base/tooling/wasi-host
+cp "$host/wit/app.wit" wit/
+cp "$host/cli/cli.wit" "$host/io/io.wit" \
   "$base/vendor/sqlite/wit/sqlite.wit" "$base/io/mapped-file/wit/mmap.wit" wit/deps/
 cp "$tools/example/guest.c" .
 wit-bindgen c wit

@@ -22,15 +22,17 @@ bash tools/build-example.sh both "$work/guest"
 "$work/host" "$work/guest/app.wasm" "$work/test.db"
 ```
 
-The [dX guest](example/app.dx.in) creates a SQLite table, closes the writer and maps the first 16 bytes read-only to verify the SQLite header.
+The [dX guest](../incubator/tooling/wasi-host/app.dx) creates a SQLite table, closes the writer and maps the first 16 bytes read-only to verify the SQLite header.
 Pass a fresh database path on each run.
 Use `sqlite` or `mmap` with both scripts for a single provider and its own example.
 
-The [example builder](build-example.sh) creates an editable project and runs dX to generate guest adapters from the [world](example/app.wit).
+The [example builder](build-example.sh) creates an editable project and runs dX to generate guest adapters from the [world](../incubator/tooling/wasi-host/wit/app.wit).
 After editing `app.dx`, run `dx build --target app -o app.wasm` in the guest directory.
-The [host builder](build-host.sh) generates the C callback declarations and Wasmtime bindings with [wit-c](../incubator/tooling/wit-c).
+The [host builder](../incubator/tooling/wasi-host/share/build-host.sh) generates the C callback declarations and Wasmtime bindings with [wit-c](../incubator/tooling/wit-c).
 The provider implementations handle pointers, native errors and lifetimes.
-For a custom host, register the generated interfaces as in [host.c](host.c).
+For a custom host, register the generated interfaces as in [host.c](../incubator/tooling/wasi-host/share/host.c).
+
+To work offline without a checkout, [pin the guest and its native dependencies](../incubator/tooling/wasi-host) and unpack them together.
 
 ## Check the interface from C
 

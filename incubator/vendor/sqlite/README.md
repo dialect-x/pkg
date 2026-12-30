@@ -8,7 +8,7 @@ The interface uses the [WebAssembly Component Model](https://component-model.byt
 This package defines the SQLite contract.
 The [WIT C generator](../../tooling/wit-c) and dX derive both sides of the interface from it.
 The [native provider](share/provider.c) calls the [SQLite C API](https://www.sqlite.org/c3ref/intro.html) and manages its pointers.
-The [host builder](../../../tools/build-host.sh) binds library diagnostics and [memory statistics](#inspect-sqlite-memory-use) directly to SQLite.
+The [host builder](../../tooling/wasi-host/share/build-host.sh) binds library diagnostics and [memory statistics](#inspect-sqlite-memory-use) directly to SQLite.
 When upgrading a custom host, regenerate `sqlite.h` with the [symbol, integer and output mappings](../../tooling/wit-c/README.md#call-existing-c-functions-directly) and include `sqlite3.h` first.
 For a core Wasm application with an existing host connection, see [the embedded adapter](embedded.md).
 
@@ -44,8 +44,8 @@ Replace the local `(depend store (path "sqlite"))` with a [pinned dependency](..
 Keep `(depend store)` in the target's world so dX loads the WIT package from that pin.
 Keep the example’s local stream dependency or pin `stable/io/stream` at the same revision.
 The [stream library](../../../stable/io/stream) divides each line into writes of at most 4,096 bytes, including the final newline.
-The command imports a [subset of WASI CLI](../../../tools/wasi/cli.wit) and [WASI I/O](../../../tools/wasi/io.wit) for arguments and output.
-Use the same collection revision to [build the native host](../../../tools/build-host.sh).
+The command imports a [subset of WASI CLI](../../tooling/wasi-host/cli/cli.wit) and [WASI I/O](../../tooling/wasi-host/io/io.wit) for arguments and output.
+Use the same collection revision to [build the native host](../../tooling/wasi-host/share/build-host.sh).
 
 Run `dx deps --wit --target app --write-adapters app` to generate `incoming.dx`, `wit-type.dx` and `entry.dx` for your world.
 Call the generated methods directly from `app.dx`.

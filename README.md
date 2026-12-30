@@ -6,7 +6,7 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-Use [dX v0.28.0](https://github.com/dialect-x/dx/releases/tag/v0.28.0) to test the [stable packages](stable) together.
+Use [dX v0.30.0](https://github.com/dialect-x/dx/releases/tag/v0.30.0) to test the [stable](stable) and [incubator](incubator) packages together.
 The collection uses [explicit source exports](https://github.com/dialect-x/dx/blob/v0.26.0/releases/v0.26.0.md#upgrading-from-v0250).
 For dX v0.25.0, pin the [last collection with public declarations by default](https://github.com/dialect-x/pkg/tree/f3b429774dcd3c7032facb1450fe12006b34e17983b884de8c4d519e48452fc6).
 The [incubator](incubator) holds newer APIs.
@@ -28,6 +28,7 @@ The next directory groups related work so you can test a whole subject or a sing
 | Web | [HTML](stable/web/html) renders escaped fragments and pages. | |
 
 [Run a native host](tools/README.md) with the SQLite and memory mapping providers from dX or C.
+[Build the host and guest offline](incubator/tooling/wasi-host) from one Git pin with a dX command that supports `--unpack-tree`.
 
 ### List packages offline
 

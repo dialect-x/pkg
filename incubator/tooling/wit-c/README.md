@@ -617,7 +617,7 @@ For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function, co
 Use the exact linker name, such as `'[constructor]row=new_row'` or `'[static]row.find=find_row'`.
 For example, `'[method]stmt.readonly=sqlite3_stmt_readonly'` borrows the receiver as the first C argument.
 The remaining operations use the usual typed callbacks.
-The [host builder](../../../tools/build-host.sh) uses this command for SQLite.
+The [host builder](../wasi-host/share/build-host.sh) uses this command for SQLite.
 
 ```sh
 wasm-tools component wit "$root/../../vendor/sqlite/wit" --json |

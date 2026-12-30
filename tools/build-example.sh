@@ -11,6 +11,7 @@ tools=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$tools/../incubator" && pwd -P)
 sqlite=$root/vendor/sqlite
 mapped=$root/io/mapped-file
+host=$root/tooling/wasi-host
 case $1 in
   sqlite) example=$sqlite/example ;;
   mmap) example=$mapped/example ;;
@@ -26,8 +27,8 @@ if [[ $1 == sqlite ]]; then
   mkdir stream
   cp "$tools/../stable/io/stream/"{lib,chunk}.dx stream/
 fi
-cp "$tools/wasi/cli.wit" cli/
-cp "$tools/wasi/io.wit" io/
+cp "$host/cli/cli.wit" cli/
+cp "$host/io/io.wit" io/
 if [[ $1 == sqlite || $1 == both ]]; then
   mkdir sqlite
   cp -R "$sqlite/wit" "$sqlite/lib.dx" "$sqlite/database.dx" "$sqlite/host.dx" sqlite/
@@ -36,9 +37,14 @@ if [[ $1 == mmap || $1 == both ]]; then
   mkdir mapped-file
   cp -R "$mapped/wit" "$mapped/lib.dx" "$mapped/file.dx" "$mapped/host.dx" "$mapped/view.dx" mapped-file/
 fi
-cp "$example/app.wit" wit/
+if [[ $1 == both ]]; then
+  cp "$host/wit/app.wit" wit/
+  cp "$host/app.dx" app.dx
+else
+  cp "$example/app.wit" wit/
+  cp "$example/app.dx.in" app.dx
+fi
 cp "$example/lib.dx.in" lib.dx
-cp "$example/app.dx.in" app.dx
 dx fmt --check lib.dx app.dx
 dx deps --wit --target app --write-adapters app >/dev/null
 dx deps --wit --target app --check-adapters app

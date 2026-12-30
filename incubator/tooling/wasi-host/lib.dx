@@ -1,0 +1,7 @@
+; Builds a WASI command that checks a SQLite database through a file mapping.
+(library "wasi-host"
+  (depend bindings (path "../wit-c"))
+  (depend files (path "../../io/mapped-file"))
+  (depend store (path "../../vendor/sqlite"))
+  (target app (component "entry.dx")
+    (world "demo:app/app@1.0.0" (depend files) (depend store) (depend (path "cli")) (depend (path "io")))))
