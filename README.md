@@ -6,7 +6,7 @@ The containing directory is the path you give `dx fetch`.
 
 ## Find a package
 
-Use [dX v0.27.0](https://github.com/dialect-x/dx/releases/tag/v0.27.0) to test the [stable packages](stable) together.
+Use [dX v0.28.0](https://github.com/dialect-x/dx/releases/tag/v0.28.0) to test the [stable packages](stable) together.
 The collection uses [explicit source exports](https://github.com/dialect-x/dx/blob/v0.26.0/releases/v0.26.0.md#upgrading-from-v0250).
 For dX v0.25.0, pin the [last collection with public declarations by default](https://github.com/dialect-x/pkg/tree/f3b429774dcd3c7032facb1450fe12006b34e17983b884de8c4d519e48452fc6).
 The [incubator](incubator) holds newer APIs.
@@ -211,6 +211,7 @@ Only `--print-lock` needs Git.
 The direct plan shows the new Frame commit.
 The lock comparison shows the same digest and no file changes because that revision updated guides outside Frame.
 Layout stays pinned.
+For an update that changes declarations, [compare the dX and WIT reports](#compare-dx-and-wit-changes).
 With [dX v0.27.0](https://github.com/dialect-x/dx/blob/v0.27.0/docs/guide/library.md#review-a-proposed-update), you can inspect Frame's dX declarations and Layout's Wasm world before accepting the proposal.
 The caller still type-checks and the pixel test passes.
 `cmp` prints nothing because the accepted lock has stayed in place.
@@ -345,6 +346,55 @@ The first directory supplies Layout and Frame.
 The second supplies Color.
 A damaged snapshot in the first directory stops the restore even when the second contains a valid copy.
 If the receiver has lost both its cache and the original export, send a [full export](#move-the-reviewed-packages-offline) without `--since-lock`.
+
+### Compare dX and WIT changes
+
+An update can change a Wasm interface without changing the declarations available to a dX caller.
+This example uses two published revisions of [SQLite](incubator/vendor/sqlite) and the [C binding generator](incubator/tooling/wit-c).
+Start in an empty directory with [dX v0.28.0](https://github.com/dialect-x/dx/releases/tag/v0.28.0), Git and `wasm-tools`.
+Save SQLite’s [WIT package](https://github.com/dialect-x/dx/blob/v0.28.0/docs/spec/components.md#comparing-a-wit-package) before preparing the update.
+Omit `--target` because this package provides interfaces without defining a client world.
+
+```sh
+select_packages() {
+  cat <<DX
+(library "audit"
+  (depend db (git "https://github.com/dialect-x/pkg.git" "$1" "incubator/vendor/sqlite"))
+  (depend gen (git "https://github.com/dialect-x/pkg.git" "$1" "incubator/tooling/wit-c")))
+DX
+}
+select_packages b376de80cbfe22f6112b4a33ef2dfb9eaab7deee8f3c79500e4e2cfaf1be75ec >lib.dx
+dx fetch
+cp dx.lock accepted.lock
+dx deps --json --wit --dependency db --api >sqlite.json
+select_packages 93080f08ba0a185570d447e84d68031e7e0ad11980c51b9d492203beb1aaef3f >next.dx
+mv next.dx lib.dx
+dx fetch --print-lock >proposed.lock
+```
+
+The remaining steps work offline.
+Compare [public dX declarations](https://github.com/dialect-x/dx/blob/v0.28.0/docs/spec/dependencies.md#comparing-public-dx-declarations) across the two locks and inspect SQLite’s WIT separately.
+
+```sh
+dx deps --compare-lock dx.lock --candidate proposed.lock --api >source-changes
+dx deps --wit --dependency db --candidate proposed.lock --compare-api sqlite.json >wit-changes
+cmp dx.lock accepted.lock
+cat source-changes wit-changes
+```
+
+The generator changes three signatures, `binding/direct-header`, `binding/header` and `clang/interface`.
+SQLite shows `(api)` because its public dX declarations stay the same.
+Its WIT report adds the record `column-metadata` and two connection methods, `check-table` and `table-column-metadata`.
+
+To accept the proposal, run the following commands in the same directory.
+Each `cmp` succeeds silently when the installed data matches the review.
+
+```sh
+dx fetch --accept-lock proposed.lock
+cmp dx.lock proposed.lock
+dx deps --compare-lock accepted.lock --api | cmp - source-changes
+dx deps --wit --dependency db --compare-api sqlite.json | cmp - wit-changes
+```
 
 ## Test the collection
 
