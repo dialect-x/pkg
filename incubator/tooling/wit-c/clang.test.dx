@@ -427,7 +427,7 @@
   (let f (function "one" "int" (array/literal text/T))
     (and
       (rejected f "two" "Missing C function api_two")
-      (rejected f "no-2" "Invalid WIT function")
+      (rejected f "no--2" "Invalid WIT function")
       (rejected (text/format f "," f) "one" "Duplicate C function")
       (match (generate f (array/literal text/T "one" "one"))
         ((Err e) (text/contains e "Duplicate C function api_one"))
