@@ -202,6 +202,61 @@
 (fn rejects [(source text/T)] bool/T
   (match (config/read source) ((Err _) true) (_ false)))
 
+(test "explicit scalar keys stay text and can omit a value between ordinary keys"
+  (and
+    (reads "first: 1\n? null\n? true\n: 3\n? 42\n:\nlast: 4"
+      "{\"first\":1,\"null\":null,\"true\":3,\"42\":null,\"last\":4}")
+    (reads "?id: 1\n? id\n: ?value\n? next\n:part: 3"
+      "{\"?id\":1,\"id\":\"?value\",\"next\":null,\":part\":3}")))
+
+(test "explicit keys fold across lines and allow comments before the colon"
+  (and
+    (reads "? first\n  name\n# note\n: Sam\n" "{\"first name\":\"Sam\"}")
+    (reads "? # note\r\n  'two\r\n  words'\r\n: true" "{\"two words\":true}")
+    (reads "? \"\"\n: 0\n?\t\"a: b\"\n:\t1" "{\"\":0,\"a: b\":1}")))
+
+(test "explicit block scalar keys can have compact collection values"
+  (and
+    (reads "? |\n  first\n  last\n: - a\n  - b\n" "{\"first\\nlast\\n\":[\"a\",\"b\"]}")
+    (reads "- ? >-\n    server\n    name\n  : host: api\n    port: 3\n  ok: true"
+      "[{\"server name\":{\"host\":\"api\",\"port\":3},\"ok\":true}]")
+    (reads "items:\n  ? list\n  : # items\n  - 1\n  - 2\n  enabled: false"
+      "{\"items\":{\"list\":[1,2],\"enabled\":false}}")))
+
+(test "only an implicit key has a spelling limit"
+  (let name (text/repeat "a" 1025)
+    (and
+      (reads (text/format "? " name "\n: 1") (text/format "{\"" name "\":1}"))
+      (rejects (text/format name ": 1")))))
+
+(test "explicit and ordinary spellings share the duplicate check"
+  (and
+    (match (config/read "- a b: 1\n  ? a\n    b\n  : 2")
+      ((Err {line 2 column 3 kind (DuplicateKey "a b")}) true)
+      (_ false))
+    (match (config/read "? \"\\x61\"\n: 1\na: 2")
+      ((Err {line 3 column 1 kind (DuplicateKey "a")}) true)
+      (_ false))))
+
+(test "explicit values share the block and flow nesting limit"
+  (let/* [
+    (value (text/format (text/repeat "[" 63) "0" (text/repeat "]" 63)))
+    (source (text/format "? x\n: " value))]
+    (and
+      (reads source (text/format "{\"x\":" value "}"))
+      (match (config/read (text/format "? x\n: - " value))
+        ((Err {line 2 column 67 kind (DepthLimit)}) true)
+        (_ false)))))
+
+(test "explicit entries still require scalar keys and aligned value indicators"
+  (and
+    (rejects "?\n: 1")
+    (rejects "? [a, b]\n: 1")
+    (rejects "? a: b\n: 1")
+    (rejects "? a\n : 1")
+    (rejects "? a\n:1")
+    (rejects "a: ? b\n   : 1")))
+
 (test "a tab cannot indent a child"
   (match (config/read "a:\r\n \tb: 1")
     ((Err {line 2 column 2 kind (Indentation)}) true)

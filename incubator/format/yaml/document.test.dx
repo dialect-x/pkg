@@ -23,6 +23,10 @@
     (done (config/documents "...\n...\n"))
     (match (config/read "") ((Ok (Null)) true) (_ false))))
 
+(test "an omitted explicit value leaves the next document for the iterator"
+  (let docs (config/documents "? flag\n---\n? flag\n: false\n...")
+    (and (item docs "{\"flag\":null}") (item docs "{\"flag\":false}") (done docs))))
+
 (test "start markers with no content introduce explicit nulls"
   (let docs (config/documents "--- # first\n---\r...\r\n...\n---")
     (and (item docs "null") (item docs "null") (item docs "null") (done docs))))
