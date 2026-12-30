@@ -219,7 +219,7 @@ After a trap or failed cleanup, the host should finish any active statement and 
 Get [the C source](share/dx-sqlite.c) and header from the same revision as the dX dependency.
 The [test script](tools/test-host.sh) shows how to compile and link the host.
 
-On a development build of dX, [unpack](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#unpacking-one-dependency) the verified package offline after fetching it as `store`.
+With dX v0.31.0 or later, [unpack](https://github.com/dialect-x/dx/blob/v0.31.0/docs/spec/dependencies.md#unpacking-one-dependency) the verified package offline after fetching it as `store`.
 Choose a new directory for the copy and point `WASMTIME_C_API` at the Wasmtime SDK.
 
 ```sh

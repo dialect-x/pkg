@@ -10,7 +10,7 @@ The generator reads the same two WIT contracts as dX.
 
 ## Pin the package
 
-Use a dX command with [`--unpack-tree`](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#unpacking-a-package-with-its-siblings).
+Use dX v0.31.0 or later for [`--unpack-tree`](https://github.com/dialect-x/dx/blob/v0.31.0/docs/spec/dependencies.md#unpacking-a-package-with-its-siblings).
 For dX v0.30.0, use the [checkout example](../../../tools/README.md#run-both-providers).
 The native build requires Bash, wasm-tools 1.264.0, a C11 compiler, SQLite development files for version 3.37 or later and the Wasmtime 48 C API with WASI and component support.
 
@@ -29,7 +29,7 @@ dx fetch --locked --unpack-tree kit source
 
 Keep `dx.lock` with your manifest.
 The second command works offline and needs a new destination.
-To build on another machine, first [transfer the locked snapshots](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#exporting-reviewed-snapshots).
+To build on another machine, first [transfer the locked snapshots](https://github.com/dialect-x/dx/blob/v0.31.0/docs/spec/dependencies.md#exporting-reviewed-snapshots).
 
 ## Build and run offline
 

@@ -159,7 +159,7 @@ The ordinary `dx run` host does not provide the `dx_mapped_file_v1` import.
 Get the [C source](share/dx-mapped-file.c) and [header](share/dx-mapped-file.h) from the same package revision as the dX code.
 The [test host](tools/check-host.c) shows how to link and call the module.
 
-On a development build of dX, [unpack](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#unpacking-one-dependency) the verified package offline after fetching it as `input`.
+With dX v0.31.0 or later, [unpack](https://github.com/dialect-x/dx/blob/v0.31.0/docs/spec/dependencies.md#unpacking-one-dependency) the verified package offline after fetching it as `input`.
 Choose a new directory for the copy and point `WASMTIME_C_API` at the Wasmtime SDK.
 
 ```sh

@@ -876,8 +876,8 @@ Changes to a native library's C signatures, memory ownership or error convention
 ## Call the generator from dX
 
 [Pin the package](../../../README.md#try-a-package) at `incubator/tooling/wit-c` and import `binding` or `clang` through your dependency prefix.
-On a development checkout of dX, the Git pin supplies the generator and the five C runtime files under [`share/`](share).
-If the dependency nickname is `bindings`, [unpack both](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#unpacking-one-dependency) into a new directory after accepting the lock.
+With dX v0.31.0 or later, the Git pin supplies the generator and the five C runtime files under [`share/`](share).
+If the dependency nickname is `bindings`, [unpack both](https://github.com/dialect-x/dx/blob/v0.31.0/docs/spec/dependencies.md#unpacking-one-dependency) into a new directory after accepting the lock.
 
 ```sh
 dx fetch --locked --unpack bindings tool
