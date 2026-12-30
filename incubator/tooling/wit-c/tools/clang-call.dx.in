@@ -42,11 +42,21 @@
 
 (fn execute [(db t/resource--connection) (sql text/T) (query bool/T)] bool/T
   (match (incoming/database--prepare-first db sql)
-    ((Ok (Some stmt))
+    ((Ok [(Some stmt) ""])
       (let valid (if query
         (and (= (incoming/api--step stmt) 100) (= (incoming/api--column-int stmt 0) 1))
         (= (incoming/api--step stmt) 101))
         (do (t/drop--stmt stmt) valid)))
+    (_ false)))
+
+; Run the second statement from the returned tail after dropping the first.
+(fn check-tail [(db t/resource--connection)] bool/T
+  (match (incoming/database--prepare-first db "SELECT '☀'; SELECT 1;")
+    ((Ok [(Some first) rest])
+      (let/* [
+        (first-only (match (incoming/api--sql first) ((Some "SELECT '☀';") true) (_ false)))
+        (_ (t/drop--stmt first))]
+        (and first-only (text/= rest " SELECT 1;") (execute db rest true))))
     (_ false)))
 
 ; Read back the stored bytes through SQL after releasing the incremental handle.
@@ -73,9 +83,9 @@
 
 (fn statement [(db t/resource--connection) (query text/T)] bool/T
   (match (incoming/database--prepare-first db query)
-    ((Ok (Some first))
+    ((Ok [(Some first) ""])
       (let valid (match (incoming/database--prepare-first db "CREATE TABLE t(x TEXT COLLATE NOCASE NOT NULL, y)")
-        ((Ok (Some second))
+        ((Ok [(Some second) ""])
           (let/* [
             (min (i64/literal "-9223372036854775808"))
             (max (i64/literal "9223372036854775807"))
@@ -146,7 +156,9 @@
             (separate (and
               (i64/= (incoming/api--last-insert-rowid first) rowid)
               (i64/= (incoming/api--last-insert-rowid second) (i64/from-i32 0))
-              (match (incoming/database--prepare-first second "  ") ((Ok (None)) true) (_ false))
+              (check-tail second)
+              (match (incoming/database--prepare-first second "  ") ((Ok [(None) ""]) true) (_ false))
+              (match (incoming/database--prepare-first second "-- comment") ((Ok [(None) ""]) true) (_ false))
               (match (incoming/database--prepare-first second "SELECT FROM") ((Err 1) true) (_ false))
               (= (incoming/api--errcode second) 1)
               (> (text/code-unit-length (incoming/api--errmsg second)) 0)

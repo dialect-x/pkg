@@ -86,14 +86,15 @@
     (handle (text/format "%" name))
     (choice (option/value-or (iter/next (get p choices)) ""))
     (result (match position
-      ((Return)
-        (if (> (array/length (get (get p plan) slots)) 0) (raise "An owned handle must be the only C output")
-          (let optional (text/format "option<" required ">")
-            (if (text/= choice required) handle
-              (if (text/= choice optional) (text/format "option<" handle ">")
-                (raise (text/format "Select " required " or " optional " for an owned " raw)))))))
-      (_ :when (text/= choice required) (if borrow (text/format "borrow<" handle ">") handle))
-      (_ (raise (text/format "Select " required (if borrow " for a borrowed " " for an owned ") raw)))))]
+      ((Argument) (if (text/= choice required) (text/format "borrow<" handle ">")
+        (raise (text/format "Select " required " for a borrowed " raw))))
+      ((Return) :when (> (array/length (get (get p plan) slots)) 0)
+        (raise "A resource pointer return cannot be combined with output parameters"))
+      (_
+        (let optional (text/format "option<" required ">")
+          (if (text/= choice required) handle
+            (if (text/= choice optional) (text/format "option<" handle ">")
+              (raise (text/format "Select " required " or " optional " for an owned " raw))))))))]
     (do
       (if (option/is-some (vector/find-index resources (lambda [s] (text/= s name)))) ()
         (vector/push resources name))
@@ -135,13 +136,15 @@
     (match position ((Slot) (raise "Expected an owned C struct double pointer")) (_ (scalar raw parts p)))))
 
 ; Removes one pointer level regardless of the spacing Clang uses between stars.
-(fn output-type [(raw text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
+(fn output-type [(raw text/T) (parts (array/T json/T)) (p Selection) (kind output/Kind)]
+  (result/T text/T text/T)
   (if (text/ends-with raw "*")
     (let base (text/trim (text/slice-code-units raw 0 (- (text/code-unit-length raw) 1)))
-      (if (get (get p plan) owned) (pointer base parts p (variant _ Slot))
-        (if (and (text/contains base "*") (! (text/= base "const char *")))
-          (raise (text/format "Unsupported C output " raw))
-          (scalar base parts p))))
+      (match kind
+        ((Handle) (pointer base parts p (variant _ Slot)))
+        (_ :when (and (text/contains base "*") (! (text/= base "const char *")))
+          (raise (text/format "Unsupported C output " raw)))
+        (_ (scalar base parts p))))
     (raise (text/format "Expected a scalar output pointer, got " raw))))
 
 ; Matches an entire native span before consuming either parameter.
@@ -159,9 +162,9 @@
       (parts (try/result (fragments (array/get args at) "declarationFragments")))
       (raw (try/result (spelling parts)))]
       (match (array/maybe-get (get (get p plan) slots) (vector/length outputs))
-        ((Some slot) :when (= slot at)
-          (match (output/buffer-at (get p plan) at)
-            ((Some b)
+        ((Some {position slot kind kind}) :when (= slot at)
+          (match kind
+            ((Span b)
               (let count (try/result (count-type args at))
                 (if (and (text/= raw (get b data)) (text/= count (get b count)))
                   (do
@@ -169,9 +172,9 @@
                     (vector/push outputs "list<u8>")
                     (parameters args (+ at 2) p inputs outputs))
                   (raise (text/format "Unexpected C output buffer types " raw ", " count)))))
-            ((None)
+            (_
               (do
-                (vector/push outputs (try/result (output-type raw parts p)))
+                (vector/push outputs (try/result (output-type raw parts p kind)))
                 (parameters args (+ at 1) p inputs outputs)))))
         (_
           (let/* [
@@ -307,7 +310,7 @@
 ; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
-; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
+; @param owned Maps C symbols to the position of a required or optional handle slot that transfers ownership even on failure.
 ; @param releases Maps C functions returning allocated strings to their deallocators.
 (export/fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
   (symbols (option/T (map/T text/T text/T)) :optional)

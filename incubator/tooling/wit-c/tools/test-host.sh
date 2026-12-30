@@ -52,7 +52,7 @@ reject_binding foreign-drop 'Unused C drop mapping' --drop snapshot=release \
 reject_binding listed-drop 'Use --drop when generating a C header' --drop snapshot=release --functions demo:buffer/buffer@1.0.0
 reject_binding repeated 'Duplicate WIT function' demo:buffer/buffer@1.0.0 buf size=first size=second
 reject_binding mistyped 'Unknown WIT function' demo:buffer/buffer@1.0.0 buf typo=unknown
-reject_binding owned 'An owned handle must be the only C output' --out duplicate=0 \
+reject_binding owned 'An owned handle output requires --own' --out duplicate=0 \
   demo:buffer/buffer@1.0.0 buf copy=duplicate
 reject_binding static 'Expected a scalar or tuple result' demo:buffer/buffer@1.0.0 buf '[static]snapshot.counts=totals'
 dx run "$root/main.dx" demo:buffer/buffer@1.0.0 buf copy=duplicate '[constructor]snapshot=from_text' \
@@ -114,6 +114,7 @@ interface path {
     try-new: static func(id: s32) -> option<token>;
   }
   make: func(mode: s32) -> result<token, s32>;
+  locate: func(mode: s32) -> result<tuple<string, option<token>, u32>, s32>;
   token-id: func(value: borrow<token>) -> s32;
   drops: func() -> u32;
   render: func(mode: u8) -> label;
@@ -139,12 +140,13 @@ dx deps --wit --target app --write-adapters app >/dev/null
 dx build --target app -o strings.wasm
 wasm-tools component wit strings.wasm --json > strings.json
 dx run "$root/main.dx" --out parts=0,2 --out lookup_name=1 --success lookup_name=1 \
+  --own locate=2 --out locate=1,3 --success locate=7 \
   --own make_token=1 --success make_token=7 --drop token=release_token \
   --free render=a0 --free mirror=a0 --out mirror=1 \
   --buffer 'pad=3,uint8_t *,size_t,4' --out pad=2,5 --success pad=1 \
   --bytes 'matches=const uint8_t *, int, const void *, size_t' demo:strings/path@1.0.0 path \
   '[constructor]token=create_token' '[static]token.try-new=create_token' \
-  make=make_token token-id=token_id drops=drop_count \
+  locate=locate make=make_token token-id=token_id drops=drop_count \
   render=render mirror=mirror releases=releases \
   name=out optional-name=optional_name parts=parts lookup=lookup_name matches=matches pad=pad < strings.json > path.h
 build_host "$root/tools/string-call.c" "$root/share/wit-command.c" -o example
@@ -154,6 +156,7 @@ check_error() {
   grep -Fq "$2" "$1.err"
 }
 check_error missing-handle 'Missing WIT resource'
+check_error invalid-sibling 'Expected a non-null C string'
 check_error null-return 'Missing WIT resource'
 check_error allocated-null 'Expected a non-null C string'
 check_error allocated-invalid 'Expected UTF-8 from C string'
@@ -190,6 +193,7 @@ C
   grep -Fq "Wrong signature for $name" wrong.log || { cat wrong.log >&2; exit 1; }
 }
 reject_type release_token 'int mismatch(struct path_token **);'
+reject_type locate 'int mismatch(int, const char **, uint32_t *, struct path_token **);'
 reject_type make_token 'int mismatch(int, struct path_token *);'
 reject_type create_token 'const struct path_token *mismatch(int);'
 reject_type render 'const char *mismatch(uint8_t);'
