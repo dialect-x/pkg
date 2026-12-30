@@ -236,6 +236,35 @@
     (reads "{a: [], \"b\":{}, 'c':1}" "{\"a\":[],\"b\":{},\"c\":1}")
     (rejects "{a:[]}") (rejects "{a:{b: 1}}")))
 
+(test "flow mappings read omitted values as null and preserve the key spelling"
+  (and
+    (reads "{ttl:, retry: , \"limit\":, 'mode': , port: 80, active:}"
+      "{\"ttl\":null,\"retry\":null,\"limit\":null,\"mode\":null,\"port\":80,\"active\":null}")
+    (reads "{host, 'a: b', \"\", 1, true, key:1, https://test, 09:45,}"
+      "{\"host\":null,\"a: b\":null,\"\":null,\"1\":null,\"true\":null,\"key:1\":null,\"https://test\":null,\"09:45\":null}")
+    (reads "env: {dev: # later\r\n  , beta # no colon\r\n  , prod:\r\n  }"
+      "{\"env\":{\"dev\":null,\"beta\":null,\"prod\":null}}")
+    (reads "{multi\n  line, \"one\n  more\", name: value}" "{\"multi line\":null,\"one more\":null,\"name\":\"value\"}")))
+
+(test "an omitted value in a flow sequence still requires a pair separator"
+  (and
+    (reads "[a, a:, a: , 'a':, 09:45, {a}, a:]"
+      "[\"a\",{\"a\":null},{\"a\":null},{\"a\":null},\"09:45\",{\"a\":null},{\"a\":null}]")
+    (reads "[a: # wait\n  , b: # continue\n  1, c:\n]" "[{\"a\":null},{\"b\":1},{\"c\":null}]")
+    (reads "[{a: [b:]}, {b: }, empty: ]" "[{\"a\":[{\"b\":null}]},{\"b\":null},{\"empty\":null}]")))
+
+(test "duplicates with omitted flow values point to the start of the second key"
+  (and
+    (match (config/read "{'key', \"\\u006Bey\":}")
+      ((Err {line 1 column 9 kind (DuplicateKey "key")}) true)
+      (_ false))
+    (match (config/read "{a b: 7,\r\n  a\r\n  b}")
+      ((Err {line 2 column 3 kind (DuplicateKey "a b")}) true)
+      (_ false))
+    (match (config/read "{🙂:, '🙂'}")
+      ((Err {line 1 column 7 kind (DuplicateKey "🙂")}) true)
+      (_ false))))
+
 (test "a pair in a flow sequence makes a separate mapping with a text key"
   (and
     (reads "[name: api, port: 8080, name: worker, true: false, 1: null]"
@@ -252,9 +281,9 @@
       ((Err {line 2 column 1 kind (Indentation)}) true)
       (_ false))))
 
-(test "a flow pair needs one simple key on one line and an explicit value"
+(test "a flow pair needs one simple key on one line"
   (and
-    (rejects "[a: ]") (rejects "[a:, b]") (rejects "[a: b: c]") (rejects "[a:[]]")
+    (rejects "[a: }") (rejects "[a:,, b]") (rejects "[a: b: c]") (rejects "[a:[]]")
     (rejects "[plain\n key: 2]") (rejects "['two\n lines': 1]")
     (rejects "[\"key\"\n: 1]") (rejects "[[a]: value]") (rejects "[{a: 0}: 1]")))
 
@@ -280,13 +309,18 @@
       (result/is-ok (config/read (text/format long ": yes")))
       (result/is-ok (config/read (text/format "[" long "x]")))
       (rejects (text/format "[" long "x: 1]"))
+      (rejects (text/format "{" long "x:}"))
+      (rejects (text/format "[" long "x:]"))
+      (result/is-ok (config/read (text/format "{" quoted ":}")))
       (rejects (text/format "[" quoted " : 1]"))
       (rejects (text/format "{" quoted " : 1}"))
       (rejects (text/format long " : value")))))
 
-(test "flow collections reject misplaced separators and missing values"
+(test "flow collections reject misplaced separators and missing keys"
   (and
-    (rejects "[1,,2]") (rejects "[,]") (rejects "{a: }")
+    (rejects "[1,,2]") (rejects "[,]") (rejects "{a:, ,b}")
+    (rejects "{: value}") (rejects "{,}") (rejects "{a:]") (rejects "{a:,,}")
+    (rejects "[a:}") (rejects "[a: , ,]") (rejects "{'a' \"b\"}")
     (rejects "{a: 1 b: 2}") (rejects "{a: [1}") (rejects "[x] y")))
 
 (test "all tokens continuing a flow value need indentation past its block"
@@ -412,7 +446,9 @@
     (rejects "['a'\n b]")
     (rejects "[a,\n ,b]")
     (rejects "{a: 1\n b: 2}")
-    (rejects "{a:\n }")
+    (rejects "map: {a:\n}")
+    (rejects "{a: # missing\n")
+    (rejects "{a # first\n b}")
     (rejects "{a\n : b}")
     (rejects "[a,\n b}")))
 

@@ -334,8 +334,11 @@
                 (u16-array/copy buffer size (ref/cast u16-array/T s) at n)
                 (quoted p quote minimum stop need buffer)))))))))
 
+(fn flow-end [(c i32/T)] bool/T
+  (match c ((:or 44 93 125) true) (_ false)))
+
 (fn delimiter [(c i32/T)] bool/T
-  (match c ((:or 44 91 93 123 125) true) (_ false)))
+  (or (= c 91) (= c 123) (flow-end c)))
 
 (fn plain-break [(s text/T) (i i32/T) (flow bool/T)] bool/T
   (or (separated s i) (and flow (delimiter (unit s i)))))
@@ -444,19 +447,22 @@
           ((Ok size) (<= size 1024))
           (_ false))))))
 
-(fn key-end [(p Reader) (at i32/T) (token Token) (flow bool/T)] bool/T
-  (and (= (peek p) 58)
-    (or (and flow (get token quoted)) (separated (get p s) (+ (get p at) 1)))
+(fn key-end [(p Reader) (line i32/T) (at i32/T) (token Token) (flow bool/T)] bool/T
+  (and (= (get p line) line) (= (peek p) 58)
+    (let next (+ (get p at) 1)
+      (or (separated (get p s) next)
+        (and flow (or (get token quoted) (flow-end (unit (get p s) next))))))
     (key-fits (get p s) at (get p at))))
 
-(fn key [(p Reader) (seen (set/T text/T)) (at i32/T) (token Token) (flow bool/T)]
+(fn unique-key [(seen (set/T text/T)) (line i32/T) (at i32/T) (name text/T)] (result/T text/T Error)
+  (if (set/insert seen name) (variant _ Ok name)
+    (raise (new Error line (+ at 1) (variant _ DuplicateKey name)))))
+
+(fn key [(p Reader) (seen (set/T text/T)) (line i32/T) (at i32/T) (token Token) (flow bool/T)]
   (result/T text/T Error)
-  (let name (get token value)
-    (if (! (key-end p at token flow))
-      (raise (error p (get p at) (variant _ Syntax)))
-      (if (! (set/insert seen name))
-        (raise (error p at (variant _ DuplicateKey name)))
-        (do (advance p) (variant _ Ok name))))))
+  (if (! (key-end p line at token flow))
+    (raise (error p (get p at) (variant _ Syntax)))
+    (do (advance p) (unique-key seen line at (get token value)))))
 
 ; A continuation belongs to the outer block even inside nested flow collections.
 ; Keep the previous location if the input ends before the next token.
@@ -483,7 +489,7 @@
   (let/* [
     (child (try/result (enter p at depth)))
     (_ (advance p))
-    (value (try/result (inline p child minimum)))]
+    (value (try/result (flow-value p child minimum 93)))]
     (variant _ Ok (variant _ Object (array/literal _ (new json/Member name value))))))
 
 (fn flow-array [(p Reader) (depth i32/T) (minimum i32/T) (items (vector/T json/T))]
@@ -493,13 +499,13 @@
     ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-array p depth minimum items)))
     ((:as _ c)
       (let value (if (or (= c 91) (= c 123))
-        (try/result (inline p depth minimum))
+        (try/result (collection p depth minimum))
         ; Only a sequence item can be a single mapping without braces.
         (let/* [
           (line (get p line))
           (at (get p at))
           (token (try/result (word p true minimum)))]
-          (if (and (= (get p line) line) (key-end p at token true))
+          (if (key-end p line at token true)
             (try/result (flow-pair p depth minimum at (get token value)))
             (scalar token))))
         (do
@@ -515,24 +521,33 @@
     ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-map p depth minimum items seen)))
     (_
       (let/* [
+        (line (get p line))
         (at (get p at))
-        (token (try/result (word p true)))
-        (name (try/result (key p seen at token true)))
-        (value (try/result (inline p depth minimum)))]
+        (token (try/result (word p true minimum)))
+        (colon (= (peek p) 58))
+        (name (try/result
+          (if colon (key p seen line at token true) (unique-key seen line at (get token value)))))
+        (value (if colon (try/result (flow-value p depth minimum 125)) (variant _ Null)))]
         (do
           (vector/push items (new json/Member name value))
           (try/result (separator p minimum 125))
           (flow-map p depth minimum items seen))))))
 
-(fn inline [(p Reader) (depth i32/T) (minimum i32/T)] (result/T json/T Error)
+(fn collection [(p Reader) (depth i32/T) (minimum i32/T)] (result/T json/T Error)
+  (let/* [
+    (child (try/result (enter p (get p at) depth)))
+    (sequence (= (peek p) 91))]
+    (do
+      (advance p)
+      (if sequence (flow-array p child minimum ((vector/create json/T)))
+        (flow-map p child minimum ((vector/create json/Member)) ((set/create text/T)))))))
+
+; Leave the separator for the enclosing collection when a colon has no value.
+(fn flow-value [(p Reader) (depth i32/T) (minimum i32/T) (close i32/T)] (result/T json/T Error)
   (match (peek p)
-    (91
-      (let child (try/result (enter p (get p at) depth))
-        (do (advance p) (flow-array p child minimum ((vector/create json/T))))))
-    (123
-      (let child (try/result (enter p (get p at) depth))
-        (do (advance p) (flow-map p child minimum ((vector/create json/Member)) ((set/create text/T))))))
-    ((:or -1 35) (do (try/result (flow-break p minimum)) (inline p depth minimum)))
+    ((:or 91 123) (collection p depth minimum))
+    ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-value p depth minimum close)))
+    ((:as _ c) :when (or (= c 44) (= c close)) (variant _ Ok (variant _ Null)))
     (_ (variant _ Ok (scalar (try/result (word p true minimum)))))))
 
 (fn line-value [(p Reader) (depth i32/T) (margin i32/T)] (result/T json/T Error)
@@ -542,7 +557,7 @@
       (minimum (if (= depth 0) 0 (+ margin 1)))
       (value (try/result
         (if (or (= (peek p) 91) (= (peek p) 123))
-          (inline p depth minimum)
+          (collection p depth minimum)
           (variant _ Ok (scalar (try/result (word p false minimum)))))))]
       (do (try/result (finish p)) (variant _ Ok value))))))
 
@@ -573,7 +588,7 @@
   (seen (set/T text/T)) (token Token)]
   (result/T json/T Error)
   (let/* [
-    (name (try/result (key p seen margin token false)))
+    (name (try/result (key p seen (get p line) margin token false)))
     (value (try/result (if (end p) (below p depth margin true) (line-value p depth margin))))]
     (do
       (vector/push items (new json/Member name value))
