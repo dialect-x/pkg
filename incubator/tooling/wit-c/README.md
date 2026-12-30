@@ -165,7 +165,8 @@ Omit [scalar outputs](#return-scalar-output-parameters) and [output buffers](#re
 | `const char **` marked with `--out` | `string` or `option<string>` | Receives a [borrowed string](#return-borrowed-strings) through a writable slot. |
 | `const uint8_t *` followed by `size_t` or an [explicit byte range](#borrow-a-byte-range) | `list<u8>` | Borrows a read-only byte range for the call. |
 | Writable pointer and byte count marked with `--buffer` | Omit | Accepts a `u32` length and returns that many bytes on success. |
-| `prefix_name *` or an explicitly mapped struct pointer | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
+| `prefix_name *` argument or a mapped struct pointer | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
+| `prefix_name *` return or a mapped struct pointer | `own<name>` or `option<own<name>>` | Transfers a [new handle](#return-a-handle-directly) directly. |
 | `prefix_name **` or a mapped struct double pointer marked with `--own` | `own<name>` | Returns a [new handle](#return-a-native-handle) through a writable slot. |
 
 For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
@@ -442,7 +443,47 @@ The [provider](tools/clang-call.c) keeps a typed callback for `prepare-first` be
 A failure preserves SQLite's result code.
 Drop the [statements](https://www.sqlite.org/c3ref/finalize.html) before [closing](https://www.sqlite.org/c3ref/close.html) their connection.
 The guest writes binary data, checks that an out-of-range write fails and reads the stored bytes back through SQL.
-The host counts four statement finalizations, one blob close and three connection closes including a failed open.
+The host checks both string builder results and counts four statement finalizations, one blob close and three connection closes including a failed open.
+
+### Return a handle directly
+
+Select `own<name>` when a C function returns a pointer that the caller must release.
+Choose `option<own<name>>` if a null pointer means absence.
+The WIT result is `name` or `option<name>`.
+In either case a non-null result transfers one handle to the guest.
+A missing required handle traps.
+
+For example, [`sqlite3_str_new`](https://sqlite.org/c3ref/str_new.html) borrows a connection and returns a string builder.
+Reuse the Clang graph in `api.json` to open a connection and create builders from it.
+
+```sh
+api=demo:sqlite/builders@1.0.0
+options=(--struct sqlite3_connection=sqlite3 --own sqlite3_open=1 --success sqlite3_open=0)
+dx run "$root/main.dx" "${options[@]}" --from-clang "$api" sqlite3 \
+  'open=string,own<connection>' 'str-new=own<str>,borrow<connection>' \
+  'str-appendall=borrow<str>,string' 'str-length=borrow<str>' > builders.wit < api.json
+wasm-tools component wit builders.wit --json |
+  dx run "$root/main.dx" "${options[@]}" --direct "$api" sqlite3 > builders.h
+```
+
+Include `sqlite3.h` before `builders.h` and define both destructors.
+[Finishing the builder](https://sqlite.org/c3ref/str_finish.html) releases the handle and yields a buffer for SQLite to free.
+
+```c
+static void sqlite3_drop_connection(sqlite3 *db) {
+  sqlite3_close_v2(db);
+}
+
+static void sqlite3_drop_str(sqlite3_str *builder) {
+  sqlite3_free(sqlite3_str_finish(builder));
+}
+```
+
+The [guest](tools/clang-call.dx.in) and [provider](tools/clang-call.c) check two independent builders on one connection.
+The C compiler checks the pointer type.
+Read the library contract before transferring ownership.
+Returning a borrowed pointer as an owned handle would let the guest destroy another owner's object.
+Use a typed callback when a child must keep its parent alive, a null pointer carries an error or the operation also writes outputs.
 
 ### Return a native handle
 
@@ -530,7 +571,8 @@ Use `compileoption-used` to check one name directly.
 
 Direct mode accepts Boolean, integer, floating-point, character, string and optional string parameters and at most one such return value.
 Inputs can also be byte lists or borrowed resources.
-Use `--buffer` for a [bounded byte result](#return-a-byte-buffer) or `--own` for [a new handle](#return-a-native-handle).
+A resource or optional resource result takes ownership of a [returned pointer](#return-a-handle-directly).
+Use `--own` for a [handle written through a double pointer](#return-a-native-handle) and `--buffer` for a [bounded byte result](#return-a-byte-buffer).
 Use `--out` for additional [scalar values](#return-scalar-output-parameters) or [borrowed strings](#return-borrowed-strings).
 Use [`--success`](#check-a-c-status-before-reading-outputs) to map a signed status and its outputs to a WIT result.
 Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
@@ -539,7 +581,8 @@ Each resource must be local to the interface and appear as a borrow or an owned 
 Define its destructor after the generated header.
 The generator emits the resource's struct declaration and leaves scalar aliases to the library header.
 
-For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function or method that should call C directly.
+For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function, constructor, static function or method that should call C directly.
+Use the exact linker name, such as `'[constructor]row=new_row'` or `'[static]row.find=find_row'`.
 For example, `'[method]stmt.readonly=sqlite3_stmt_readonly'` borrows the receiver as the first C argument.
 The remaining operations use the usual typed callbacks.
 The [host builder](../../../tools/build-host.sh) uses this command for SQLite.

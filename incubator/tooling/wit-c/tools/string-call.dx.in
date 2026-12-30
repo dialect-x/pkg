@@ -20,6 +20,24 @@
         (do (t/drop--token live) (and valid (= (host/path--drops) 2)))))
     (_ false)))
 
+; Reuses a pointer only after the previous owner has dropped it.
+(fn factories [] bool/T
+  (let/* [
+    (first (host/path--token--constructor 101))
+    (absent (match (host/path--token--try-new 0)
+      ((Some value) (do (t/drop--token value) false))
+      ((None) true)))
+    (unchanged (= (host/path--drops) 2))]
+    (match (host/path--token--try-new 202)
+      ((Some second)
+        (let/* [
+          (ids (and (= (host/path--token-id first) 101) (= (host/path--token-id second) 202)))
+          (_ (t/drop--token first))
+          (survivor (and (= (host/path--drops) 3) (= (host/path--token-id second) 202)))
+          (_ (t/drop--token second))]
+          (and absent unchanged ids survivor (= (host/path--drops) 4))))
+      ((None) (do (t/drop--token first) false)))))
+
 ; Checks allocated strings before and after the native buffer is reused.
 (fn strings [] bool/T
   (let saved (host/path--render 0)
@@ -39,6 +57,7 @@
     ((:array _ "success")
       (if (and
         (handles)
+        (factories)
         (strings)
         (text/= (host/path--name "root/notes/🍋.txt") "🍋.txt")
         (text/= (host/path--name "dir/") "")
@@ -75,6 +94,7 @@
         (variant _ Ok ()) (raise ())))
     ((:array _ "allocated-null") (do (host/path--mirror 2) (raise ())))
     ((:array _ "allocated-invalid") (do (host/path--render 3) (raise ())))
+    ((:array _ "null-return") (do (host/path--token--constructor 0) (raise ())))
     ((:array _ "missing-handle") (do (host/path--make 4) (raise ())))
     ((:array _ "no-output") (do (host/path--lookup "unwritten") (raise ())))
     ((:array _ "nul") (do (host/path--name "stop\u0000here") (raise ())))

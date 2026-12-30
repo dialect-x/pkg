@@ -11,22 +11,24 @@
       ((Ok value) value)
       (_ (trap)))))
 
+(fn type-fragment [(t text/T)] text/T
+  (let tag (match t
+    ((:or "NativeDB *" "struct NativeDB *" "ReadOnly *" "Handle *") "c:@S@NativeDB")
+    ("api_row_id *" "c:@S@api_row_id")
+    ("api_type *" "c:@S@api_type")
+    ((:or "api_row *" "struct api_row *" "api_row **" "struct api_row * *" "const api_row **" "api_row ***") "c:@S@api_row")
+    ("api_value *" "c:math.h@T@api_value")
+    (_ ""))
+    (text/format "{'kind':'typeIdentifier','spelling':'" t "','preciseIdentifier':'" tag "'}")))
+
 (fn function [(name text/T) (output text/T) (params (array/T text/T))] text/T
   (let/* [
     (items (array/map params (lambda [t]
-      (let tag (match t
-        ((:or "NativeDB *" "struct NativeDB *" "ReadOnly *" "Handle *") "c:@S@NativeDB")
-        ("api_row_id *" "c:@S@api_row_id")
-        ("api_type *" "c:@S@api_type")
-        ((:or "api_row *" "struct api_row *" "api_row **" "struct api_row * *" "const api_row **" "api_row ***") "c:@S@api_row")
-        ("api_value *" "c:math.h@T@api_value")
-        (_ ""))
-        (text/format "{'declarationFragments':[{'kind':'typeIdentifier','spelling':'" t " ',"
-          "'preciseIdentifier':'" tag "'},{'kind':'internalParam','spelling':'p'}]}")))))
+      (text/format "{'declarationFragments':[" (type-fragment t) ",{'kind':'internalParam','spelling':'p'}]}"))))
     (names (array/map params (lambda [_] ",{'kind':'internalParam','spelling':'p'}")))]
     (text/format "{'kind':{'identifier':'c.func'},'names':{'title':'api_" name "'},"
       "'declarationFragments':[{'kind':'identifier','spelling':'api_" name "'}" (text/join names "") "],"
-      "'functionSignature':{'returns':[{'kind':'typeIdentifier','spelling':'" output "'}]"
+      "'functionSignature':{'returns':[" (type-fragment output) "]"
       (if (= (array/length params) 0) "" (text/format ",'parameters':[" (text/join items ",") "]")) "}}")))
 
 (fn generate [(symbols text/T) (selected (array/T text/T))] (result/T text/T text/T)
@@ -317,6 +319,25 @@
         "  %copy: func(a0: borrow<%type>, a1: borrow<%row-id>, a2: borrow<%row-id>);\n}\n")))
       (_ false))))
 
+(test "Clang takes ownership of direct pointer returns only with a matching selection"
+  (let/* [
+    (clone (function "clone" "struct api_row *" (array/literal text/T "api_row *")))
+    (maybe (function "maybe" "api_row *" (array/literal text/T "double")))
+    (names (array/literal text/T "clone=own<row>,borrow<row>" "maybe=option<own<row>>"))]
+    (and
+      (match (generate (text/format clone "," maybe) names)
+        ((Ok s) (text/= s (text/format "package %demo:%math@1.0.0;\n\ninterface %world {\n"
+          "  resource %row;\n"
+          "  %clone: func(a0: borrow<%row>) -> %row;\n"
+          "  %maybe: func(a0: f64) -> option<%row>;\n}\n")))
+        (_ false))
+      (array/all (array/literal text/T "maybe" "maybe=borrow<row>" "maybe=own<other>" "maybe=option<borrow<row>>")
+        (lambda [selection] (rejected maybe selection "Select own<row> or option<own<row>>")))
+      (array/all (array/literal text/T "api_value *" "api_row **" "const api_row *" "void *")
+        (lambda [t] (rejected (function "make" t (array/literal text/T)) "make=own<row>" "Unsupported C type")))
+      (rejected clone "clone=own<row>,own<row>" "Select borrow<row>")
+      (rejected clone "clone=own<row>,option<own<row>>" "Select borrow<row>"))))
+
 (test "Clang distinguishes a borrowed input from a checked handle output of the same type"
   (let/* [
     (owned ((map/create text/T i32/T)))
@@ -344,7 +365,7 @@
       (array/all (array/literal text/T "api_row *" "const api_row **" "api_row ***" "const char **" "double *")
         (lambda [raw] (result/is-err (run raw 3 selection)))))))
 
-(test "Clang requires an explicit borrow of the matching type and rejects owned or indirect pointers"
+(test "Clang requires a matching borrow for input pointers and rejects indirect inputs"
   (let f (function "count" "int" (array/literal text/T "api_row *"))
     (and
       (rejected f "count" "Select borrow<row>")
@@ -354,7 +375,6 @@
         "count=borrow<value>" "Unsupported C type")
       (rejected (function "row" "int" (array/literal text/T "struct api_row *"))
         "row=borrow<row>" "share the name")
-      (rejected (function "make" "api_row *" (array/literal text/T)) "make=borrow<row>" "Unsupported C type")
       (array/all (array/literal text/T "api_row * *" "api_row **" "other_row *" "const api_row *" "api_2 *")
         (lambda [t] (rejected (function "count" "int" (array/literal text/T t))
           "count=borrow<row>" "Unsupported C type"))))))

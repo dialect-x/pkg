@@ -43,6 +43,8 @@ generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libvers
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
   'bind-parameter-index=borrow<stmt>,string' 'sql=option<string>,borrow<stmt>' \
   'expanded-sql=option<string>,borrow<stmt>' \
+  'str-new=own<str>,borrow<connection>' 'str-appendall=borrow<str>,string' \
+  'str-length=borrow<str>' 'str-reset=borrow<str>' 'str-errcode=borrow<str>' \
   'open=string,own<connection>' 'blob-open=borrow<connection>,string,string,string,own<blob>' \
   'blob-bytes=borrow<blob>' 'blob-write=borrow<blob>,list<u8>' 'blob-read=borrow<blob>' \
   'bind-int=borrow<stmt>' 'bind-int64=borrow<stmt>' 'bind-zeroblob64=borrow<stmt>' \
@@ -172,6 +174,10 @@ reject bad-free 'Invalid C deallocator' --free 'sqlite3_expanded_sql=free()' \
   --from-clang "$id" sqlite3 'expanded-sql=string,borrow<stmt>' < sqlite.json
 reject twice-free 'Duplicate C free mapping' --free sqlite3_expanded_sql=free --free sqlite3_expanded_sql=free \
   --direct "$id" sqlite3 < api.json
+reject returned-borrow 'Select own<str> or option<own<str>>' --struct sqlite3_connection=sqlite3 \
+  --from-clang "$id" sqlite3 'str-new=borrow<str>,borrow<connection>' < sqlite.json
+reject returned-extra 'An owned handle must be the only C output' --out sqlite3_str_new=0 \
+  --from-clang "$id" sqlite3 'str-new=own<str>' < sqlite.json
 reject unmarked 'Select borrow<stmt>' --from-clang "$id" sqlite3 column-count < sqlite.json
 reject other 'Select borrow<stmt>' --from-clang "$id" sqlite3 'column-count=borrow<blob>' < sqlite.json
 reject open 'sqlite3_open: Unsupported C type sqlite3 \* *\*$' --struct sqlite3_connection=sqlite3 \

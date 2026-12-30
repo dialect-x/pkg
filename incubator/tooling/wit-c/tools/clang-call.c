@@ -1,9 +1,17 @@
 #include <sqlite3.h>
+#include <string.h>
 #include "api.h"
 #include "database.h"
 #include "wit-command.h"
 
-static int finalized, closed, blobs;
+static int finalized, closed, blobs, strings;
+
+// Checks the text of each string as the guest releases it.
+static void sqlite3_drop_str(sqlite3_str *builder) {
+  char *text = sqlite3_str_finish(builder);
+  if (text && strcmp(text, strings ? "xyz" : "abc") == 0) ++strings;
+  sqlite3_free(text);
+}
 
 // Requires guests to release each statement before closing its database.
 static void sqlite3_drop_connection(sqlite3 *db) {
@@ -37,5 +45,5 @@ static bool db_prepare_first(wit_call *c, db_connection *db, wit_string input,
 int main(int argc, char **argv) {
   const wit_provider providers[] = {{&sqlite3_interface, NULL}, {&db_interface, NULL}};
   int rc = wit_command(argc, argv, providers, 2);
-  return finalized == 4 && closed == 3 && blobs == 1 ? rc : 1;
+  return finalized == 4 && closed == 3 && blobs == 1 && strings == 2 ? rc : 1;
 }
