@@ -1,0 +1,157 @@
+; @module
+; Defines the WIT types used by `dx:layout/allocator@0.1.0`.
+
+(import allocator/wasm :as wit-implementation)
+
+(import std/array)
+
+; Shares the record declared in `wasm.dx`.
+(export/type record--slot wit-implementation/model--slot)
+
+; Shares the record declared in `wasm.dx`.
+(export/type record--track wit-implementation/model--track)
+
+; Shares the variant declared in `wasm.dx`.
+(export/type variant--basis wit-implementation/model--basis)
+
+; Provides canonical memory for indirect parameters and results.
+(export/memory abi-memory 1)
+
+(global (mut area-cursor) i32/T 8)
+
+; Reserves an aligned area for canonical parameters or results.
+(export/fn acquire-area [(size i32/T)] i32/T
+  (let/* [
+    (offset (global/get area-cursor))
+    (_ (if (and (> size 0) (= (i32/& size 7) 0) (<= size (- 2147483647 offset))) () (trap)))
+    (end (+ offset size))
+    (pages (+ 1 (i32/>>> (- end 1) 16)))
+    (grow (- pages (memory/size abi-memory)))]
+    (do
+      (if (and (> grow 0) (= (memory/grow abi-memory grow) -1)) (trap) ())
+      (global/set area-cursor end)
+      offset)))
+
+; Releases the most recent canonical area.
+(export/fn release-area [(offset i32/T) (size i32/T)] unit/T
+  (if (and (>= offset 8) (> size 0) (= size (- (global/get area-cursor) offset)))
+    (global/set area-cursor offset)
+    (trap)))
+
+(global (mut import-depth) i32/T 0)
+
+; Marks a lowered import that can allocate a variable-length result.
+(export/fn begin-import [] unit/T
+  (global/set import-depth (+ (global/get import-depth) 1)))
+
+; Leaves the current lowered import.
+(export/fn end-import [] unit/T
+  (let depth (global/get import-depth)
+    (if (> depth 0) (global/set import-depth (- depth 1)) (trap))))
+
+; Tests whether canonical realloc serves an imported result.
+(export/fn import-active [] bool/T (> (global/get import-depth) 0))
+
+; Saves the current canonical allocation position.
+(export/fn area-mark [] i32/T (global/get area-cursor))
+
+; Releases all canonical areas allocated since the saved position.
+(export/fn restore-areas [(mark i32/T)] unit/T
+  (if (and (>= mark 8) (<= mark (global/get area-cursor)) (= (i32/& mark 7) 0))
+    (global/set area-cursor mark)
+    (trap)))
+
+; Holds a canonical payload address and its byte or element count.
+(export/struct PayloadSlice [(start i32/T) (size i32/T)])
+
+(fn store-descriptor [(descriptor i32/T) (value PayloadSlice)] unit/T
+  (do
+    (memory/store-i32 abi-memory descriptor (get value start))
+    (memory/store-i32 abi-memory :offset 4 descriptor (get value size))))
+
+(fn list-size [(count i32/T) (stride i32/T)] i32/T
+  (if (and (>= count 0) (<= count (i32// 268435455 stride))) (* count stride) (trap)))
+
+(fn check-list-range [(start i32/T) (count i32/T) (stride i32/T) (alignment i32/T)] unit/T
+  (let/* [
+    (bytes (list-size count stride))
+    (limit (i64/* (i64/from-i32 (memory/size abi-memory)) (i64/literal "65536")))
+    (end (i64/+ (i64/from-i32 start) (i64/from-i32 bytes)))]
+    (if (and (>= start 0) (= (i32/& start (- alignment 1)) 0) (i64/<= end limit)) () (trap))))
+
+; Copies a canonical list into an owned dX array.
+(export/fn read-list--record--slot [(start i32/T) (count i32/T)] (array/T record--slot)
+  (do
+    (check-list-range start count 8 4)
+    (array/init count (lambda [index]
+      (let address (+ start (* index 8))
+        (new record--slot (memory/load-i32 abi-memory :offset 0 address) (memory/load-i32 abi-memory :offset 4 address)))))))
+
+(fn copy-list--record--slot [(start i32/T) (items (array/T record--slot)) (index i32/T)] unit/T
+  (if (= index (array/length items)) ()
+    (let/* [
+      (item (array/get items index))
+      (address (+ start (* index 8)))]
+      (do
+        (memory/store-i32 abi-memory :offset 0 address (get item at))
+        (memory/store-i32 abi-memory :offset 4 address (get item size))
+        (copy-list--record--slot start items (+ index 1))))))
+
+; Copies a dX array and its nested payloads into canonical memory.
+(export/fn lower-list--record--slot [(items (array/T record--slot))] PayloadSlice
+  (let/* [
+    (count (array/length items))
+    (bytes (list-size count 8))
+    (start (if (= bytes 0) 0 (acquire-area (i32/& (+ bytes 7) -8))))]
+    (do
+      (copy-list--record--slot start items 0)
+      (new PayloadSlice start count))))
+
+; Stores the canonical descriptor and contents of a list.
+(export/fn write-list--record--slot [(descriptor i32/T) (items (array/T record--slot))] unit/T
+  (store-descriptor descriptor (lower-list--record--slot items)))
+
+; Copies a canonical list into an owned dX array.
+(export/fn read-list--record--track [(start i32/T) (count i32/T)] (array/T record--track)
+  (do
+    (check-list-range start count 16 4)
+    (array/init count (lambda [index]
+      (let address (+ start (* index 16))
+        (new record--track (match (memory/load-byte abi-memory :offset 0 address) (0 (variant variant--basis Pixels (memory/load-i32 abi-memory :offset 4 address))) (1 (variant variant--basis Share (memory/load-i32 abi-memory :offset 4 address))) (2 (variant variant--basis Percent (memory/load-i32 abi-memory :offset 4 address))) (_ (trap))) (memory/load-i32 abi-memory :offset 8 address) (memory/load-i32 abi-memory :offset 12 address)))))))
+
+(fn copy-list--record--track [(start i32/T) (items (array/T record--track)) (index i32/T)] unit/T
+  (if (= index (array/length items)) ()
+    (let/* [
+      (item (array/get items index))
+      (address (+ start (* index 16)))]
+      (do
+        (match (get item basis)
+          ((Pixels case-value)
+            (do
+              (memory/store-byte abi-memory :offset 0 address 0)
+              (memory/store-i32 abi-memory :offset 4 address case-value)))
+          ((Share case-value)
+            (do
+              (memory/store-byte abi-memory :offset 0 address 1)
+              (memory/store-i32 abi-memory :offset 4 address case-value)))
+          ((Percent case-value)
+            (do
+              (memory/store-byte abi-memory :offset 0 address 2)
+              (memory/store-i32 abi-memory :offset 4 address case-value))))
+        (memory/store-i32 abi-memory :offset 8 address (get item min))
+        (memory/store-i32 abi-memory :offset 12 address (get item max))
+        (copy-list--record--track start items (+ index 1))))))
+
+; Copies a dX array and its nested payloads into canonical memory.
+(export/fn lower-list--record--track [(items (array/T record--track))] PayloadSlice
+  (let/* [
+    (count (array/length items))
+    (bytes (list-size count 16))
+    (start (if (= bytes 0) 0 (acquire-area (i32/& (+ bytes 7) -8))))]
+    (do
+      (copy-list--record--track start items 0)
+      (new PayloadSlice start count))))
+
+; Stores the canonical descriptor and contents of a list.
+(export/fn write-list--record--track [(descriptor i32/T) (items (array/T record--track))] unit/T
+  (store-descriptor descriptor (lower-list--record--track items)))

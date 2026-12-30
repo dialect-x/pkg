@@ -1,0 +1,50 @@
+(import incoming)
+(import std/array)
+(import ui/layout :as l)
+(import wit-type :as w)
+
+(fn request [(track l/Track)] w/record--track
+  (let basis (match (get track basis)
+    ((Pixels n) (variant w/variant--basis case-pixels n))
+    ((Share n) (variant w/variant--basis case-share n))
+    ((Percent n) (variant w/variant--basis case-percent n)))
+    (new w/record--track basis (get track min) (get track max))))
+
+(fn agrees [(local (array/T l/Slot)) (remote (array/T w/record--slot)) (i i32/T)] bool/T
+  (if (= i (array/length local)) true
+    (let/* [
+      (a (array/get local i))
+      (b (array/get remote i))]
+      (and (= (get a at) (get b at)) (= (get a size) (get b size)) (agrees local remote (+ i 1))))))
+
+(fn compare [(tracks (array/T l/Track)) (extent i32/T) (gap i32/T)] bool/T
+  (let/* [
+    (local (l/arrange tracks extent gap))
+    (remote (incoming/axis--arrange (array/map tracks request) extent gap))]
+    (and (= (array/length remote) (array/length local)) (agrees local remote 0))))
+
+(fn track [(key i32/T)] l/Track
+  (let/* [
+    (low (i32/% key 13))
+    (high (+ low (i32/% (* key 37) 119)))
+    (item (match (i32/% key 3)
+      (0 (l/pixels (i32/% key 64)))
+      (1 (l/share (+ 1 (i32/% key 41))))
+      (_ (l/percent (i32/% key 1001)))))]
+    (l/limit item low high)))
+
+(fn cases [(i i32/T)] bool/T
+  (if (= i 1024) true
+    (let tracks (array/init (i32/% i 17) (lambda [n] (track (+ (* i 113) (* n 53)))))
+      (and (compare tracks (i32/% (* 97 i) 487) (i32/% i 7)) (cases (+ i 1))))))
+
+; Compares each returned slot with the source library, including the largest axis.
+(export/fn root--verify [] bool/T
+  (and (cases 0)
+    (compare (array/literal _ (l/limit (l/share 1) 0 1) (l/share 1) (l/share 1)) 7 0)
+    (compare (array/repeat (l/share 16384) 16384) 16383 0)
+    (compare (array/repeat (l/share 16384) 16384) 16384 0)))
+
+; Requests one more track than the contract permits.
+(export/fn root--overflow [] i32/T
+  (array/length (incoming/axis--arrange (array/repeat (request (l/share 1)) 16385) 1 0)))

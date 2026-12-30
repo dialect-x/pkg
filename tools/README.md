@@ -73,7 +73,7 @@ The example implements only the operations the command imports.
 
 ## Use the same C function on the host and in Wasm
 
-The [Layout contract](../stable/graphics/layout/wit/lib.wit) exposes one point test with six signed coordinates and dimensions.
+The [Layout contract for hit testing](../stable/graphics/layout/wit/world-provider.wit) takes six signed coordinates and dimensions.
 The [client](example/point.dx.in) checks all 262,144 combinations of eight boundary values against an independent calculation.
 The [test script](test-direct.sh) builds this command once and runs it with each implementation.
 It uses [the dX component linker](https://github.com/dialect-x/dx/blob/main/docs/spec/components.md#linking-component-files) to check each provider component against Layout's WIT and link the compiled client with `dx compose`.
@@ -90,3 +90,5 @@ Changing one coordinate to an unsigned value must prevent compilation.
 The second command also generates a C header and component adapter with `wit-bindgen c`.
 It builds the same C function with Zig for WASI, compares the exported WIT with the dX component and repeats the client checks.
 Use the same versions of wit-bindgen and Zig as for the [C guest](#check-the-interface-from-c).
+
+For the other Layout world, use the [track allocator](../stable/graphics/layout/README.md#allocate-tracks-through-wasm) with its dX and Rust providers.

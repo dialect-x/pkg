@@ -1,0 +1,69 @@
+; @module
+; Adapts exports for `dx:layout/allocator@0.1.0`.
+
+; Limits the component to its canonical ABI exports.
+(module/exports explicit)
+(import allocator/wasm :as wit-implementation)
+
+(import allocator/wit-type :as wit-types)
+
+; Adapts the WIT export `dx:layout/axis@0.1.0#arrange`.
+(fn axis--arrange [(argument-0-0 i32/T) (argument-0-1 i32/T) (argument-1 i32/T) (argument-2 i32/T)] i32/T
+  (do
+    (wit-result-ready)
+    (let value (as (array/T wit-types/record--slot) (do (wit-release-inputs) (wit-implementation/axis--arrange (wit-types/read-list--record--track argument-0-0 argument-0-1) argument-1 argument-2)))
+      (do
+        (wit-result-ready)
+        (global/set wit-result-area (wit-types/area-mark))
+        (wit-types/write-list--record--slot 0 value)
+        (global/set wit-result-owner 1)
+        0))))
+; Exports `dx:layout/axis@0.1.0#arrange` through the canonical ABI.
+(export "dx:layout/axis@0.1.0#arrange" axis--arrange)
+
+(fn wit-post--axis--arrange [(pointer i32/T)] unit/T
+  (wit-result-post pointer 1))
+; Releases the result of `dx:layout/axis@0.1.0#arrange` after the caller has read it.
+(export/values "cabi_post_dx:layout/axis@0.1.0#arrange" wit-post--axis--arrange)
+
+; Exports the memory that holds canonical values.
+(export "memory" (memory wit-types/abi-memory))
+
+(global (mut wit-result-owner) i32/T 0)
+(global (mut wit-result-area) i32/T -1)
+
+(fn wit-reclaim-result [] unit/T
+  (let mark (global/get wit-result-area)
+    (if (>= mark 0)
+      (do (wit-types/restore-areas mark) (global/set wit-result-area -1))
+      ())))
+
+(fn wit-result-ready [] unit/T
+  (if (= (global/get wit-result-owner) 0) (wit-reclaim-result) (trap)))
+
+(fn wit-result-post [(pointer i32/T) (owner i32/T)] unit/T
+  (if (and (= pointer 0) (= (global/get wit-result-owner) owner))
+    (do (wit-reclaim-result) (global/set wit-result-owner 0))
+    (trap)))
+
+(global (mut wit-input-area) i32/T -1)
+
+(fn wit-release-inputs [] unit/T
+  (let mark (global/get wit-input-area)
+    (if (>= mark 0)
+      (do (wit-types/restore-areas mark) (global/set wit-input-area -1))
+      ())))
+
+; Allocates canonical memory for lowered export parameters.
+(fn wit-realloc [(old i32/T) (old-size i32/T) (alignment i32/T) (size i32/T)] i32/T
+  (if (and (= old 0) (= old-size 0) (>= size 0) (<= size 2147483640)
+    (or (= alignment 1) (= alignment 2) (= alignment 4) (= alignment 8)))
+    (do
+      (wit-result-ready)
+      (if (= size 0) alignment (let address (wit-types/acquire-area (i32/& (+ size 7) -8))
+        (do
+          (if (< (global/get wit-input-area) 0) (global/set wit-input-area address) ())
+          address))))
+    (trap)))
+; Exports the allocator that callers use for arguments.
+(export "cabi_realloc" wit-realloc)

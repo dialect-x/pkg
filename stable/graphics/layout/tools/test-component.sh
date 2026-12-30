@@ -21,7 +21,7 @@ grep -Fq 'export dx:layout/geometry@0.1.0;' "$work/exports"
 # Build one consumer of both the exposed dX module and the WIT interface.
 mkdir -p "$work/ui" "$work/client/wit"
 cp lib.dx layout.dx adapter.dx wasm.dx "$work/ui/"
-cp -R wit "$work/ui/"
+cp -R wit allocator "$work/ui/"
 cat >"$work/client/lib.dx" <<'DX'
 (library "picker"
   (depend ui (path "../ui"))
@@ -95,7 +95,7 @@ check_component() {
 check_component "$work/layout.wasm"
 if [[ ${1-} == --rust ]]; then
   "${RUSTC:-rustc}" --edition=2024 --target wasm32-unknown-unknown --crate-type cdylib \
-    -C panic=abort -O tools/geometry.rs -o "$work/core.wasm"
+    -C panic=abort -O share/geometry.rs -o "$work/core.wasm"
   wasm-tools component embed --world provider wit "$work/core.wasm" -o "$work/embedded.wasm"
   wasm-tools component new "$work/embedded.wasm" -o "$work/rust.wasm"
   wasm-tools component wit "$work/rust.wasm" | cmp - "$work/exports"

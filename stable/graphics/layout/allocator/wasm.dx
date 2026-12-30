@@ -1,0 +1,16 @@
+(import layout)
+(import std/array)
+
+; Specifies a fixed length, a weight or a fraction in thousandths.
+(export/type model--basis layout/Basis)
+
+; Describes the size request and its inclusive bounds.
+(export/type model--track layout/Track)
+
+; Gives the position and size of one track.
+(export/type model--slot layout/Slot)
+
+; Allocates slots in track order after reserving equal gaps.
+; Traps on invalid limits, a negative gap or an extent or track count outside 0 through 16384.
+(export/fn axis--arrange [(tracks (array/T model--track)) (extent i32/T) (gap i32/T)] (array/T model--slot)
+  (layout/arrange tracks extent gap))

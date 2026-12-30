@@ -2,4 +2,6 @@
 (library "layout"
   (expose layout)
   (target provider (component "adapter.dx")
-    (world "dx:layout/provider@0.1.0")))
+    (world "dx:layout/provider@0.1.0"))
+  (target allocator (component "allocator/adapter.dx")
+    (world "dx:layout/allocator@0.1.0")))

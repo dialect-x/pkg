@@ -18,7 +18,7 @@ export DX_CACHE_DIR="$work/cache"
 cd "$work"
 
 mkdir geometry cli wit
-cp "$layout/wit/lib.wit" geometry/
+cp "$layout/wit/world-provider.wit" geometry/
 cp "$generator/example/cli.wit" cli/
 cp "$tools/example/point.dx.in" app.dx
 cat >lib.dx <<'DX'

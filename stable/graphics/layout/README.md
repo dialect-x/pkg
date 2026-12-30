@@ -46,7 +46,7 @@ Both operations work at the signed coordinate limits even when a far edge falls 
 ## Test a point through Wasm
 
 Use [Layout directly](#a-row-of-three-boxes) for the complete dX API.
-The [component contract](wit/lib.wit) offers a single operation to Wasm hosts.
+The [point test contract](wit/world-provider.wit) offers a single operation to Wasm hosts.
 The [implementation](wasm.dx) constructs a `Box` and delegates to the same `layout/contains` used by dX callers.
 Its six signed arguments are left, top, width, height, x and y.
 
@@ -71,13 +71,72 @@ The client returns a zero-based index or `-1` for a gap or a point outside the r
 For example, `pick(13,5)` misses all three boxes and `pick(14,5)` selects the middle one.
 
 The script links the client with `dx compose client.wasm --with layout.wasm -o linked.wasm`.
-Add `--rust` to build an [independent implementation](tools/geometry.rs) and compare both component interfaces and results.
+Add `--rust` to build an [independent implementation](share/geometry.rs) and compare both component interfaces and results.
 This requires a Rust compiler supporting the 2024 edition with the `wasm32-unknown-unknown` target installed.
 
 Both providers satisfy the [same contract](https://github.com/dialect-x/dx/blob/v0.25.0/docs/guide/library.md) and run with identical client bytes.
 The contract check catches a stale signature and the calls check how each provider handles the edges.
 After editing the public signature in `wasm.dx`, use `--print-contract` to preview the change and `--write-contract` to publish the updated file locally.
 Regenerate the [bindings](adapter.dx) with `dx deps --wit --target provider --write-adapters wasm` and repeat the component tests.
+
+## Allocate tracks through Wasm
+
+The `allocator` target exposes [the same track model](layout.dx) as the dX API.
+Its [Wasm module](allocator/wasm.dx) selects `Basis`, `Track` and `Slot` with `export/type`.
+The [contract](wit/world-allocator.wit) gives the types to `dx:layout/model@0.1.0` and exports `arrange` through `dx:layout/axis@0.1.0`.
+A dX caller can still use `stack`, `intersect` and the track constructors directly.
+
+With the [collection toolchain](../../../README.md#find-a-package), wasm-tools and Wasmtime 48, run the following in this directory.
+
+```sh
+out=$(mktemp -d)
+dx deps --wit --target allocator --check-contract --adapters
+dx build --target allocator -o "$out/slots.wasm"
+dx deps --wit --target allocator --check-component "$out/slots.wasm"
+row='arrange([{basis: pixels(10), min: 0, max: 100}, {basis: percent(500), min: 0, max: 100}, {basis: share(1), min: 0, max: 100}], 100, 2)'
+wasmtime run -W gc=y,function-references=y,tail-call=y --invoke "$row" "$out/slots.wasm"
+```
+
+Two gaps leave 96 units.
+The first track takes 10 and the second takes half the available length.
+The third takes the remaining 38 units.
+
+```text
+[{at: 0, size: 10}, {at: 12, size: 48}, {at: 62, size: 38}]
+```
+
+After changing the model, preview the WIT with `dx deps --wit --target allocator --print-contract --docs`.
+Use `dx deps --wit --target allocator --write-contract --adapters` to regenerate the contract and bindings together.
+The [point test](#test-a-point-through-wasm) keeps its previous interface.
+
+### Replace the allocator with Rust
+
+Run [the check](tools/test-allocator.sh) from the collection with `bash tools/test-allocator.sh`.
+The [client](tools/axis-client.dx.in) compares every slot returned across the Wasm boundary with `layout/arrange` for 1,027 layouts.
+It exercises zero space, capped shares and 16,384 tracks and checks that a larger request traps.
+Add `--rust` to run the same compiled client with the [Rust implementation](share/allocator/src/lib.rs).
+This requires Cargo, a Rust compiler supporting the 2024 edition and the `wasm32-unknown-unknown` target.
+The first build needs the crates pinned in [Cargo.lock](share/allocator/Cargo.lock).
+
+To try the replacement on its own, continue in the same shell.
+
+```sh
+cargo build --manifest-path share/allocator/Cargo.toml --locked --release \
+  --target wasm32-unknown-unknown --target-dir "$out/build"
+wasm-tools component new "$out/build/wasm32-unknown-unknown/release/axis_provider.wasm" -o "$out/rust.wasm"
+dx deps --wit --target allocator --check-component "$out/rust.wasm"
+wasmtime run -W gc=y,function-references=y,tail-call=y --invoke "$row" "$out/rust.wasm"
+```
+
+Expect the same three slots.
+Where dX carries a remainder from track to track, Rust computes consecutive cumulative shares with 64-bit integers.
+A change in rounding can pass the interface check and give the wrong answer, so run the client after changing an implementation.
+
+If a project [pins Layout](../../../README.md#try-a-package) as `ui`, run `dx fetch --locked --unpack ui copy` from that project.
+The copy contains the dX modules, both WIT worlds and the Rust sources.
+Run the two build examples from `copy` after reviewing those files.
+To use Cargo offline, fetch the locked crates on the build machine before disconnecting.
+The dX lock covers the sources in this package and Cargo verifies the separate crate downloads.
 
 ## Tracks
 
