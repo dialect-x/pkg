@@ -30,7 +30,7 @@ stage=
 trap 'rm -rf -- "$work" ${stage:+"$stage"}' EXIT
 export DX_CACHE_DIR="$work/cache"
 
-sources=("$tools/host.c" "$runtime/native/wit.c" "$runtime/native/wit-command.c")
+sources=("$tools/host.c" "$runtime/share/wit.c" "$runtime/share/wit-command.c")
 links=(-L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime)
 for provider in "$@"; do
   case $provider in
@@ -61,6 +61,6 @@ done
 
 stage=$(mktemp -d "$(dirname -- "$output")/.native-host.XXXXXXXX")
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic "${flags[@]}" \
-  -isystem "$sdk/include" -I"$work" -I"$runtime/native" \
+  -isystem "$sdk/include" -I"$work" -I"$runtime/share" \
   "${sources[@]}" "${links[@]}" -o "$stage/host"
 mv -f -- "$stage/host" "$output"

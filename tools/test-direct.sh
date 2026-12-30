@@ -44,8 +44,8 @@ grep -Fq 'import dx:layout/geometry@0.1.0;' retained
 # The native function must have the exact C types declared by the contract.
 wasm-tools component wit geometry --json |
   dx run "$generator/main.dx" --direct dx:layout/geometry@0.1.0 exports_dx_layout_geometry > direct.h
-flags=(-std=c11 -Wall -Wextra -Werror -pedantic -isystem "$sdk/include" -I. -I"$generator/native")
-"${CC:-cc}" "${flags[@]}" -O2 "$tools/example/geometry.c" "$generator/native/"{wit,wit-command}.c \
+flags=(-std=c11 -Wall -Wextra -Werror -pedantic -isystem "$sdk/include" -I. -I"$generator/share")
+"${CC:-cc}" "${flags[@]}" -O2 "$tools/example/geometry.c" "$generator/share/"{wit,wit-command}.c \
   -L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime -o host
 ./host client.wasm
 cat >wrong.c <<'C'

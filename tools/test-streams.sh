@@ -33,9 +33,9 @@ wasm-tools component wit guest/mapped-file/wit --json |
   dx run "$runtime/main.dx" dx:mmap/mapping@0.1.0 mm > mapping.h
 
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic "${flags[@]}" \
-  -isystem "$sdk/include" -I. -I"$runtime/native" \
+  -isystem "$sdk/include" -I. -I"$runtime/share" \
   "$tools/example/capture.c" "$root/io/mapped-file/native/provider.c" \
-  "$runtime/native/wit.c" "$runtime/native/wit-command.c" \
+  "$runtime/share/wit.c" "$runtime/share/wit-command.c" \
   -L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime -o capture
 printf '🍋Hello\nsecond' > 'two lines'
 # A trap also returns status one but writes a diagnostic to the real stderr.

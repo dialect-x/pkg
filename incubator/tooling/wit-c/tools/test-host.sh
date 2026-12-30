@@ -69,12 +69,12 @@ elif [[ $# != 0 ]]; then
 fi
 build_host() {
   "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic "${flags[@]}" \
-    -isystem "$sdk/include" -I. -I"$root/native" "$@" "$root/native/wit.c" \
+    -isystem "$sdk/include" -I. -I"$root/share" "$@" "$root/share/wit.c" \
     -L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime
 }
 build_host "$root/tools/owner.c" -o owner
 ./owner
-build_host "$root/example/provider.c" "$root/example/environment.c" "$root/native/wit-command.c" -o example
+build_host "$root/example/provider.c" "$root/example/environment.c" "$root/share/wit-command.c" -o example
 
 ./example --isolated test.wasm
 ./example test.wasm copies > batch
@@ -147,7 +147,7 @@ dx run "$root/main.dx" --out parts=0,2 --out lookup_name=1 --success lookup_name
   make=make_token token-id=token_id drops=drop_count \
   render=render mirror=mirror releases=releases \
   name=out optional-name=optional_name parts=parts lookup=lookup_name matches=matches pad=pad < strings.json > path.h
-build_host "$root/tools/string-call.c" "$root/native/wit-command.c" -o example
+build_host "$root/tools/string-call.c" "$root/share/wit-command.c" -o example
 ./example strings.wasm success
 check_error() {
   if ./example strings.wasm "$1" 2>"$1.err"; then exit 1; else test "$?" = 1; fi
@@ -182,7 +182,7 @@ $2
 #include "../path.h"
 #undef $name
 C
-  if "${CC:-cc}" -std=c11 -fsyntax-only -Iincompatible -I. -I"$root/native" -isystem "$sdk/include" \
+  if "${CC:-cc}" -std=c11 -fsyntax-only -Iincompatible -I. -I"$root/share" -isystem "$sdk/include" \
     "$root/tools/string-call.c" 2>| wrong.log; then
     echo "Unexpectedly accepted an incompatible declaration for $name" >&2
     exit 1

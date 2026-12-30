@@ -3,7 +3,7 @@
 Use one [WIT interface](https://component-model.bytecodealliance.org/design/wit.html) for a dX component and the C library that implements its imports.
 dX generates the guest adapters and this package generates the host callbacks for the [Wasmtime component linker](https://docs.wasmtime.dev/c-api/component_2linker_8h.html).
 The C implementation deals with named operations, typed values and ordinary pointers.
-The [runtime](native/wit.h) keeps those pointers on the host and runs the resource destructors.
+The [runtime](share/wit.h) keeps those pointers on the host and runs the resource destructors.
 
 ## Run the example
 
@@ -47,9 +47,9 @@ dx run "$root/main.dx" demo:buffer/archive@1.0.0 arc demo:buffer/buffer@1.0.0=bu
   < "$work/buffer.json" > "$work/archive.h"
 wasm-tools component wit "$root/example/cli.wit" --json |
   dx run "$root/main.dx" wasi:cli/environment@0.2.6 env > "$work/environment.h"
-cc -std=c11 -O2 -isystem "$WASMTIME_C_API/include" -I"$root/native" -I"$work" \
+cc -std=c11 -O2 -isystem "$WASMTIME_C_API/include" -I"$root/share" -I"$work" \
   "$root/example/provider.c" "$root/example/environment.c" \
-  "$root/native/wit.c" "$root/native/wit-command.c" \
+  "$root/share/wit.c" "$root/share/wit-command.c" \
   -L"$WASMTIME_C_API/lib" -Wl,-rpath,"$WASMTIME_C_API/lib" -lwasmtime -o "$work/host"
 ```
 
@@ -577,7 +577,7 @@ int main(int argc, char **argv) {
 }
 ```
 
-Link the host with SQLite, Wasmtime and the two [runtime](native) source files.
+Link the host with SQLite, Wasmtime and the two [runtime](share) source files.
 The compiler checks that `sqlite3_libversion_number` and `sqlite3_threadsafe` return a type compatible with `int32_t` on the target.
 The [thread safety function](https://www.sqlite.org/c3ref/threadsafe.html) reports the library's compile-time setting.
 Call `compileoption-get` with successive indices from zero until `sqlite3_compileoption_get` returns `NULL`.
@@ -694,7 +694,7 @@ Use a full callback if reading the value can itself fail.
 
 ## Choose a host
 
-The [command helper](native/wit-command.h) accepts a component path followed by the guest arguments.
+The [command helper](share/wit-command.h) accepts a component path followed by the guest arguments.
 It runs a `wasi:cli/run@0.2.x` export with standard I/O and the providers supplied by the application.
 Use trusted components and providers.
 Native code runs with the host process's permissions.
@@ -859,8 +859,16 @@ Changes to a native library's C signatures, memory ownership or error convention
 ## Call the generator from dX
 
 [Pin the package](../../../README.md#try-a-package) at `incubator/tooling/wit-c` and import `binding` or `clang` through your dependency prefix.
-The Git pin supplies the dX library.
-Take the C runtime from the same collection revision when compiling a provider.
+On a development checkout of dX, the Git pin supplies the generator and the five C runtime files under [`share/`](share).
+If the dependency nickname is `bindings`, [unpack both](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#unpacking-one-dependency) into a new directory after accepting the lock.
+
+```sh
+dx fetch --locked --unpack bindings tool
+ls tool/main.dx tool/share
+```
+
+Use `dx run tool/main.dx` for the generator, `-Itool/share` for the headers and `tool/share/wit.c` with `tool/share/wit-command.c` for the host.
+With dX v0.30.0 or earlier, use a checkout at the same revision for the C sources.
 
 ```dx
 (import binding)

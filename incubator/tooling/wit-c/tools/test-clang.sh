@@ -85,8 +85,8 @@ dx build --target app -o client.wasm
 bash "$root/../../../tools/check-interface.sh" client.wasm sqlite "$id"
 bash "$root/../../../tools/check-interface.sh" client.wasm sqlite "$factory"
 
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -I. -I"$root/native" -isystem "$include" \
-  -isystem "$sdk/include" "$root/tools/clang-call.c" "$root/native/wit-command.c" "$root/native/wit.c" \
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -O2 -I. -I"$root/share" -isystem "$include" \
+  -isystem "$sdk/include" "$root/tools/clang-call.c" "$root/share/wit-command.c" "$root/share/wit.c" \
   -L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime -lsqlite3 -o host
 ./host client.wasm
 
@@ -208,7 +208,7 @@ static void sample_drop_node(Handle *value) { (void)value; }
 static void sample_drop_info(struct Info *value) { (void)value; }
 C
 check_header() {
-  "${CC:-cc}" -std=c11 -fsyntax-only -I"$root/native" -isystem "$sdk/include" "$@"
+  "${CC:-cc}" -std=c11 -fsyntax-only -I"$root/share" -isystem "$sdk/include" "$@"
 }
 check_header matching.c
 
