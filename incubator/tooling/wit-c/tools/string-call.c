@@ -114,16 +114,18 @@ static void parts(const char **path, const char *value, const char **name) {
   if (strcmp(value, "untouched")) *name = out(value);
 }
 
-// A library can expose both a function and a function-like macro of the same name.
-#define out(value) "macro"
-#include "path.h"
-
 // Requires immediate cleanup of the failed output and a later drop of the surviving handle.
-static void path_drop_token(path_token *value) {
+static int release_token(struct path_token *value) {
   static struct path_token *const expected[] = {&failed, &live, &live, &failed};
   if (dropped >= sizeof expected / sizeof *expected || value != expected[dropped]) abort();
   ++dropped;
+  return -1;
 }
+
+// A library can expose both a function and a function-like macro of the same name.
+#define out(value) "macro"
+#define release_token(value) abort()
+#include "path.h"
 
 static uint32_t path_length(wit_call *c, wit_string v) {
   (void)c;

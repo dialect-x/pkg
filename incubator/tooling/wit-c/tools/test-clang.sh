@@ -151,6 +151,8 @@ for bad in '' ,0 0, -1 +1 01 1.0 2147483648; do
   reject "invalid-out-$bad" 'Invalid C output position' --out "sample_change=$bad" \
     --from-clang demo:sample/api@1.0.0 sample change < sample.json
 done
+reject extracted-drop 'Use --drop when generating a C header' --drop connection=sqlite3_close_v2 \
+  --from-clang "$id" sqlite3 threadsafe < sqlite.json
 reject missing-own 'Expected --own SYMBOL=POSITION' --own sqlite3_open --direct "$id" sqlite3 < api.json
 reject duplicate-own 'Duplicate C own mapping' --own sqlite3_open=1 --own sqlite3_open=1 --direct "$id" sqlite3 < api.json
 reject invalid-own 'Invalid C output position' --own sqlite3_open=-1 --direct "$id" sqlite3 < api.json
@@ -209,6 +211,30 @@ check_header() {
   "${CC:-cc}" -std=c11 -fsyntax-only -I"$root/native" -isystem "$sdk/include" "$@"
 }
 check_header matching.c
+
+# Bind a real SQLite destructor and require the declared resource type even for another opaque pointer.
+generate_sqlite --own sqlite3_open=1 --success sqlite3_open=0 --from-clang "$id" sqlite3 \
+  'open=string,own<connection>' < sqlite.json > open-db.wit
+wasm-tools component wit open-db.wit --json |
+  generate_sqlite --drop connection=sqlite3_close_v2 --own sqlite3_open=1 --success sqlite3_open=0 \
+    --direct "$id" sqlite3 > open.h
+printf '%s\n' '#include <sqlite3.h>' '#include "open.h"' > open.c
+check_header -isystem "$include" open.c
+cat > drop.c <<'C'
+typedef struct sqlite3 sqlite3;
+int sqlite3_open(const char *, sqlite3 **);
+struct other;
+RETURN sqlite3_close_v2(ARG);
+#include "open.h"
+C
+check_header -DRETURN=void '-DARG=sqlite3 *' drop.c
+for signature in 'int:struct other *' 'void:void *' 'char *:sqlite3 *' 'int:sqlite3 *, int'; do
+  if check_header "-DRETURN=${signature%:*}" "-DARG=${signature#*:}" drop.c 2>| drop.err; then
+    echo "Unexpectedly accepted destructor $signature" >&2
+    exit 1
+  fi
+  grep -Fq 'Wrong signature for sqlite3_close_v2' drop.err
+done
 
 # Keep the function declaration consistent with the typedef even when the range is wrong.
 integer=(--integer s32=sample_value)

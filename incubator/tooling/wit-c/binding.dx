@@ -184,8 +184,19 @@
     ((Some {id id name name}) (text/format (map/get-or providers id "") "_" (def/ident name)))
     ((None) (text/format p "_" (def/ident (get d name))))))
 
+; A WIT resource drop has no result channel for a native status.
+(fn destructor [(p text/T) (name text/T) (t text/T) (target (option/T text/T))] text/T
+  (match target
+    ((Some symbol)
+      (text/format "_Static_assert(_Generic(&" symbol ", void (*)(" t " *): 1, int (*)(" t " *): 1, default: 0), "
+        "\"Wrong signature for " symbol "\");\n"
+        "static void wcb_drop_" t "(void *wcb_v) { (void)(" symbol ")(wcb_v); }\n"))
+    ((None)
+      (text/format "static void " p "_drop_" name "(" t " *value);\n"
+        "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n"))))
+
 (fn definition [(p text/T) (d def/Definition) (providers (map/T text/T text/T))
-  (structs (map/T text/T text/T))] text/T
+  (structs (map/T text/T text/T)) (drops (mapping/T text/T))] text/T
   (let/* [
     (name (def/ident (get d name)))
     (t (text/format p "_" name))
@@ -199,9 +210,7 @@
             ((Some {id id})
               (text/format "extern const wit_interface " (map/get-or providers id "") "_interface;\n" alias))
             ((None)
-              (text/format alias
-                "static void " p "_drop_" name "(" t " *value);\n"
-                "static void wcb_drop_" t "(void *v) { " p "_drop_" name "(v); }\n")))))
+              (text/format alias (destructor p name t (mapping/lookup drops (get d name))))))))
       ("type" (alias p t parts))
       ("record" (product p t parts false))
       ("tuple" (product p t parts true))
@@ -501,7 +510,8 @@
 
 (fn emit [(api def/Interface) (direct (map/T text/T text/T)) (providers (map/T text/T text/T))
   (only-direct bool/T) (tags (option/T (map/T text/T text/T))) (options (option/T (map/T text/T text/T)))
-  (outputs output/T) (bytes (option/T (map/T text/T text/T)))] (result/T text/T text/T)
+  (outputs output/T) (bytes (option/T (map/T text/T text/T))) (destructors (option/T (map/T text/T text/T)))]
+  (result/T text/T text/T)
   (let/* [
     (p (get api prefix))
     (integers (try/result (integer/create options)))
@@ -524,6 +534,10 @@
       (+ (map/size names) (+ (array/length (get api resources)) (set/size (get calls used-tuples))))))
       (raise "Direct C bindings require scalar aliases, optional strings or resources, byte lists, output tuples or local resources") ()))
     (definitions (if only-direct (get api resources) types))
+    (drops (mapping/create destructors))
+    (_ (if (array/all (map/values-unsorted (get drops entries)) def/c-symbol) () (raise "Invalid C destructor")))
+    (declarations (array/map definitions (lambda [d] (definition p d providers structs drops))))
+    (_ (try/result (mapping/check drops "drop")))
     (functions (array/map (get api functions) (lambda [f]
       (text/format "  {\"" (get f name) "\", " (array/length (get f params)) ", "
         (if (or (get f fallible) (has-value (get f ok))) 1 0)
@@ -537,7 +551,7 @@
           (text/format "  {.name = \"" (get d name) "\", .drop = wcb_drop_" p "_" (def/ident (get d name)) "},\n"))))))]
     (variant _ Ok (text/format "// Generated for " (get api name) " by wit-c.\n#include \"wit-binding.h\"\n\n"
       (integer/assertions integers)
-      (text/join (array/map definitions (lambda [d] (definition p d providers structs))) "\n") "\n"
+      (text/join declarations "\n") "\n"
       (text/join callbacks "\n") "\n"
       (registry "resource" p resources)
       (registry "function" p functions)
@@ -559,6 +573,7 @@
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
 ; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
 ; @param releases Maps C functions returning allocated strings to their deallocators.
+; @param drops Maps locally declared WIT resource names to C destructors that consume the handle.
 (export/fn header [(document json/T) (id text/T) (prefix text/T)
   (providers (option/T (map/T text/T text/T)) :optional)
   (direct (option/T (map/T text/T text/T)) :optional)
@@ -569,7 +584,8 @@
   (bytes (option/T (map/T text/T text/T)) :optional)
   (buffers (option/T (map/T text/T text/T)) :optional)
   (owned (option/T (map/T text/T i32/T)) :optional)
-  (releases (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (releases (option/T (map/T text/T text/T)) :optional)
+  (drops (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (by-id (option/value-or providers ((map/create text/T text/T))))
@@ -577,7 +593,7 @@
     (do
       (try/result (check-providers api by-id))
       (if (= (map/size targets) (array/count-if (get api functions) (lambda [f] (map/contains targets (get f name)))))
-        (emit api targets by-id false structs integers (output/create outputs success buffers owned releases) bytes)
+        (emit api targets by-id false structs integers (output/create outputs success buffers owned releases) bytes drops)
         (raise "Unknown WIT function in direct C bindings")))))
 
 (fn used-resource [(api def/Interface) (names (map/T text/T def/Type)) (resource def/Definition)] bool/T
@@ -593,7 +609,7 @@
 ; Binds every function to a C declaration visible before the generated header.
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
 ; Borrows input resources and transfers owned pointer returns to the guest.
-; Requires a provider destructor for each resource.
+; Uses the provider destructor for each resource without a C destructor mapping.
 ; Expands each byte list into a read-only pointer followed by a size_t or checked int count.
 ; Lifts selected outputs after a raw return value or into the success arm of a checked call.
 ; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
@@ -605,6 +621,7 @@
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
 ; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
 ; @param releases Maps C functions returning allocated strings to their deallocators.
+; @param drops Maps locally declared WIT resource names to C destructors that consume the handle.
 (export/fn direct-header [(document json/T) (id text/T) (prefix text/T)
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
@@ -614,7 +631,8 @@
   (bytes (option/T (map/T text/T text/T)) :optional)
   (buffers (option/T (map/T text/T text/T)) :optional)
   (owned (option/T (map/T text/T i32/T)) :optional)
-  (releases (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (releases (option/T (map/T text/T text/T)) :optional)
+  (drops (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
@@ -626,7 +644,7 @@
         (map/put targets (get f name)
           (option/value-or (mapping/lookup overrides (get f name)) (text/format prefix "_" (get f symbol))))))
       (try/result (mapping/check overrides "symbol"))
-      (emit api targets providers true structs integers (output/create outputs success buffers owned releases) bytes))))
+      (emit api targets providers true structs integers (output/create outputs success buffers owned releases) bytes drops))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (export/fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)
