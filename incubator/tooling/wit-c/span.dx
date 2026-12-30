@@ -1,0 +1,39 @@
+(import mapping)
+(import std/array)
+(import std/iter)
+(import std/option)
+(import std/pair)
+(import std/result)
+(import std/text)
+
+; Holds one native pointer and byte count per list input in declaration order.
+; Without a mapping every input uses the original byte pointer and size_t count.
+(export/type T (option/T (iter/T text/T)))
+
+; Starts a fresh sequence for one C declaration.
+(export/fn select [(table (mapping/T text/T)) (symbol text/T)] T
+  (match (mapping/lookup table symbol)
+    ((Some types) (variant _ Some (iter/of-array (array/map (text/split types ",") text/trim))))
+    (_ (variant _ None))))
+
+; Identifies read-only byte pointers that can start a span.
+(export/fn pointer [(name text/T)] bool/T
+  (match name ((:or "const uint8_t *" "const void *") true) (_ false)))
+
+; Accepts only known type pairs before emitting a prototype or checking Clang's spelling.
+(export/fn next [(spans T)] (result/T (pair/T text/T text/T) text/T)
+  (match spans
+    ((None) (variant _ Ok (pair/make "const uint8_t *" "size_t")))
+    ((Some types)
+      (let/* [
+        (data (iter/next types))
+        (count (iter/next types))]
+        (match (pair/make data count)
+          ([(Some p) (Some (:as (:or "size_t" "int") n))] :when (pointer p) (variant _ Ok (pair/make p n)))
+          (_ (raise "Expected const uint8_t * or const void * followed by size_t or int for each C byte span")))))))
+
+; Rejects extra declarations, including a mapping for a function with no byte inputs.
+(export/fn check [(spans T)] (result/T unit/T text/T)
+  (match spans
+    ((Some types) :when (option/is-some (iter/next types)) (raise "Unused C byte span"))
+    (_ (variant _ Ok ()))))

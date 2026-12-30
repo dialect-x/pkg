@@ -1,5 +1,6 @@
 (import incoming)
 (import wit-type :as t)
+(import std/byte-array)
 (import std/result)
 (import std/text)
 
@@ -39,6 +40,30 @@
         ((Err 1) true)
         (_ false)))))
 
+(fn execute [(db t/resource--connection) (sql text/T) (query bool/T)] bool/T
+  (match (incoming/database--prepare-first db sql)
+    ((Ok (Some stmt))
+      (let valid (if query
+        (and (= (incoming/api--step stmt) 100) (= (incoming/api--column-int stmt 0) 1))
+        (= (incoming/api--step stmt) 101))
+        (do (t/drop--stmt stmt) valid)))
+    (_ false)))
+
+; Read back the stored bytes through SQL after releasing the incremental handle.
+(fn check-blob [(db t/resource--connection)] bool/T
+  (and
+    (execute db "INSERT INTO t(rowid, x, y) VALUES (1, 'blob', zeroblob(6))" false)
+    (match (incoming/database--open-blob db)
+      ((Ok blob)
+        (let valid (and
+          (= (incoming/api--blob-bytes blob) 6)
+          (result/is-ok (incoming/api--blob-write blob (byte-array/literal 0 255 128) 1))
+          (result/is-ok (incoming/api--blob-write blob (byte-array/literal) 6))
+          (match (incoming/api--blob-write blob (byte-array/literal 1 2) 5) ((Err 1) true) (_ false)))
+          (do (t/drop--blob blob) valid)))
+      (_ false))
+    (execute db "SELECT y = x'0000ff800000' FROM t WHERE rowid = 1" true)))
+
 (fn statement [(db t/resource--connection) (query text/T)] bool/T
   (match (incoming/database--prepare-first db query)
     ((Ok (Some first))
@@ -56,6 +81,7 @@
             (and flags
               (check-counters db)
               (check-metadata db)
+              (check-blob db)
               (= (incoming/api--column-count first) 6)
               (match (incoming/api--column-name first 0) ((Some "☀") true) (_ false))
               (= (incoming/api--bind-parameter-count first) 5)

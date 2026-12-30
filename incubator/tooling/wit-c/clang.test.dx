@@ -105,6 +105,48 @@
         "%lookup: func(a0: string, a1: s32, a2: list<u8>, a3: u32) -> option<string>;"))
       (_ false))))
 
+(test "Clang checks each byte pair across a scalar output in declaration order"
+  (let/* [
+    (decl (function "join" "int" (array/literal text/T "const void *" "int" "int *" "const uint8_t *" "size_t")))
+    (bytes ((map/create text/T text/T)))
+    (outputs ((map/create text/T (array/T i32/T))))
+    (_ (map/put outputs "api_join" (array/literal i32/T 2)))
+    (run (lambda [types choice]
+      (do
+        (map/put bytes "api_join" types)
+        (clang/interface (graph decl) "demo:math/world@1.0.0" "api" (array/literal text/T choice)
+          :outputs outputs :bytes bytes))))
+    (valid "const void *, int, const uint8_t *, size_t")
+    (choice "join=list<u8>,list<u8>")]
+    (and
+      (match (run valid choice)
+        ((Ok wit) (text/contains wit "%join: func(a0: list<u8>, a1: list<u8>) -> tuple<s32, s32>;"))
+        (_ false))
+      (result/is-err (run valid "join=list<u8>"))
+      (result/is-err (run valid "join=string,list<u8>"))
+      (result/is-err (run "const void *, int" choice))
+      (result/is-err (run (text/format valid ", const void *, int") choice))
+      (result/is-err (run "const uint8_t *, int, const uint8_t *, size_t" choice))
+      (result/is-err (run "const void *, int, const uint8_t *, int" choice))
+      (result/is-err (generate decl (array/literal text/T choice))))))
+
+(test "Clang applies byte mappings by C symbol and leaves other functions on the default"
+  (let/* [
+    (a (function "store" "void" (array/literal text/T "const void *" "size_t")))
+    (b (function "send" "void" (array/literal text/T "const uint8_t *" "size_t")))
+    (symbols ((map/create text/T text/T)))
+    (bytes ((map/create text/T text/T)))
+    (_ (map/put symbols "save" "api_store"))
+    (_ (map/put bytes "api_store" "const void *, size_t"))
+    (run (lambda []
+      (clang/interface (graph (text/format a "," b)) "demo:math/world@1.0.0" "api"
+        (array/literal text/T "save=list<u8>" "send=list<u8>") :symbols symbols :bytes bytes)))]
+    (and
+      (match (run)
+        ((Ok wit) (and (text/contains wit "%save: func(a0: list<u8>);") (text/contains wit "%send: func(a0: list<u8>);")))
+        (_ false))
+      (do (map/put bytes "save" "const void *, size_t") (result/is-err (run))))))
+
 (fn with-outputs [(ret text/T) (params (array/T text/T)) (slots (array/T i32/T))
   (selection text/T :default "read")] (result/T text/T text/T)
   (let outputs ((map/create text/T (array/T i32/T)))

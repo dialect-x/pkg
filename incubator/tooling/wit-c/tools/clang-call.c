@@ -3,7 +3,7 @@
 #include "database.h"
 #include "wit-command.h"
 
-static int finalized, closed;
+static int finalized, closed, blobs;
 
 // Requires guests to release each statement before closing its database.
 static void sqlite3_drop_connection(sqlite3 *db) {
@@ -15,6 +15,18 @@ static void sqlite3_drop_connection(sqlite3 *db) {
 // Counts successful releases so a leaked or duplicated guest handle fails the test.
 static void sqlite3_drop_stmt(sqlite3_stmt *stmt) {
   if (sqlite3_finalize(stmt) == SQLITE_OK) ++finalized;
+}
+
+// Checks that the borrowed write target can still be closed exactly once.
+static void sqlite3_drop_blob(sqlite3_blob *blob) {
+  if (sqlite3_blob_close(blob) == SQLITE_OK) ++blobs;
+}
+
+// Opens the guest's test row for incremental writes.
+static bool db_open_blob(wit_call *c, db_connection *db, db_blob **out, int32_t *error) {
+  (void)c;
+  *error = sqlite3_blob_open(db, "main", "t", "y", 1, 1, out);
+  return *error == SQLITE_OK;
 }
 
 // Releases the handle that sqlite3_open can return even when opening fails.
@@ -38,9 +50,9 @@ static bool db_prepare_first(wit_call *c, db_connection *db, wit_string input,
   return true;
 }
 
-// Verifies both resource destructors independently of the guest's exit status.
+// Verifies all resource destructors independently of the guest's exit status.
 int main(int argc, char **argv) {
   const wit_provider providers[] = {{&sqlite3_interface, NULL}, {&db_interface, NULL}};
   int rc = wit_command(argc, argv, providers, 2);
-  return finalized == 2 && closed == 2 ? rc : 1;
+  return finalized == 4 && closed == 2 && blobs == 1 ? rc : 1;
 }

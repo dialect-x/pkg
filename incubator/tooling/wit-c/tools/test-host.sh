@@ -116,7 +116,8 @@ dx fmt --check lib.dx app.dx
 dx deps --wit --target app --write-adapters app >/dev/null
 dx build --target app -o strings.wasm
 wasm-tools component wit strings.wasm --json > strings.json
-dx run "$root/main.dx" --out parts=0,2 --out lookup_name=1 --success lookup_name=1 demo:strings/path@1.0.0 path \
+dx run "$root/main.dx" --out parts=0,2 --out lookup_name=1 --success lookup_name=1 \
+  --bytes 'matches=const uint8_t *, int, const void *, size_t' demo:strings/path@1.0.0 path \
   name=out optional-name=optional_name parts=parts lookup=lookup_name matches=matches < strings.json > path.h
 build_host "$root/tools/string-call.c" "$root/native/wit-command.c" -o example
 ./example strings.wasm success
@@ -135,6 +136,7 @@ check_error malformed-output 'Expected UTF-8 from C string'
 check_error invalid-text 'Expected UTF-8 in WIT string'
 check_error null-text 'Invalid WIT string'
 check_error null-bytes 'Invalid WIT list'
+check_error long-bytes 'WIT byte count exceeds INT_MAX'
 
 cat >wrong.c <<'C'
 #include <stdbool.h>
@@ -143,7 +145,7 @@ cat >wrong.c <<'C'
 const char *out(char *);
 char *optional_name(const char *);
 void parts(const char **, const char *, char **);
-bool matches(const uint8_t *, size_t, uint32_t, uint8_t *, size_t);
+bool matches(const uint8_t *, int, uint32_t, void *, size_t);
 #include "path.h"
 static uint32_t path_length(wit_call *c, wit_string v) { (void)c; return (uint32_t)v.size; }
 C

@@ -161,7 +161,7 @@ For each pointer except a [scalar output](#return-scalar-output-parameters), giv
 | `const char *` | `string` | Borrows non-null, NUL-terminated UTF-8. |
 | `const char *` | `option<string>` | Allows a null pointer for absence. |
 | `const char **` marked with `--out` | `string` or `option<string>` | Receives a [borrowed string](#return-borrowed-strings) through a writable slot. |
-| `const uint8_t *` followed by `size_t` | `list<u8>` | Borrows a read-only byte range for the call. |
+| `const uint8_t *` followed by `size_t` or an [explicit byte range](#borrow-a-byte-range) | `list<u8>` | Borrows a read-only byte range for the call. |
 | `prefix_name *` or an explicitly mapped struct pointer | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
 
 For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
@@ -209,6 +209,34 @@ Typed callbacks retain the fixed-width C types.
 Each mapping must be used and each C typedef and WIT integer can appear only once.
 From dX, supply the same map as `:integers` to `clang/interface`, `binding/direct-header` or `binding/header`.
 
+### Borrow a byte range
+
+A direct `list<u8>` occupies two adjacent C parameters, a read-only pointer and a byte count.
+The default pair is `const uint8_t *, size_t`.
+Use `--bytes SYMBOL=TYPES` to specify the exact C types when the library uses a different declaration.
+The pointer can be `const uint8_t *` or `const void *` and the count can be `size_t` or `int`.
+For an `int` count the generated callback traps on lengths above `INT_MAX` before packing the list or invoking C.
+
+For example, [`sqlite3_blob_write`](https://www.sqlite.org/c3ref/blob_write.html) takes a blob handle, a `const void *`, an `int` byte count and an `int` offset.
+Reuse the [Clang graph](#start-from-a-c-header) and pass the same mapping to both commands.
+
+```sh
+id=demo:sqlite/api@1.0.0
+dx run "$root/main.dx" --bytes 'sqlite3_blob_write=const void *, int' --success sqlite3_blob_write=0 \
+  --from-clang "$id" sqlite3 'blob-write=borrow<blob>,list<u8>' 'blob-bytes=borrow<blob>' < api.json > blob.wit
+wasm-tools component wit blob.wit --json |
+  dx run "$root/main.dx" --bytes 'sqlite3_blob_write=const void *, int' --success sqlite3_blob_write=0 \
+    --direct "$id" sqlite3 > blob.h
+```
+
+The guest calls `blob-write: func(a0: borrow<blob>, a1: list<u8>, a2: s32) -> result<_, s32>`.
+The [provider](tools/clang-call.c) opens the handle and defines its destructor.
+Use a typed callback for writable buffers such as the destination of [`sqlite3_blob_read`](https://www.sqlite.org/c3ref/blob_read.html).
+
+For multiple byte lists, specify every pointer and count in declaration order in one mapping.
+Omit scalar parameters, borrowed handles and output positions from that mapping.
+From dX, pass a map from C symbols to the same comma-separated type strings as `:bytes` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
 ### Return scalar output parameters
 
 [SQLite's status function](https://www.sqlite.org/c3ref/status.html) returns a status code and writes two 64-bit counters through pointers.
@@ -248,7 +276,7 @@ In the dX guest, match two values as a pair and use fields such as `item-0` and 
 Mark a scalar output only when the library writes one Boolean, integer or floating-point value.
 For every output, the function must neither read the initial value nor retain the slot's address.
 The compiler checks the prototype but cannot infer the pointer's purpose.
-Use a typed callback for buffers, input/output parameters, handles and ownership transfers.
+Use a typed callback for writable buffers, input/output parameters, handle outputs and ownership transfers.
 
 ### Check a C status before reading outputs
 
@@ -333,18 +361,19 @@ A numeric typedef, a qualified alias and a pointer alias cannot stand in for the
 Never select a borrow for a function that frees a handle, takes ownership or saves the pointer.
 C prototypes alone cannot express that distinction.
 
-The [complete example](tools/test-clang.sh) binds 28 existing SQLite functions.
+The [complete example](tools/test-clang.sh) generates bindings for SQLite connections, prepared statements and incremental blob handles.
 The [dX client](tools/clang-call.dx.in) opens two independent databases, checks that a SQL error stays on one connection and runs a query on the other.
 It sets a row ID above 2⁵³ on one connection and verifies that the other connection is unaffected.
 It checks [statement memory](https://www.sqlite.org/c3ref/c_dbstatus_options.html) and the [checkpoint counts](https://www.sqlite.org/c3ref/wal_checkpoint_v2.html) of the in-memory database.
 It binds both signed 64-bit limits, tests an oversized zero-filled blob and [steps](https://www.sqlite.org/c3ref/step.html) through a six-column result.
 
-The `database` interface imports both resources from `api`.
-The [provider](tools/clang-call.c) uses typed callbacks for `open-memory` and `prepare-first` because SQLite returns these handles through double pointers.
+The `database` interface imports the connection, statement and blob resources from `api`.
+The [provider](tools/clang-call.c) uses typed callbacks for `open-memory`, `prepare-first` and `open-blob` because SQLite returns these handles through double pointers.
 Successful calls transfer ownership to the guest.
 Empty SQL returns `none` and a failure preserves SQLite's result code.
 Drop the [statements](https://www.sqlite.org/c3ref/finalize.html) before [closing](https://www.sqlite.org/c3ref/close.html) their connection.
-The host counts both finalizations and both successful closes.
+The guest writes binary data, checks that an out-of-range write fails and reads the stored bytes back through SQL.
+The host counts four statement finalizations, one blob close and two connection closes.
 
 ## Call existing C functions directly
 
@@ -424,13 +453,14 @@ For `sqlite3_status64`, supply the [integer typedef](#use-a-librarys-integer-typ
 Use each WIT function name exactly once and spell the C name as an ASCII identifier starting with a letter.
 The prefixes `wit_` and `wcb_` belong to the runtime and generator.
 The named function must have a visible declaration.
-Constructors, static functions, owned handles, byte list results, other lists, aggregates and `result` values still need typed callbacks.
+Use typed callbacks for constructors, static functions, owned handles, byte list results and other lists.
+Aggregates and `result` values need callbacks unless the [output](#return-scalar-output-parameters) or [status](#check-a-c-status-before-reading-outputs) mappings cover them.
 
-Each direct `list<u8>` argument becomes a `const uint8_t *` and a `size_t` byte count in the same position.
-For example, `matches: func(data: list<u8>, offset: u32, part: list<u8>) -> bool` can call this [C function](tools/string-call.c) with `matches=matches`.
+Use [`--bytes`](#borrow-a-byte-range) when the C function borrows byte ranges with different native types.
+For example, `matches: func(data: list<u8>, offset: u32, part: list<u8>) -> bool` can call this [C function](tools/string-call.c) with `--bytes 'matches=const uint8_t *, int, const void *, size_t'` before the interface name and `matches=matches` after the prefix.
 
 ```c
-bool matches(const uint8_t *data, size_t size, uint32_t offset, const uint8_t *part, size_t count);
+bool matches(const uint8_t *data, int length, uint32_t offset, const void *part, size_t count);
 ```
 
 The binding packs the bytes in temporary storage and borrows them for the call.
