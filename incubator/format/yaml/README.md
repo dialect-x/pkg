@@ -103,11 +103,10 @@ You can use the same [document markers](#read-several-documents) for a single va
   A sequence item can start a mapping or another sequence on the same line.
 - Use brackets and braces for [flow collections](#flow-collections), including nested ones.
   A trailing comma is allowed.
-  Inline mappings need an explicit value for each key.
   Separate a plain key from its value with a colon and a space as in `{ports: [80, 443]}`.
   Quoted keys in inline mappings also allow JSON syntax such as `{"ports":[80,443]}`.
 - Keys are always text and keep their original order.
-  Empty block values and empty documents produce null.
+  Omitted mapping values and empty documents produce null.
   Plain `~`, `null`, `true` and `false` resolve to null or a boolean.
   The words also accept title case and uppercase.
   Only numbers in JSON syntax become numbers and they keep their spelling.
@@ -123,8 +122,8 @@ You can use the same [document markers](#read-several-documents) for a single va
 
 `config/read` rejects multiple documents.
 Both readers reject directives, tags, anchors, aliases and complex keys.
-Keep each mapping key on one line.
-The colon must follow the start of the key within 1,024 Unicode characters, including quotes, escapes and spaces before the colon.
+A key and its colon must fit on one line.
+The limit of 1,024 Unicode characters before the colon includes quotes, escapes and spaces.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
 
 ## Flow collections
@@ -132,15 +131,26 @@ The reader does not expand merge keys or interpret dates and implementation-spec
 Break a line after an opening bracket, brace or colon, on either side of a comma or before a closing bracket or brace.
 Indent each continuation past its enclosing block key or dash.
 A flow collection at the document root can continue in the first column.
-Keep each mapping key on the same line as its colon.
+Inside braces, a key with no value maps to null.
+For example, `{debug, timeout:, retries: 3}` means `{"debug": null, "timeout": null, "retries": 3}`.
+A key without a colon can wrap across lines.
 
 A [single pair](https://yaml.org/spec/1.2.2/#742-flow-mappings) in a sequence can omit its braces.
 Each pair is a separate mapping and counts as one collection toward the nesting limit.
 For example, `[name: api, port: 8080]` has two items and `[{name: api, port: 8080}]` has one.
+In `[debug, timeout:]` the first entry is a string and the second is a mapping with a null value.
 Colons inside a plain scalar such as `09:45` stay in the text.
 
 ```dx
 (import config)
+
+(test "distinguish omitted values in mappings and sequences"
+  (match (config/read "[{debug, timeout:}, debug, timeout:]")
+    ((Ok (Array (:array
+      (Object (:array {key "debug" value (Null)} {key "timeout" value (Null)}))
+      (String "debug")
+      (Object (:array {key "timeout" value (Null)}))))) true)
+    (_ false)))
 
 (test "read a sequence of one-entry mappings"
   (match (config/read "[start: 09:45, start: 10:00]")
