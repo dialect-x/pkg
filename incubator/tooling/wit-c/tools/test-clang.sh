@@ -29,6 +29,7 @@ generate_sqlite() {
 extract "$include/sqlite3.h" > sqlite.json
 native=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64
   --own sqlite3_open=1 --success sqlite3_open=0 \
+  --free sqlite3_expanded_sql=sqlite3_free \
   --own sqlite3_blob_open=6 --success sqlite3_blob_open=0 \
   --out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4
   --out sqlite3_table_column_metadata=4,5,6,7,8
@@ -41,6 +42,7 @@ generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libvers
   'stmt-readonly=borrow<stmt>' 'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
   'bind-parameter-index=borrow<stmt>,string' 'sql=option<string>,borrow<stmt>' \
+  'expanded-sql=option<string>,borrow<stmt>' \
   'open=string,own<connection>' 'blob-open=borrow<connection>,string,string,string,own<blob>' \
   'blob-bytes=borrow<blob>' 'blob-write=borrow<blob>,list<u8>' 'blob-read=borrow<blob>' \
   'bind-int=borrow<stmt>' 'bind-int64=borrow<stmt>' 'bind-zeroblob64=borrow<stmt>' \
@@ -162,6 +164,14 @@ reject missing-integer 'Unsupported C type sample_value' --from-clang demo:sampl
 reject inspect 'Array parameters' --from-clang demo:sample/api@1.0.0 sample add inspect=string < sample.json
 reject print 'Variadic functions' --from-clang demo:sample/api@1.0.0 sample add print=string < sample.json
 reject numeric 'Unsupported C type' --from-clang demo:sample/api@1.0.0 sample 'change=borrow<value>' < sample.json
+reject no-free 'Unsupported C type char \*' --from-clang "$id" sqlite3 \
+  'expanded-sql=string,borrow<stmt>' < sqlite.json
+reject borrowed-free 'A C deallocator requires a char \* return' --free sqlite3_sql=sqlite3_free \
+  --from-clang "$id" sqlite3 'sql=string,borrow<stmt>' < sqlite.json
+reject bad-free 'Invalid C deallocator' --free 'sqlite3_expanded_sql=free()' \
+  --from-clang "$id" sqlite3 'expanded-sql=string,borrow<stmt>' < sqlite.json
+reject twice-free 'Duplicate C free mapping' --free sqlite3_expanded_sql=free --free sqlite3_expanded_sql=free \
+  --direct "$id" sqlite3 < api.json
 reject unmarked 'Select borrow<stmt>' --from-clang "$id" sqlite3 column-count < sqlite.json
 reject other 'Select borrow<stmt>' --from-clang "$id" sqlite3 'column-count=borrow<blob>' < sqlite.json
 reject open 'sqlite3_open: Unsupported C type sqlite3 \* *\*$' --struct sqlite3_connection=sqlite3 \

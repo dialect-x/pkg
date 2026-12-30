@@ -102,6 +102,9 @@ interface path {
   make: func(mode: s32) -> result<token, s32>;
   token-id: func(value: borrow<token>) -> s32;
   drops: func() -> u32;
+  render: func(mode: u8) -> label;
+  mirror: func(mode: u8) -> tuple<string, label>;
+  releases: func() -> u32;
   name: func(value: string) -> string;
   optional-name: func(value: label) -> label;
   parts: func(value: string) -> tuple<string, label>;
@@ -123,9 +126,11 @@ dx build --target app -o strings.wasm
 wasm-tools component wit strings.wasm --json > strings.json
 dx run "$root/main.dx" --out parts=0,2 --out lookup_name=1 --success lookup_name=1 \
   --own make_token=1 --success make_token=7 \
+  --free render=a0 --free mirror=a0 --out mirror=1 \
   --buffer 'pad=3,uint8_t *,size_t,4' --out pad=2,5 --success pad=1 \
   --bytes 'matches=const uint8_t *, int, const void *, size_t' demo:strings/path@1.0.0 path \
   make=make_token token-id=token_id drops=drop_count \
+  render=render mirror=mirror releases=releases \
   name=out optional-name=optional_name parts=parts lookup=lookup_name matches=matches pad=pad < strings.json > path.h
 build_host "$root/tools/string-call.c" "$root/native/wit-command.c" -o example
 ./example strings.wasm success
@@ -134,6 +139,8 @@ check_error() {
   grep -Fq "$2" "$1.err"
 }
 check_error missing-handle 'Missing WIT resource'
+check_error allocated-null 'Expected a non-null C string'
+check_error allocated-invalid 'Expected UTF-8 from C string'
 check_error nul 'Embedded NUL in C string'
 check_error missing 'Expected a non-null C string'
 check_error no-output 'Expected a non-null C string'
@@ -156,6 +163,10 @@ struct path_token;
 int make_token(int, struct path_token *);
 int token_id(struct path_token *);
 uint32_t drop_count(void);
+const char *render(uint8_t);
+char *mirror(uint8_t, const char **);
+void a0(int *);
+uint32_t releases(void);
 int lookup_name(const char *, const char **);
 const char *out(char *);
 char *optional_name(const char *);
@@ -170,6 +181,8 @@ if "${CC:-cc}" -std=c11 -fsyntax-only -I. -I"$root/native" -isystem "$sdk/includ
   exit 1
 fi
 grep -Fq 'Wrong signature for make_token' wrong.log
+grep -Fq 'Wrong signature for render' wrong.log
+grep -Fq 'Wrong signature for a0' wrong.log
 grep -Fq 'Wrong signature for out' wrong.log
 grep -Fq 'Wrong signature for optional_name' wrong.log
 grep -Fq 'Wrong signature for parts' wrong.log

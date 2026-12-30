@@ -357,6 +357,40 @@
       (map/put direct name symbol)
       (binding/header source "demo:sample/api@1.0.0" "api" :direct direct))))
 
+(test "an allocated C return is mutable and released after copying the optional string"
+  (let/* [
+    (api (document "{'kind':{'option':'string'}}" "" (read-call "0")))
+    (releases ((map/create text/T text/T)))
+    (_ (map/put releases "api_read_all" "out"))]
+    (match (binding/direct-header api "demo:sample/api@1.0.0" "api" :releases releases)
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&api_read_all, char *(*)(void): 1,")
+          (text/contains h "_Generic(&out, void (*)(char *): 1, void (*)(void *): 1,")
+          (text/contains h (text/format "char *out = (api_read_all)();\n"
+            "  wit_val result = wit_write_nullable_c_string(c, out);\n"
+            "  if (out) wcb_free_api_read_all(out);\n  return result;"))))
+      (_ false))))
+
+(test "a deallocator needs a selected C function returning a string"
+  (let/* [
+    (release ((map/create text/T text/T)))
+    (status ((map/create text/T i32/T)))
+    (run (lambda [api]
+      (binding/direct-header api "demo:sample/api@1.0.0" "api" :releases release :success status)))
+    (valid (document "" "" (read-call "'string'")))
+    (_ (map/put release "api_read_all" "free"))]
+    (and
+      (result/is-ok (run valid))
+      (result/is-err (run (document "" "" (read-call "'u32'"))))
+      (result/is-err (binding/header valid "demo:sample/api@1.0.0" "api" :releases release))
+      (do (map/put status "api_read_all" 0)
+        (result/is-err (run (status-call "'string'" "'s32'"))))
+      (do (map/remove status "api_read_all") (map/put release "unused" "free") (result/is-err (run valid)))
+      (do (map/remove release "unused")
+        (array/all (array/literal text/T "" "free()" "wit_copy" "wcb_drop")
+          (lambda [name] (do (map/put release "api_read_all" name) (result/is-err (run valid)))))))))
+
 (test "direct optional strings use nullable pointers and keep typed siblings unchanged"
   (let source (document "{'kind':{'option':'string'}}" "" (text/format
     "'lookup':{'kind':'freestanding','params':[{'name':'key','type':0}],'result':0},"

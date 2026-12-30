@@ -247,6 +247,26 @@
       ((Ok wit) (text/contains wit "%read: func() -> tuple<u8, s32>;"))
       (_ false))))
 
+(test "Clang accepts an allocated char pointer only as an explicit string return"
+  (let/* [
+    (releases ((map/create text/T text/T)))
+    (run (lambda [ret arg choice]
+      (clang/interface (graph (function "copy" ret (array/literal text/T arg))) "demo:math/world@1.0.0" "api"
+        (array/literal text/T choice) :releases releases)))
+    (choice "copy=option<string>,string")]
+    (and
+      (result/is-err (run "char *" "const char *" choice))
+      (do (map/put releases "api_copy" "free")
+        (match (run "char *" "const char *" choice)
+          ((Ok s) (text/contains s "%copy: func(a0: string) -> option<string>;"))
+          (_ false)))
+      (result/is-err (run "char *" "char *" choice))
+      (result/is-err (run "const char *" "const char *" choice))
+      (result/is-err (run "int" "int" "copy"))
+      (result/is-err (run "char *" "int" "copy"))
+      (result/is-err (run "char *" "int" "copy=list<u8>"))
+      (do (map/put releases "api_copy" "free()") (result/is-err (run "char *" "const char *" choice))))))
+
 (test "borrowed string outputs consume nullability choices in native parameter order"
   (let/* [
     (params (array/literal text/T "const char **" "const char *" "const char * *" "int *"))

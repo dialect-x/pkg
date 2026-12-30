@@ -161,6 +161,7 @@ Omit [scalar outputs](#return-scalar-output-parameters) and [output buffers](#re
 | --- | --- | --- |
 | `const char *` | `string` | Borrows non-null, NUL-terminated UTF-8. |
 | `const char *` | `option<string>` | Allows a null pointer for absence. |
+| `char *` return marked with `--free` | `string` or `option<string>` | Copies and releases an [allocated string](#return-an-allocated-string). |
 | `const char **` marked with `--out` | `string` or `option<string>` | Receives a [borrowed string](#return-borrowed-strings) through a writable slot. |
 | `const uint8_t *` followed by `size_t` or an [explicit byte range](#borrow-a-byte-range) | `list<u8>` | Borrows a read-only byte range for the call. |
 | Writable pointer and byte count marked with `--buffer` | Omit | Accepts a `u32` length and returns that many bytes on success. |
@@ -362,7 +363,37 @@ wasm-tools component wit metadata.wit --json |
 The [guest](tools/clang-call.dx.in) checks the status and the copied strings after a second metadata call.
 SQLite guarantees the original strings only until the next SQLite API call.
 Without `--success`, every written string must stay readable through conversion even on failure.
-Use a typed callback for allocated strings that need a release, arrays of pointers or strings with a separate length.
+Use a typed callback for output slots that need a release, arrays of pointers or strings with a separate length.
+
+### Return an allocated string
+
+Use `--free SYMBOL=DEALLOCATOR` for a function that returns a new, NUL-terminated UTF-8 string as `char *`.
+Choose `string` for a required result or `option<string>` when the function can return `NULL`.
+A null pointer traps for a required result and becomes `none` for an optional result.
+A non-null empty string is present.
+
+For example, [SQLite](https://www.sqlite.org/c3ref/expanded_sql.html) lends the caller the original SQL and allocates a fresh string for the SQL with bound parameters expanded.
+Only the expanded text needs [`sqlite3_free`](https://www.sqlite.org/c3ref/free.html).
+Reuse the Clang graph in `api.json`.
+
+```sh
+id=demo:sqlite/api@1.0.0
+release=(--free sqlite3_expanded_sql=sqlite3_free)
+dx run "$root/main.dx" "${release[@]}" --from-clang "$id" sqlite3 \
+  'expanded-sql=option<string>,borrow<stmt>' 'sql=option<string>,borrow<stmt>' < api.json > text.wit
+wasm-tools component wit text.wit --json |
+  dx run "$root/main.dx" "${release[@]}" --direct "$id" sqlite3 > text.h
+```
+
+Pass the mapping to both commands because WIT records the guest type and omits native allocation details.
+The generated header checks that the function returns `char *` and that the deallocator takes `char *` or `void *` and returns `void`.
+The provider must declare both before including the header.
+The compiler can check the types but only the library contract identifies the matching deallocator.
+
+The binding copies the return value and any [borrowed outputs](#return-borrowed-strings) before calling the deallocator once on a non-null return.
+It also releases the string when conversion fails on invalid UTF-8.
+It never passes `NULL` to the deallocator.
+Use a typed callback if the deallocator needs extra arguments or an output parameter also needs a release.
 
 ### Borrow a native handle
 
@@ -543,7 +574,7 @@ Read only the declared bytes and copy them if they must survive the call.
 Embedded NUL and arbitrary non-UTF-8 bytes pass through unchanged.
 The [dX caller](tools/string-call.dx.in) supplies three arguments and the generated callback passes five to C.
 
-A direct `string` uses `const char *` in either direction.
+By default a direct `string` uses `const char *` in either direction.
 The binding copies the input to a NUL-terminated buffer for the call and traps on embedded NUL before invoking C.
 The result must be a borrowed, NUL-terminated UTF-8 string valid through the return conversion.
 It can point into the input.
@@ -552,7 +583,8 @@ For a nullable `const char *` parameter or result, use `option<string>`.
 Only `NULL` maps to `none`.
 A non-null pointer to an empty string maps to `some("")`.
 Present strings follow the same copying and validation rules as required strings.
-Use a typed callback for memory that requires a release, text that can contain NUL or any other option type.
+Use [`--free`](#return-an-allocated-string) for an allocated `char *` return.
+Use a typed callback for text that can contain NUL or any other option type.
 
 The [Layout example](../../../tools/README.md#use-the-same-c-function-on-the-host-and-in-wasm) uses a single C implementation with both generators.
 

@@ -266,6 +266,12 @@
       (if (text/= callee symbol) ""
         (text/format "static " (declaration p ret "(*const ") callee ")(" types ") = &" symbol ";\n")))))
 
+; Check the deallocator and bind it outside the callback so a parameter cannot shadow it.
+(fn deallocator [(name text/T) (symbol text/T)] text/T
+  (text/format "_Static_assert(_Generic(&" symbol ", void (*)(char *): 1, void (*)(void *): 1, default: 0), "
+    "\"Wrong signature for " symbol "\");\n"
+    "static void " name "(char *wcb_s) { (" symbol ")(wcb_s); }\n"))
+
 ; Disposes of a provisional handle before returning an error and leaves all other outputs unread.
 (fn failure [(p text/T) (ret def/Type) (outputs (array/T def/Type)) (code i32/T)] text/T
   (let report (text/format "return wit_result(false, " (write p ret "out") ");\n")
@@ -276,7 +282,7 @@
 
 ; Zero-initializes native output slots and transfers the result only after a successful status.
 (fn collect [(p text/T) (ret def/Type) (outputs (array/T def/Type)) (start text/T)
-  (success (option/T i32/T))] text/T
+  (success (option/T i32/T)) (release text/T :default "")] text/T
   (let/* [
     (locals (array/map-indexed outputs (lambda [i t]
       (match t
@@ -297,7 +303,9 @@
       (if (> count 1)
         (text/format "  wit_val fields[] = {" (if returned (text/format (write p ret "out") ", ") "")
           (text/join values ", ") "};\n") "")
-      "  return " (if (option/is-some success) (text/format "wit_result(true, " payload ")") payload) ";\n")))
+      (if (text/= release "")
+        (text/format "  return " (if (option/is-some success) (text/format "wit_result(true, " payload ")") payload) ";\n")
+        (text/format "  wit_val result = " payload ";\n  if (out) " release "(out);\n  return result;\n")))))
 
 (fn direct-input [(p text/T) (integers integer/T) (spans span/T) (i i32/T) (t def/Type)] (result/T Argument text/T)
   (match t
@@ -338,9 +346,12 @@
     (actual (text/join (array/map args (lambda [arg] (get arg value))) ", "))
     (start (text/format "(" callee ")(" actual))
     ; Keep scalar returns in the WIT type and native output slots in their declared C types.
-    (invoke (collect p (if (= (array/length outputs) 0) (get f ok) ret) outputs start (get plan success)))
+    (release (if (option/is-some (get plan release)) (text/format "wcb_free_" name) ""))
+    (signature (text/format (prototype p symbol callee ret args)
+      (match (get plan release) ((Some drop) (deallocator release drop)) ((None) ""))))
+    (invoke (collect p (if (= (array/length outputs) 0) (get f ok) ret) outputs start (get plan success) release))
     (reads (array/map args (lambda [arg] (get arg read))))]
-    (variant _ Ok (wrapper p f true (prototype p symbol callee ret args) invoke reads))))
+    (variant _ Ok (wrapper p f true signature invoke reads))))
 
 (fn registry [(kind text/T) (p text/T) (entries (array/T text/T))] text/T
   (if (= (array/length entries) 0) ""
@@ -443,6 +454,11 @@
           ((Scalar "bytes" _) (raise "Byte list results require a C output buffer or typed callback"))
           ((:as _ other) other)))
       (_ (raise "C output count disagrees with the WIT result"))))
+    (native-result (if (option/is-some (get plan release))
+      (match ret
+        ((Scalar (:as (:or "c_string" "nullable_c_string") kind) _) (variant def/Type Scalar kind "char *"))
+        (_ (raise "A C deallocator requires a string return")))
+      ret))
     (integers (get calls integers))
     (outputs (try/result (array/try-init n (lambda [i]
       (match (pair/make (output/buffer-at plan (array/get slots i)) (array/get items (+ extra i)))
@@ -452,7 +468,7 @@
         ([_ (:as (Resource _ _ (Output)) t)] (variant _ Ok t))
         ([_ (:as (Scalar _ _) t)] (variant _ Ok (integer/of-wit integers t)))
         (_ (raise "Expected a scalar C output")))))))]
-    (direct-call p (with f {ok ret}) target integers (span/select (get calls bytes) target) plan outputs)))
+    (direct-call p (with f {ok native-result}) target integers (span/select (get calls bytes) target) plan outputs)))
 
 (fn bind [(p text/T) (f def/Function) (direct (map/T text/T text/T)) (calls Calls)] (result/T text/T text/T)
   (match (map/get direct (get f name))
@@ -529,6 +545,7 @@
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
 ; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
+; @param releases Maps C functions returning allocated strings to their deallocators.
 (export/fn header [(document json/T) (id text/T) (prefix text/T)
   (providers (option/T (map/T text/T text/T)) :optional)
   (direct (option/T (map/T text/T text/T)) :optional)
@@ -538,7 +555,8 @@
   (success (option/T (map/T text/T i32/T)) :optional)
   (bytes (option/T (map/T text/T text/T)) :optional)
   (buffers (option/T (map/T text/T text/T)) :optional)
-  (owned (option/T (map/T text/T i32/T)) :optional)] (result/T text/T text/T)
+  (owned (option/T (map/T text/T i32/T)) :optional)
+  (releases (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (by-id (option/value-or providers ((map/create text/T text/T))))
@@ -546,7 +564,7 @@
     (do
       (try/result (check-providers api by-id))
       (if (= (map/size targets) (array/count-if (get api functions) (lambda [f] (map/contains targets (get f name)))))
-        (emit api targets by-id false structs integers (output/create outputs success buffers owned) bytes)
+        (emit api targets by-id false structs integers (output/create outputs success buffers owned releases) bytes)
         (raise "Unknown WIT function in direct C bindings")))))
 
 (fn used-resource [(api def/Interface) (resource def/Definition)] bool/T
@@ -570,6 +588,7 @@
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
 ; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
+; @param releases Maps C functions returning allocated strings to their deallocators.
 (export/fn direct-header [(document json/T) (id text/T) (prefix text/T)
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
@@ -578,7 +597,8 @@
   (success (option/T (map/T text/T i32/T)) :optional)
   (bytes (option/T (map/T text/T text/T)) :optional)
   (buffers (option/T (map/T text/T text/T)) :optional)
-  (owned (option/T (map/T text/T i32/T)) :optional)] (result/T text/T text/T)
+  (owned (option/T (map/T text/T i32/T)) :optional)
+  (releases (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (api (try/result (def/parse document id prefix)))
     (targets ((map/create text/T text/T)))
@@ -593,7 +613,7 @@
         (map/put targets (get f name)
           (option/value-or (mapping/lookup overrides (get f name)) (text/format prefix "_" (get f symbol))))))
       (try/result (mapping/check overrides "symbol"))
-      (emit api targets providers true structs integers (output/create outputs success buffers owned) bytes))))
+      (emit api targets providers true structs integers (output/create outputs success buffers owned releases) bytes))))
 
 ; Lists the linker names of a supported interface in declaration order, including method owners.
 (export/fn functions [(document json/T) (id text/T)] (result/T (array/T text/T) text/T)
