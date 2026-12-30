@@ -1,11 +1,13 @@
 #include "wit-command.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 // Compares a byte sequence at a given offset without interpreting NUL or high bytes.
-static bool matches(const uint8_t *data, size_t size, uint32_t offset, const uint8_t *part, size_t count) {
-  if (!data || !part) abort();
+static bool matches(const uint8_t *data, int length, uint32_t offset, const void *part, size_t count) {
+  if (!data || !part || length < 0) abort();
+  size_t size = (size_t)length;
   return offset <= size && count <= size - offset && (!count || !memcmp(data + offset, part, count));
 }
 
@@ -63,6 +65,16 @@ static bool path_piece(wit_call *c, uint8_t mode, wit_string *out, wit_bytes *er
     }
     case 5: *out = (wit_string){NULL, 1}; return true;
     case 6: *error = (wit_bytes){NULL, 1}; return false;
+    case 7: {
+      // The generated reader must reject this length before allocating or accessing any data.
+      wit_val args[] = {
+        {.kind = WASMTIME_COMPONENT_LIST, .of.list.size = (size_t)INT_MAX + 1},
+        {.kind = WASMTIME_COMPONENT_U32}, {.kind = WASMTIME_COMPONENT_LIST}
+      };
+      (void)wcb_call_path_matches(c, args);
+      *out = (wit_string){0};
+      return true;
+    }
     default: abort();
   }
 }

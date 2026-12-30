@@ -31,12 +31,14 @@ native=(--integer s64=sqlite3_int64 --integer u64=sqlite3_uint64
   --out sqlite3_status64=1,2 --out sqlite3_db_status=2,3 --out sqlite3_wal_checkpoint_v2=3,4
   --out sqlite3_table_column_metadata=4,5,6,7,8
   --success sqlite3_table_column_metadata=0 --success sqlite3_bind_int=0 --success sqlite3_db_status=0
+  --bytes 'sqlite3_blob_write=const void *, int' --success sqlite3_blob_write=0
   --symbol version=sqlite3_libversion --symbol wal-checkpoint=sqlite3_wal_checkpoint_v2)
 generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libversion-number threadsafe \
   'compileoption-get=option<string>' compileoption-used=string strlike=string,string \
   'stmt-readonly=borrow<stmt>' 'column-count=borrow<stmt>' 'column-name=option<string>,borrow<stmt>' \
   'bind-parameter-name=option<string>,borrow<stmt>' 'bind-parameter-count=borrow<stmt>' \
   'bind-parameter-index=borrow<stmt>,string' 'sql=option<string>,borrow<stmt>' \
+  'blob-bytes=borrow<blob>' 'blob-write=borrow<blob>,list<u8>' \
   'bind-int=borrow<stmt>' 'bind-int64=borrow<stmt>' 'bind-zeroblob64=borrow<stmt>' \
   'step=borrow<stmt>' 'column-int=borrow<stmt>' 'column-int64=borrow<stmt>' \
   'last-insert-rowid=borrow<connection>' 'set-last-insert-rowid=borrow<connection>' \
@@ -47,8 +49,9 @@ generate_sqlite "${native[@]}" --from-clang "$id" sqlite3 version=string libvers
 cat > sqlite/database.wit <<'WIT'
 package demo:sqlite@1.0.0;
 interface database {
-  use api.{connection, stmt};
+  use api.{connection, stmt, blob};
   open-memory: func() -> result<connection, s32>;
+  open-blob: func(db: borrow<connection>) -> result<blob, s32>;
   prepare-first: func(db: borrow<connection>, sql: string) -> result<option<stmt>, s32>;
 }
 WIT
@@ -124,6 +127,13 @@ for bad in '' -0 +1 01 x 2147483648 -2147483649; do
   reject "invalid-success-$bad" 'Invalid C success code' --success "sample_change=$bad" \
     --direct "$id" sqlite3 < api.json
 done
+reject missing-bytes 'Expected --bytes' --bytes sqlite3_blob_write --direct "$id" sqlite3 < api.json
+reject duplicate-bytes 'Duplicate C bytes mapping' --bytes 'sqlite3_blob_write=const void *, int' \
+  --bytes 'sqlite3_blob_write=const void *, size_t' --direct "$id" sqlite3 < api.json
+reject wrong-length 'Unsupported C type pair const void' --bytes 'sqlite3_blob_write=const void *, size_t' \
+  --from-clang "$id" sqlite3 'blob-write=borrow<blob>,list<u8>' < sqlite.json
+reject writable 'Unsupported C type void' --bytes 'sqlite3_blob_read=const void *, int' \
+  --from-clang "$id" sqlite3 'blob-read=borrow<blob>,list<u8>' < sqlite.json
 reject missing-out 'Expected --out' --out sample_change --direct "$id" sqlite3 < api.json
 reject duplicate-out 'Duplicate C output mapping' --out sample_change=0 --out sample_change=1 \
   --direct "$id" sqlite3 < api.json

@@ -33,11 +33,11 @@
     ((Some i) :when (and (or (! position) (>= i 0)) (text/= s (text/of-i32 i))) (variant _ Ok i))
     (_ (raise (text/format (if position "Invalid C output position " "Invalid C success code ") s)))))
 
-(struct Options [(structs (map/T text/T text/T)) (integers (map/T text/T text/T))
+(struct Options [(bytes (map/T text/T text/T)) (structs (map/T text/T text/T)) (integers (map/T text/T text/T))
   (symbols (map/T text/T text/T)) (outputs (map/T text/T (array/T i32/T))) (success (map/T text/T i32/T))])
 
 (fn options [] Options
-  (new Options ((map/create text/T text/T)) ((map/create text/T text/T)) ((map/create text/T text/T))
+  (new Options ((map/create text/T text/T)) ((map/create text/T text/T)) ((map/create text/T text/T)) ((map/create text/T text/T))
     ((map/create text/T (array/T i32/T))) ((map/create text/T i32/T))))
 
 (fn run [(args (array/T text/T)) (opts Options)] (result/T text/T text/T)
@@ -60,10 +60,11 @@
                 (map/put outputs symbol (try/result (array/try-map (text/split positions ",") (lambda [s] (number s true)))))
                 (run rest opts)))))
         (_ (raise "Expected --out SYMBOL=POSITIONS"))))
-    ((:array (:as (:or "--struct" "--integer" "--symbol") flag) entry :rest rest)
+    ((:array (:as (:or "--struct" "--integer" "--symbol" "--bytes") flag) entry :rest rest)
       (match (text/split entry "=")
         ((:array key name)
           (let table (match flag
+            ("--bytes" (get opts bytes))
             ("--struct" (get opts structs))
             ("--integer" (get opts integers))
             (_ (get opts symbols)))
@@ -71,26 +72,27 @@
               (raise (text/format "Duplicate C " (text/slice flag 2 (text/code-unit-length flag)) " mapping " key))
               (do (map/put table key name) (run rest opts)))))
         (_ (raise (match flag
+          ("--bytes" "Expected --bytes SYMBOL=TYPES")
           ("--struct" "Expected --struct PREFIX_RESOURCE=TAG")
           ("--integer" "Expected --integer TYPE=TYPEDEF")
           (_ "Expected --symbol FUNCTION=SYMBOL"))))))
     ((:array "--from-clang" id prefix :rest names)
-      (clang/interface (try/result (document "Clang")) id prefix names
+      (clang/interface (try/result (document "Clang")) id prefix names :bytes (get opts bytes)
         :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs) :success (get opts success)))
     ((:array "--direct" id prefix)
-      (binding/direct-header (try/result (document)) id prefix
+      (binding/direct-header (try/result (document)) id prefix :bytes (get opts bytes)
         :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs) :success (get opts success)))
     (_ :when (> (map/size (get opts symbols)) 0) (raise "Use --symbol with --from-clang or --direct"))
-    ((:array "--functions" id) :when (and (= (map/size (get opts structs)) 0)
+    ((:array "--functions" id) :when (and (= (map/size (get opts structs)) 0) (= (map/size (get opts bytes)) 0)
       (= (map/size (get opts integers)) 0) (= (map/size (get opts outputs)) 0) (= (map/size (get opts success)) 0))
       (result/map (binding/functions (try/result (document)) id)
         (lambda [names] (text/join (array/map names (lambda [s] (text/format s "\n"))) ""))))
     ((:array id prefix :rest rest) :when (! (text/starts-with id "--"))
       (let sources (try/result (bindings rest))
         (binding/header (try/result (document)) id prefix
-          :providers (get sources providers) :direct (get sources direct)
+          :providers (get sources providers) :direct (get sources direct) :bytes (get opts bytes)
           :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs) :success (get opts success))))
-    (_ (raise (text/format "Usage: wit-c [--struct PREFIX_RESOURCE=TAG | --integer TYPE=TYPEDEF | --out SYMBOL=POSITIONS | --success SYMBOL=CODE]... "
+    (_ (raise (text/format "Usage: wit-c [--struct PREFIX_RESOURCE=TAG | --integer TYPE=TYPEDEF | --bytes SYMBOL=TYPES | --out SYMBOL=POSITIONS | --success SYMBOL=CODE]... "
       "(INTERFACE PREFIX [OWNER=PREFIX | FUNCTION=SYMBOL ...] | [--symbol FUNCTION=SYMBOL]... "
       "(--direct INTERFACE PREFIX | --from-clang INTERFACE PREFIX FUNCTION[=TYPES] ...)) | wit-c --functions INTERFACE")))))
 

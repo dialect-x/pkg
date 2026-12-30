@@ -45,5 +45,6 @@
     ((:array _ "invalid-text") (do (host/path--piece 4) (raise ())))
     ((:array _ "null-text") (do (host/path--piece 5) (raise ())))
     ((:array _ "null-bytes") (do (host/path--piece 6) (raise ())))
+    ((:array _ "long-bytes") (do (host/path--piece 7) (raise ())))
     ((:array _ input) (do (host/path--name input) (raise ())))
     (_ (raise ()))))

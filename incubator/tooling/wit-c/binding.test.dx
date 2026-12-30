@@ -371,6 +371,59 @@
           (text/contains h "\"matches\", 3, 1, wcb_call_api_matches")))
       (_ false))))
 
+(fn byte-inputs [] json/T
+  (document (text/format "{'name':'chunk','kind':{'list':'u8'}},{'name':'data','kind':{'type':0}},"
+    "{'kind':{'result':{'ok':'s32','err':'s32'}}}") "'chunk':0,'data':1"
+    (text/format "'join':{'kind':'freestanding','params':[{'name':'a','type':1},"
+      "{'name':'offset','type':'s32'},{'name':'b','type':0}],'result':2}")))
+
+(fn byte-call [(types text/T) (slot i32/T :default 2)] (result/T text/T text/T)
+  (let/* [
+    (symbols ((map/create text/T text/T)))
+    (bytes ((map/create text/T text/T)))
+    (outputs ((map/create text/T (array/T i32/T))))
+    (success ((map/create text/T i32/T)))]
+    (do
+      (map/put symbols "join" "combine")
+      (map/put bytes "combine" types)
+      (map/put outputs "combine" (array/literal i32/T slot))
+      (map/put success "combine" 0)
+      (binding/direct-header (byte-inputs) "demo:sample/api@1.0.0" "api"
+        :symbols symbols :bytes bytes :outputs outputs :success success))))
+
+(test "a checked call narrows only the selected byte count next to an output"
+  (match (byte-call "const void *, size_t, const uint8_t *, int")
+    ((Ok h)
+      (and
+        (text/contains h "int32_t (*)(const void *, size_t, int32_t *, int32_t, const uint8_t *, int)")
+        (text/contains h "wit_bytes a0 = wit_read_bytes(c, &args[0]);")
+        (text/contains h "wit_bytes a2 = wit_read_bytes_int(c, &args[2]);")
+        (text/contains h "(wcb_target_api_join)(a0.data, a0.size, &v0, a1, a2.data, (int)a2.size)")
+        (text/contains h "if (out != 0) return wit_result(false, wit_write_s32(out));")))
+    (_ false)))
+
+(test "explicit byte layouts require one complete read-only pair per list and never split a pair"
+  (let valid "const uint8_t *,size_t,const void *,int"
+    (and
+      (result/is-ok (byte-call valid))
+      (result/is-err (byte-call valid :slot 1))
+      (result/is-err (byte-call valid :slot 4))
+      (array/all (array/literal text/T "" "const void *, int" (text/format valid ",")
+        (text/format valid ",const void *,int") "const void *, int, void *, size_t"
+        "const void *, int, const int *, size_t" "const void *, int, const void *, unsigned int"
+        "const void *, int, const void *, int extra")
+        (lambda [types] (result/is-err (byte-call types)))))))
+
+(test "a byte layout must name a direct function with a byte input"
+  (let/* [
+    (input (document "" "" (read-call "'s32'")))
+    (bytes ((map/create text/T text/T)))]
+    (do
+      (map/put bytes "api_read_all" "const void *, int")
+      (and
+        (result/is-err (binding/header input "demo:sample/api@1.0.0" "api" :bytes bytes))
+        (result/is-err (binding/direct-header input "demo:sample/api@1.0.0" "api" :bytes bytes))))))
+
 (test "a named byte list expands only at the selected C function"
   (let input (document "{'name':'octets','kind':{'list':'u8'}}" "'octets':0" (text/format
     "'put':{'kind':'freestanding','params':[{'name':'data','type':0}]},"

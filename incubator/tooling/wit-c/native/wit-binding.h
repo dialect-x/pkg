@@ -1,6 +1,7 @@
 #ifndef DX_WIT_BINDING_H
 #define DX_WIT_BINDING_H
 
+#include <limits.h>
 #include "wit.h"
 
 // Shares the component value representation with generated bindings.
@@ -125,6 +126,15 @@ wit_string wit_read_string(wit_call *, const wit_val *);
 
 // Packs a WIT byte list into temporary call storage.
 wit_bytes wit_read_bytes(wit_call *, const wit_val *);
+
+// Checks that the list length fits in a C int before packing the bytes.
+static inline wit_bytes wit_read_bytes_int(wit_call *call, const wit_val *v) {
+  if (v && v->kind == WASMTIME_COMPONENT_LIST && v->of.list.size > INT_MAX) {
+    wit_fail(call, "WIT byte count exceeds INT_MAX");
+    return (wit_bytes){0};
+  }
+  return wit_read_bytes(call, v);
+}
 
 // Validates and copies a UTF-8 slice including embedded NULs.
 wit_val wit_write_string(wit_call *, wit_string);
