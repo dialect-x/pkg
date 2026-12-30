@@ -20,12 +20,26 @@
         (do (t/drop--token live) (and valid (= (host/path--drops) 2)))))
     (_ false)))
 
+; Checks allocated strings before and after the native buffer is reused.
+(fn strings [] bool/T
+  (let saved (host/path--render 0)
+    (and
+      (= (host/path--releases) 1)
+      (option/is-none (host/path--render 2))
+      (= (host/path--releases) 1)
+      (match (host/path--render 1) ((Some "") true) (_ false))
+      (= (host/path--releases) 2)
+      (match saved ((Some "café") true) (_ false))
+      (match (host/path--mirror 0) (["café" (Some "café")] true) (_ false))
+      (= (host/path--releases) 3))))
+
 ; Checks direct handles, strings, byte spans and length-delimited inputs and results.
 (export/fn run--run [] (result/T unit/T unit/T)
   (match (host/environment--get-arguments)
     ((:array _ "success")
       (if (and
         (handles)
+        (strings)
         (text/= (host/path--name "root/notes/🍋.txt") "🍋.txt")
         (text/= (host/path--name "dir/") "")
         (match (host/path--lookup "root/notes.txt") ((Ok "notes.txt") true) (_ false))
@@ -59,6 +73,8 @@
         (match (host/path--piece 2) ((Ok "") true) (_ false))
         (match (host/path--piece 3) ((Err b) (= (byte-array/length b) 0)) (_ false)))
         (variant _ Ok ()) (raise ())))
+    ((:array _ "allocated-null") (do (host/path--mirror 2) (raise ())))
+    ((:array _ "allocated-invalid") (do (host/path--render 3) (raise ())))
     ((:array _ "missing-handle") (do (host/path--make 4) (raise ())))
     ((:array _ "no-output") (do (host/path--lookup "unwritten") (raise ())))
     ((:array _ "nul") (do (host/path--name "stop\u0000here") (raise ())))

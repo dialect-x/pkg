@@ -4,6 +4,41 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Reuses one allocation and poisons its contents on every release.
+static char buffer[6];
+static bool pending;
+static uint32_t release_count;
+
+static char *render(uint8_t mode) {
+  if (mode > 3 || pending) abort();
+  if (mode == 2) return NULL;
+  pending = true;
+  if (mode == 0) memcpy(buffer, "caf\xc3\xa9", sizeof buffer);
+  else if (mode == 1) buffer[0] = '\0';
+  else {
+    buffer[0] = (char)0xff;
+    buffer[1] = '\0';
+  }
+  return buffer;
+}
+
+// Both fields must be copied before the same storage is released.
+static char *mirror(uint8_t mode, const char **alias) {
+  char *s = render(mode);
+  *alias = s;
+  return s;
+}
+
+// Uses a name that the generated callback also uses for its first argument.
+static void a0(char *s) {
+  if (!pending || s != buffer) abort();
+  memset(buffer, '!', sizeof buffer - 1);
+  pending = false;
+  ++release_count;
+}
+
+static uint32_t releases(void) { return release_count; }
+
 struct path_token { int id; };
 static struct path_token live = {101}, failed = {202};
 static uint32_t dropped;
@@ -150,5 +185,6 @@ static bool check_text(void) {
 int main(int argc, char **argv) {
   if (!check_text()) return 2;
   const wit_provider provider = {&path_interface, NULL};
-  return wit_command(argc, argv, &provider, 1);
+  int rc = wit_command(argc, argv, &provider, 1);
+  return pending ? 2 : rc;
 }

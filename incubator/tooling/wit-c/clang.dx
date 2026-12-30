@@ -48,6 +48,11 @@
       (let id (type-id f) (and (text/starts-with id "c:") (text/ends-with id suffix)))))))
 
 ; Accepts an explicit integer mapping only for a named C typedef.
+(fn string-type [(p Selection) (mode text/T)] (result/T text/T text/T)
+  (match (iter/next (get p choices))
+    ((Some (:as (:or "string" "option<string>") t)) (variant _ Ok t))
+    (_ (raise (text/format "Select string or option<string> for each " mode)))))
+
 (fn scalar [(name text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
   (match name
     ((:or "bool" "_Bool") (variant _ Ok "bool"))
@@ -61,10 +66,7 @@
     ("uint64_t" (variant _ Ok "u64"))
     ("float" (variant _ Ok "f32"))
     ("double" (variant _ Ok "f64"))
-    ("const char *"
-      (match (iter/next (get p choices))
-        ((Some (:as (:or "string" "option<string>") t)) (variant _ Ok t))
-        (_ (raise "Select string or option<string> for each borrowed const char *"))))
+    ("const char *" (string-type p "borrowed const char *"))
     (_
       (match (integer/of-c (get p integers) name)
         ((Some kind) :when (typedef parts name) (variant _ Ok kind))
@@ -200,7 +202,10 @@
     (sig (field symbol "functionSignature"))
     (returns (try/result (fragments sig "returns")))
     (ret (try/result (spelling returns)))
-    (value (if (text/= ret "void") "" (try/result (scalar ret returns p))))
+    (value (if (option/is-some (get (get p plan) release))
+      (if (text/= ret "char *") (try/result (string-type p "allocated char *"))
+        (raise "A C deallocator requires a char * return"))
+      (if (text/= ret "void") "" (try/result (scalar ret returns p)))))
     (_ (if (and checked (! (text/= value "s32"))) (raise "A C success code requires an s32 return value") ()))
     (args (match (json/field sig "parameters")
       ((Some (Array items)) items)
@@ -291,6 +296,7 @@
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
 ; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
+; @param releases Maps C functions returning allocated strings to their deallocators.
 (export/fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
@@ -299,7 +305,8 @@
   (success (option/T (map/T text/T i32/T)) :optional)
   (bytes (option/T (map/T text/T text/T)) :optional)
   (buffers (option/T (map/T text/T text/T)) :optional)
-  (owned (option/T (map/T text/T i32/T)) :optional)] (result/T text/T text/T)
+  (owned (option/T (map/T text/T i32/T)) :optional)
+  (releases (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (_ (try/result (def/check-prefix prefix)))
     (_ (if (= (array/length names) 0) (raise "Select one or more C functions") ()))
@@ -307,7 +314,7 @@
       ((Some value) (get value path))
       (_ (raise "Expected namespace:package/interface@version"))))
     (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T)))
-      (try/result (integer/create integers)) (output/create outputs success buffers owned)
+      (try/result (integer/create integers)) (output/create outputs success buffers owned releases)
       (mapping/create symbols) (mapping/create bytes))))]
     (match (text/split-once path "/")
       ((Some [pkg name])

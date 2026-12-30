@@ -99,6 +99,10 @@
               (match (incoming/api--bind-int first 0 1) ((Err 25) true) (_ false))
               (result/is-ok (incoming/api--bind-int first 1 42))
               (result/is-ok (incoming/api--bind-int first 2 -7))
+              (match (incoming/api--expanded-sql first)
+                ((Some "SELECT 42 AS \"☀\", -7, 42, NULL, NULL, length(NULL)") true)
+                ((None) (= (incoming/api--compileoption-used "OMIT_TRACE") 1))
+                (_ false))
               (= (incoming/api--bind-int64 first 3 min) 0)
               (= (incoming/api--bind-int64 first 4 max) 0)
               ; Truncation would bind 23 bytes instead of reporting SQLITE_TOOBIG.

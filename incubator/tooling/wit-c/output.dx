@@ -9,12 +9,14 @@
 
 ; Tracks the output and status declarations for one interface.
 (export/struct T [(slots (mapping/T (array/T i32/T))) (success (mapping/T i32/T))
-  (buffers (mapping/T text/T)) (owned (mapping/T i32/T))])
+  (buffers (mapping/T text/T)) (owned (mapping/T i32/T)) (releases (mapping/T text/T))])
 
 ; Starts a fresh usage check for the Clang importer or the header generator.
 (export/fn create [(slots (option/T (map/T text/T (array/T i32/T)))) (success (option/T (map/T text/T i32/T)))
-  (buffers (option/T (map/T text/T text/T))) (owned (option/T (map/T text/T i32/T)))] T
-  (new T (mapping/create slots) (mapping/create success) (mapping/create buffers) (mapping/create owned)))
+  (buffers (option/T (map/T text/T text/T))) (owned (option/T (map/T text/T i32/T)))
+  (releases (option/T (map/T text/T text/T)))] T
+  (new T (mapping/create slots) (mapping/create success) (mapping/create buffers) (mapping/create owned)
+    (mapping/create releases)))
 
 ; Rejects mappings for unselected C functions.
 (export/fn check [(table T)] (result/T unit/T text/T)
@@ -22,7 +24,8 @@
     (try/result (mapping/check (get table slots) "output"))
     (try/result (mapping/check (get table success) "success"))
     (try/result (mapping/check (get table buffers) "buffer"))
-    (mapping/check (get table owned) "own")))
+    (try/result (mapping/check (get table owned) "own"))
+    (mapping/check (get table releases) "free")))
 
 (fn positions [(table T) (symbol text/T)] (result/T (array/T i32/T) text/T)
   (match (mapping/lookup (get table slots) symbol)
@@ -34,7 +37,8 @@
 (export/struct Buffer [(slot i32/T) (data text/T) (count text/T) (limit i32/T)])
 
 ; Orders all output positions, including the first slot of the writable span.
-(export/struct Plan [(slots (array/T i32/T)) (buffer (option/T Buffer)) (owned bool/T) (success (option/T i32/T))])
+(export/struct Plan [(slots (array/T i32/T)) (buffer (option/T Buffer)) (owned bool/T) (success (option/T i32/T))
+  (release (option/T text/T))])
 
 (fn number [(s text/T)] (result/T i32/T text/T)
   (match (text/parse-i32 s)
@@ -57,17 +61,22 @@
   (let/* [
     (slots (try/result (positions table symbol)))
     (success (mapping/lookup (get table success) symbol))
-    (buffer (mapping/lookup (get table buffers) symbol))]
+    (buffer (mapping/lookup (get table buffers) symbol))
+    (release (mapping/lookup (get table releases) symbol))
+    (_ (match release
+      ((Some name) :when (! (def/c-symbol name)) (raise (text/format "Invalid C deallocator " name)))
+      ((Some _) :when (option/is-some success) (raise "A C status cannot be an allocated string"))
+      (_ ())))]
     (match (mapping/lookup (get table owned) symbol)
       ((Some _) :when (! (option/is-some success)) (raise "An owned C output requires a success code"))
       ((Some _) :when (or (> (array/length slots) 0) (option/is-some buffer))
         (raise "An owned handle must be the only C output"))
       ((Some at)
         (if (< at 0) (raise "Invalid C output position")
-          (variant _ Ok (new Plan (array/literal i32/T at) (variant _ None) true success))))
+          (variant _ Ok (new Plan (array/literal i32/T at) (variant _ None) true success release))))
       ((None)
         (match buffer
-          ((None) (variant _ Ok (new Plan slots (variant _ None) false success)))
+          ((None) (variant _ Ok (new Plan slots (variant _ None) false success release)))
           ((Some _) :when (! (option/is-some success)) (raise "A C output buffer requires a success code"))
           ((Some spec)
             (let/* [
@@ -76,7 +85,7 @@
               (index (array/count-if slots (lambda [slot] (< slot at))))
               (all (array/init (+ 1 (array/length slots)) (lambda [i]
                 (if (= i index) at (array/get slots (if (< i index) i (- i 1)))))))]
-              (variant _ Ok (new Plan all (variant _ Some span) false success)))))))))
+              (variant _ Ok (new Plan all (variant _ Some span) false success release)))))))))
 
 ; Finds the writable pointer at a native parameter position.
 (export/fn buffer-at [(plan Plan) (position i32/T)] (option/T Buffer)
