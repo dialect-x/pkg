@@ -20,6 +20,25 @@
         (do (t/drop--token live) (and valid (= (host/path--drops) 2)))))
     (_ false)))
 
+; Check both sibling fields and the provisional drop while the first handle is still live.
+(fn outputs [] bool/T
+  (match (host/path--locate 1)
+    ((Ok {item-0 name item-1 (Some live) item-2 code})
+      (let valid (and
+        (text/= name "first")
+        (= code 17)
+        (= (host/path--drops) 4)
+        (match (host/path--locate 2) ((Err -23) true) (_ false))
+        (= (host/path--drops) 5)
+        (= (host/path--token-id live) 101)
+        (match (host/path--locate 3)
+          ((Ok {item-0 "none" item-1 (None) item-2 91}) true)
+          (_ false))
+        (= (host/path--drops) 5)
+        (= (host/path--token-id live) 101))
+        (do (t/drop--token live) (and valid (= (host/path--drops) 6)))))
+    (_ false)))
+
 ; Reuses a pointer only after the previous owner has dropped it.
 (fn factories [] bool/T
   (let/* [
@@ -58,6 +77,7 @@
       (if (and
         (handles)
         (factories)
+        (outputs)
         (strings)
         (text/= (host/path--name "root/notes/🍋.txt") "🍋.txt")
         (text/= (host/path--name "dir/") "")
@@ -96,6 +116,7 @@
     ((:array _ "allocated-null") (do (host/path--mirror 2) (raise ())))
     ((:array _ "allocated-invalid") (do (host/path--render 3) (raise ())))
     ((:array _ "null-return") (do (host/path--token--constructor 0) (raise ())))
+    ((:array _ "invalid-sibling") (do (host/path--piece 9) (raise ())))
     ((:array _ "missing-handle") (do (host/path--make 4) (raise ())))
     ((:array _ "no-output") (do (host/path--lookup "unwritten") (raise ())))
     ((:array _ "nul") (do (host/path--name "stop\u0000here") (raise ())))

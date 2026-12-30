@@ -365,6 +365,35 @@
       (array/all (array/literal text/T "api_row *" "const api_row **" "api_row ***" "const char **" "double *")
         (lambda [raw] (result/is-err (run raw 3 selection)))))))
 
+(test "Clang keeps an optional handle between checked outputs in C declaration order"
+  (let/* [
+    (outputs ((map/create text/T (array/T i32/T))))
+    (owned ((map/create text/T i32/T)))
+    (success ((map/create text/T i32/T)))
+    (decl (function "scan" "int" (array/literal text/T "const char **" "const uint8_t *" "size_t"
+      "struct api_row * *" "int *")))
+    (run (lambda [selection]
+      (clang/interface (graph decl) "demo:math/world@1.0.0" "api" (array/literal text/T selection)
+        :outputs outputs :owned owned :success success)))
+    (name "scan=string,list<u8>,option<own<row>>")
+    (_ (map/put success "api_scan" -7))
+    (_ (map/put outputs "api_scan" (array/literal i32/T 0 4)))
+    (_ (map/put owned "api_scan" 3))]
+    (and
+      (match (run name)
+        ((Ok s)
+          (text/= s (text/format "package %demo:%math@1.0.0;\n\ninterface %world {\n"
+            "  resource %row;\n"
+            "  %scan: func(a0: list<u8>) -> result<tuple<string, option<%row>, s32>, s32>;\n}\n")))
+        (_ false))
+      (result/is-ok (run "scan=string,list<u8>,own<row>"))
+      (result/is-err (run "scan=string,list<u8>,option<borrow<row>>"))
+      (result/is-err (run "scan=string,list<u8>,option<own<other>>"))
+      (do (map/put owned "api_scan" 2) (result/is-err (run name)))
+      (do (map/put owned "api_scan" 4) (result/is-err (run name)))
+      (do (map/put owned "api_scan" 3) (map/put outputs "api_scan" (array/literal i32/T 0 3 4))
+        (result/is-err (run name))))))
+
 (test "Clang requires a matching borrow for input pointers and rejects indirect inputs"
   (let f (function "count" "int" (array/literal text/T "api_row *"))
     (and

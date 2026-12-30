@@ -282,13 +282,33 @@
     "\"Wrong signature for " symbol "\");\n"
     "static void " name "(char *wcb_s) { (" symbol ")(wcb_s); }\n"))
 
+; At most one output owns a handle.
+; Keep its tuple field separate from the provider's resource index.
+(fn transfer [(outputs (array/T def/Type)) (i i32/T)] (option/T (pair/T i32/T i32/T))
+  (match (array/maybe-get outputs i)
+    ((Some (:or (Resource _ slot (Output)) (NullableResource _ slot))) (variant _ Some (pair/make i slot)))
+    ((Some _) (transfer outputs (+ i 1)))
+    ((None) (variant _ None))))
+
 ; Disposes of a provisional handle before returning an error and leaves all other outputs unread.
-(fn failure [(p text/T) (ret def/Type) (outputs (array/T def/Type)) (code i32/T)] text/T
+(fn failure [(p text/T) (ret def/Type) (owner (option/T (pair/T i32/T i32/T))) (code i32/T)] text/T
   (let report (text/format "return wit_result(false, " (write p ret "out") ");\n")
-    (match outputs
-      ((:array (Resource _ i (Output)))
-        (text/format "  if (out != " code ") {\n    wit_discard(c, " i ", v0);\n    " report "  }\n"))
+    (match owner
+      ((Some [i slot])
+        (text/format "  if (out != " code ") {\n    wit_discard(c, " slot ", v" i ");\n    " report "  }\n"))
       (_ (text/format "  if (out != " code ") " report)))))
+
+; Lift the other fields first so a conversion error makes wit_own discard the pointer.
+; C does not guarantee the order of evaluations within the initializer.
+(fn tuple-fields [(first text/T) (values (array/T text/T)) (owner (option/T (pair/T i32/T i32/T)))] text/T
+  (let last (match owner
+    ((Some [i _])
+      (let value (array/get values i)
+        (do
+          (array/set values i "wit_unit()")
+          (text/format "  fields[" i "] = " value ";\n"))))
+    ((None) ""))
+    (text/format "  wit_val fields[] = {" first (text/join values ", ") "};\n" last)))
 
 ; Zero-initializes native output slots and transfers the result only after a successful status.
 (fn collect [(p text/T) (ret def/Type) (outputs (array/T def/Type)) (start text/T)
@@ -298,6 +318,7 @@
       (match t
         ((Scalar "bytes" _) "")
         (_ (local p t (text/format "v" i)))))))
+    (owner (transfer outputs 0))
     (values (array/map-indexed outputs (lambda [i t] (write p t (text/format "v" i)))))
     (returned (and (has-value ret) (! (option/is-some success))))
     (count (+ (array/length values) (if returned 1 0)))
@@ -308,11 +329,10 @@
     (text/format (text/join locals "") "  " (if (has-value ret) (text/format (declaration p ret "out") " = ") "")
       start ");\n"
       (match success
-        ((Some code) (failure p ret outputs code))
+        ((Some code) (failure p ret owner code))
         ((None) ""))
       (if (> count 1)
-        (text/format "  wit_val fields[] = {" (if returned (text/format (write p ret "out") ", ") "")
-          (text/join values ", ") "};\n") "")
+        (tuple-fields (if returned (text/format (write p ret "out") ", ") "") values owner) "")
       (if (text/= release "")
         (text/format "  return " (if (option/is-some success) (text/format "wit_result(true, " payload ")") payload) ";\n")
         (text/format "  wit_val result = " payload ";\n  if (out) " release "(out);\n  return result;\n")))))
@@ -402,7 +422,7 @@
     (_ t)))
 
 (struct Calls [(names (map/T text/T def/Type)) (tuples (map/T text/T (array/T def/Part)))
-  (used-tuples (set/T text/T)) (integers integer/T) (outputs output/T) (bytes (mapping/T text/T))])
+  (used-tuples (set/T text/T)) (resources (set/T i32/T)) (integers integer/T) (outputs output/T) (bytes (mapping/T text/T))])
 
 ; Resolves aliases after their dependencies and keeps tuple fields for C outputs.
 (fn direct-types [(types (array/T def/Definition)) (calls Calls)] unit/T
@@ -426,12 +446,13 @@
               (_ ())))
           (_ ())))))))
 
-(fn direct-type [(names (map/T text/T def/Type)) (t def/Type) (input bool/T)] (result/T def/Type text/T)
-  (match (underlying names t)
+(fn direct-type [(calls Calls) (t def/Type) (input bool/T)] (result/T def/Type text/T)
+  (match (underlying (get calls names) t)
     ((Scalar "string" _) (variant _ Ok (variant _ Scalar "c_string" "const char *")))
-    ((:as (Resource _ _ (Input)) value) :when input (variant _ Ok value))
-    ((:or (Resource _ _ _) (NullableResource _ _))
-      (raise "An owned handle must be the only C output"))
+    ((:as (Resource _ i (Input)) value) :when input
+      (do (set/insert (get calls resources) i) (variant _ Ok value)))
+    ((:as (:or (Resource _ i (Output)) (NullableResource _ i)) value) :when (! input)
+      (do (set/insert (get calls resources) i) (variant _ Ok value)))
     ((:as (:or (Unit) (Scalar _ _)) value) (variant _ Ok value))
     (_ (raise "Direct C bindings require scalars, strings, optional strings, byte lists or borrowed resources"))))
 
@@ -447,8 +468,8 @@
             (do
               (if (< (array/length parts) 2) (raise "Use a scalar for a single C output") ())
               (set/insert (get calls used-tuples) name)
-              (array/try-map parts (lambda [part] (direct-type names (get part item) false)))))))
-      (_ (variant _ Ok (array/literal _ (try/result (direct-type names ok false))))))))
+              (array/try-map parts (lambda [part] (direct-type calls (get part item) false)))))))
+      (_ (variant _ Ok (array/literal _ (try/result (direct-type calls ok false))))))))
 
 (fn bind-outputs [(p text/T) (f def/Function) (target text/T) (calls Calls) (plan output/Plan)]
   (result/T text/T text/T)
@@ -456,13 +477,7 @@
     (success (get plan success))
     (slots (get plan slots))
     (n (array/length slots))
-    (items (match (underlying (get calls names) (get f ok))
-      ((:as (Resource _ _ (Output)) t) :when (get plan owned) (array/literal def/Type t))
-      (_ :when (get plan owned) (raise "Expected an owned resource in the success arm"))
-      ((:as (:or (Resource _ _ (Output)) (NullableResource _ _)) t)
-        (if (or (!= n 0) (option/is-some success)) (raise "An owned handle must be the only C output")
-          (array/literal def/Type t)))
-      (_ (try/result (results calls (get f ok))))))
+    (items (try/result (results calls (get f ok))))
     (extra (- (array/length items) n))
     (ret (match success
       ((Some _) :when (= extra 0)
@@ -472,6 +487,8 @@
       ((None) :when (= extra 0) (variant def/Type Unit))
       ((None) :when (= extra 1)
         (match (array/get items 0)
+          ((:or (Resource _ _ _) (NullableResource _ _)) :when (> n 0)
+            (raise "A resource pointer return cannot be combined with output parameters"))
           ((Scalar "bytes" _) (raise "Byte list results require a C output buffer or typed callback"))
           ((:as _ other) other)))
       (_ (raise "C output count disagrees with the WIT result"))))
@@ -482,11 +499,13 @@
       ret))
     (integers (get calls integers))
     (outputs (try/result (array/try-init n (lambda [i]
-      (match (pair/make (output/buffer-at plan (array/get slots i)) (array/get items (+ extra i)))
-        ([(Some _) (:as (Scalar "bytes" _) t)] (variant _ Ok t))
-        ([(Some _) _] (raise "Expected a byte list result for the C output buffer"))
+      (match (pair/make (get (array/get slots i) kind) (array/get items (+ extra i)))
+        ([(Span _) (:as (Scalar "bytes" _) t)] (variant _ Ok t))
+        ([(Span _) _] (raise "Expected a byte list result for the C output buffer"))
+        ([(Handle) (:as (:or (Resource _ _ (Output)) (NullableResource _ _)) t)] (variant _ Ok t))
+        ([(Handle) _] (raise "Expected an owned resource at the C handle output"))
         ([_ (Scalar "bytes" _)] (raise "Byte list results require a C output buffer or typed callback"))
-        ([_ (:as (Resource _ _ (Output)) t)] (variant _ Ok t))
+        ([_ (:or (Resource _ _ _) (NullableResource _ _))] (raise "An owned handle output requires --own"))
         ([_ (:as (Scalar _ _) t)] (variant _ Ok (integer/of-wit integers t)))
         (_ (raise "Expected a scalar C output")))))))]
     (direct-call p (with f {ok native-result}) target integers (span/select (get calls bytes) target) plan outputs)))
@@ -503,9 +522,8 @@
           (if (option/is-some success) (raise "A C success code requires a WIT result") ())))
         (_ (if (def/c-symbol target)
           () (raise (text/format "Invalid direct C symbol " target))))
-        (names (get calls names))
         (params (try/result (array/try-map (get f params) (lambda [arg]
-          (variant _ Ok (with arg {item (try/result (direct-type names (get arg item) true))}))))))]
+          (variant _ Ok (with arg {item (try/result (direct-type calls (get arg item) true))}))))))]
         (bind-outputs p (with f {params params}) target calls plan)))))
 
 (fn emit [(api def/Interface) (direct (map/T text/T text/T)) (providers (map/T text/T text/T))
@@ -518,15 +536,15 @@
     (types (get api types))
     (names ((map/create text/T def/Type)))
     (tuples ((map/create text/T (array/T def/Part))))
-    (calls (new Calls names tuples ((set/create text/T)) integers outputs (mapping/create bytes)))
+    (calls (new Calls names tuples ((set/create text/T)) ((set/create i32/T)) integers outputs (mapping/create bytes)))
     (_ (if (= (map/size direct) 0) () (direct-types types calls)))
-    (_ (if (and only-direct (! (array/all (get api resources) (lambda [d] (used-resource api names d)))))
-      (raise "Direct C bindings require a borrow or an owned result for each resource") ()))
     (structs (option/value-or tags ((map/create text/T text/T))))
     (_ (try/result (def/check-structs structs (array/map (get api resources) (lambda [d]
       (resource-name p d providers))))))
     (callbacks (try/result (array/try-map (get api functions) (lambda [f]
       (result/map-error (bind p f direct calls) (lambda [s] (text/format (get f name) " - " s)))))))
+    (_ (if (and only-direct (!= (set/size (get calls resources)) (array/length (get api resources))))
+      (raise "Direct C bindings require a borrow or an owned result for each resource") ()))
     (_ (try/result (integer/check integers)))
     (_ (try/result (output/check outputs)))
     (_ (try/result (mapping/check (get calls bytes) "bytes")))
@@ -571,7 +589,7 @@
 ; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
-; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
+; @param owned Maps C symbols to the position of a required or optional handle slot that transfers ownership even on failure.
 ; @param releases Maps C functions returning allocated strings to their deallocators.
 ; @param drops Maps locally declared WIT resource names to C destructors that consume the handle.
 (export/fn header [(document json/T) (id text/T) (prefix text/T)
@@ -596,16 +614,6 @@
         (emit api targets by-id false structs integers (output/create outputs success buffers owned releases) bytes drops)
         (raise "Unknown WIT function in direct C bindings")))))
 
-(fn used-resource [(api def/Interface) (names (map/T text/T def/Type)) (resource def/Definition)] bool/T
-  (let name (def/ident (get resource name))
-    (array/any (get api functions) (lambda [f]
-      (or
-        (match (underlying names (get f ok))
-          ((:or (Resource t _ (Output)) (NullableResource t _)) (text/= t name))
-          (_ false))
-        (array/any (get f params) (lambda [arg]
-          (match (underlying names (get arg item)) ((Resource t _ (Input)) (text/= t name)) (_ false)))))))))
-
 ; Binds every function to a C declaration visible before the generated header.
 ; Accepts scalars, borrowed UTF-8 C strings, optional strings, byte list inputs and their aliases.
 ; Borrows input resources and transfers owned pointer returns to the guest.
@@ -619,7 +627,7 @@
 ; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
-; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
+; @param owned Maps C symbols to the position of a required or optional handle slot that transfers ownership even on failure.
 ; @param releases Maps C functions returning allocated strings to their deallocators.
 ; @param drops Maps locally declared WIT resource names to C destructors that consume the handle.
 (export/fn direct-header [(document json/T) (id text/T) (prefix text/T)

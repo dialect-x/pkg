@@ -1,6 +1,12 @@
 #include <sqlite3.h>
 #include <string.h>
 #include "api.h"
+
+// Keep the C byte count tied to the terminated input instead of accepting an independent guest length.
+static int prepare_first(sqlite3 *db, const char *sql, sqlite3_stmt **stmt, const char **tail) {
+  return sqlite3_prepare_v2(db, sql, -1, stmt, tail);
+}
+
 #include "database.h"
 #include "wit-command.h"
 
@@ -30,20 +36,9 @@ static void sqlite3_drop_blob(sqlite3_blob *blob) {
   if (sqlite3_blob_close(blob) == SQLITE_OK) ++blobs;
 }
 
-// Returns no statement for empty input and preserves SQLite's error code on failure.
-static bool db_prepare_first(wit_call *c, db_connection *db, wit_string input,
-                             db_option_own_stmt *out, int32_t *error) {
-  const char *sql = wit_terminate(c, input);
-  if (!sql) return false;
-  *error = sqlite3_prepare_v2(db, sql, -1, &out->value, NULL);
-  if (*error != SQLITE_OK) return false;
-  out->present = out->value != NULL;
-  return true;
-}
-
 // Counts both live connections and the handle SQLite returned with SQLITE_CANTOPEN.
 int main(int argc, char **argv) {
   const wit_provider providers[] = {{&sqlite3_interface, NULL}, {&db_interface, NULL}};
   int rc = wit_command(argc, argv, providers, 2);
-  return finalized == 4 && closed == 3 && blobs == 1 && strings == 2 ? rc : 1;
+  return finalized == 6 && closed == 3 && blobs == 1 && strings == 2 ? rc : 1;
 }

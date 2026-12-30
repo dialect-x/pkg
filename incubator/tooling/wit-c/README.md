@@ -167,7 +167,7 @@ Omit [scalar outputs](#return-scalar-output-parameters) and [output buffers](#re
 | Writable pointer and byte count marked with `--buffer` | Omit | Accepts a `u32` length and returns that many bytes on success. |
 | `prefix_name *` argument or a mapped struct pointer | `borrow<name>` | Borrows a non-null [resource](#borrow-a-native-handle) for the call. |
 | `prefix_name *` return or a mapped struct pointer | `own<name>` or `option<own<name>>` | Transfers a [new handle](#return-a-handle-directly) directly. |
-| `prefix_name **` or a mapped struct double pointer marked with `--own` | `own<name>` | Returns a [new handle](#return-a-native-handle) through a writable slot. |
+| `prefix_name **` or a mapped struct double pointer marked with `--own` | `own<name>` or `option<own<name>>` | Returns a [new handle](#return-a-native-handle) through a writable slot. |
 
 For instance, `'lookup=option<string>,string,list<u8>'` selects a nullable string result, a required string input and a byte span.
 Check the library's documentation for ownership, encoding and buffer length requirements.
@@ -486,8 +486,8 @@ Use a typed callback when a child must keep its parent alive, a null pointer car
 
 Use `--own SYMBOL=POSITION` with [`--success`](#check-a-c-status-before-reading-outputs) for a C function that writes one new handle through a struct double pointer.
 The zero-based position counts native parameters.
-Choose `own<name>` for this pointer in the Clang selection.
-A handwritten interface uses the resource name as the success type.
+Choose `own<name>` for a required pointer or `option<own<name>>` if a successful call can leave the slot null.
+Use `name` or `option<name>` in the WIT success type.
 
 For example, [`sqlite3_open`](https://www.sqlite.org/c3ref/open.html) takes a filename and a `sqlite3 **`.
 Reuse the Clang graph in `api.json` and the [struct mapping](#borrow-a-native-handle) for a connection.
@@ -508,14 +508,31 @@ open: func(a0: string) -> result<connection, s32>;
 Include `sqlite3.h` before `open.h` to supply both functions.
 The binding starts with a null pointer.
 On success the guest receives the new handle.
-A null pointer on success traps.
+For this required handle a null pointer on success traps.
 On failure it passes any non-null handle to the same destructor before returning the original error code.
 SQLite can return a connection that [needs closing](https://www.sqlite.org/c3ref/close.html) even when opening the database fails.
 
 Use this mapping only when the slot is always null or a fresh handle that is safe to destroy after the call.
 The function must never retain the address of the output slot.
-Use a typed callback if failure can leave an unspecified pointer, success can mean no handle or the call has additional outputs.
+Use a typed callback if failure can leave an unspecified pointer or more than one output needs a destructor.
 In dX, supply the position map as `:owned` and the success code map as `:success` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
+Combine `--own` with [`--out`](#return-scalar-output-parameters) or [`--buffer`](#return-a-byte-buffer) for additional outputs.
+Keep the positions disjoint and put all fields of the success tuple in native parameter order.
+The binding converts the other fields before transferring the handle.
+If a conversion fails, the binding destroys the handle.
+
+For example, [SQLite's prepare function](https://www.sqlite.org/c3ref/prepare.html) returns the unused part of the SQL as well as a statement.
+A comment alone succeeds without producing a statement.
+The [example provider](tools/clang-call.c) fixes the native byte count at `-1` so SQLite reads through the first NUL.
+This leaves the statement at position 2 and the borrowed tail at position 3 in `prepare_first`.
+
+```wit
+prepare-first: func(db: borrow<connection>, sql: string) -> result<tuple<option<stmt>, string>, s32>;
+```
+
+The [header generation command](tools/test-clang.sh) uses `--own prepare_first=2 --out prepare_first=3 --success prepare_first=0`.
+The [guest](tools/clang-call.dx.in) drops the first statement and prepares the second from the copied tail.
 
 ### Bind a resource destructor
 

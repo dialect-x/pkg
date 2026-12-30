@@ -36,9 +36,14 @@
 ; Describes one caller-allocated output span with a provider-selected size limit.
 (export/struct Buffer [(slot i32/T) (data text/T) (count text/T) (limit i32/T)])
 
-; Orders all output positions, including the first slot of the writable span.
-(export/struct Plan [(slots (array/T i32/T)) (buffer (option/T Buffer)) (owned bool/T) (success (option/T i32/T))
-  (release (option/T text/T))])
+; Distinguishes ordinary output pointers, new handles and writable byte spans.
+(export/enum Kind (Value) (Handle) (Span Buffer))
+
+; Retains the zero-based native parameter position for each WIT output.
+(export/struct Slot [(position i32/T) (kind Kind)])
+
+; Orders output slots by native parameter position.
+(export/struct Plan [(slots (array/T Slot)) (success (option/T i32/T)) (release (option/T text/T))])
 
 (fn number [(s text/T)] (result/T i32/T text/T)
   (match (text/parse-i32 s)
@@ -56,42 +61,47 @@
           (variant _ Ok (new Buffer slot data count limit)))))
     (_ (raise "Expected a C buffer position, void * or uint8_t *, int or size_t and a byte limit"))))
 
-; Keeps an owned handle separate from ordinary outputs because it needs cleanup even on failure.
+; Merge a special slot without reordering the caller's ordinary output declarations.
+(fn insert [(slots (array/T Slot)) (at i32/T) (kind Kind)] (array/T Slot)
+  (let index (array/count-if slots (lambda [slot] (< (get slot position) at)))
+    (array/init (+ 1 (array/length slots)) (lambda [i]
+      (if (= i index) (new Slot at kind)
+        (array/get slots (if (< i index) i (- i 1))))))))
+
+; Reject overlaps before they can make the next parameter look like the wrong C type.
+(fn disjoint [(slots (array/T Slot)) (i i32/T)] bool/T
+  (if (= i (array/length slots)) true
+    (let at (get (array/get slots i) position)
+      (and (>= at 0)
+        (or (= i 0)
+          (let prior (array/get slots (- i 1))
+            (>= (- at (get prior position)) (match (get prior kind) ((Span _) 2) (_ 1)))))
+        (disjoint slots (+ i 1))))))
+
+; Checks the status and ownership conventions for a selected C symbol.
 (export/fn plan [(table T) (symbol text/T)] (result/T Plan text/T)
   (let/* [
-    (slots (try/result (positions table symbol)))
+    (slots (array/map (try/result (positions table symbol)) (lambda [i] (new Slot i (variant _ Value)))))
     (success (mapping/lookup (get table success) symbol))
-    (buffer (mapping/lookup (get table buffers) symbol))
     (release (mapping/lookup (get table releases) symbol))
     (_ (match release
       ((Some name) :when (! (def/c-symbol name)) (raise (text/format "Invalid C deallocator " name)))
       ((Some _) :when (option/is-some success) (raise "A C status cannot be an allocated string"))
-      (_ ())))]
-    (match (mapping/lookup (get table owned) symbol)
+      (_ ())))
+    (with-buffer (match (mapping/lookup (get table buffers) symbol)
+      ((None) slots)
+      ((Some _) :when (! (option/is-some success)) (raise "A C output buffer requires a success code"))
+      ((Some spec)
+        (let span (try/result (parse spec))
+          (insert slots (get span slot) (variant _ Span span))))))
+    (all (match (mapping/lookup (get table owned) symbol)
+      ((None) with-buffer)
       ((Some _) :when (! (option/is-some success)) (raise "An owned C output requires a success code"))
-      ((Some _) :when (or (> (array/length slots) 0) (option/is-some buffer))
-        (raise "An owned handle must be the only C output"))
       ((Some at)
         (if (< at 0) (raise "Invalid C output position")
-          (variant _ Ok (new Plan (array/literal i32/T at) (variant _ None) true success release))))
-      ((None)
-        (match buffer
-          ((None) (variant _ Ok (new Plan slots (variant _ None) false success release)))
-          ((Some _) :when (! (option/is-some success)) (raise "A C output buffer requires a success code"))
-          ((Some spec)
-            (let/* [
-              (span (try/result (parse spec)))
-              (at (get span slot))
-              (index (array/count-if slots (lambda [slot] (< slot at))))
-              (all (array/init (+ 1 (array/length slots)) (lambda [i]
-                (if (= i index) at (array/get slots (if (< i index) i (- i 1)))))))]
-              (variant _ Ok (new Plan all (variant _ Some span) false success release)))))))))
-
-; Finds the writable pointer at a native parameter position.
-(export/fn buffer-at [(plan Plan) (position i32/T)] (option/T Buffer)
-  (match (get plan buffer)
-    ((Some b) :when (= (get b slot) position) (variant _ Some b))
-    (_ (variant _ None))))
+          (insert with-buffer at (variant _ Handle))))))]
+    (if (disjoint all 0) (variant _ Ok (new Plan all success release))
+      (raise "Invalid C output positions"))))
 
 ; Associates each native argument with the WIT inputs and outputs it consumes.
 (export/enum Parameter (Input i32/T) (Output i32/T) (Destination i32/T i32/T Buffer))
@@ -100,17 +110,17 @@
 (fn merge [(inputs (array/T def/Part)) (plan Plan) (i i32/T) (j i32/T)
   (position i32/T) (acc (vector/T Parameter))] (result/T (array/T Parameter) text/T)
   (match (array/maybe-get (get plan slots) j)
-    ((Some slot) :when (< slot position) (raise "Invalid C output positions"))
-    ((Some slot) :when (= slot position)
-      (match (buffer-at plan position)
-        ((Some buffer)
+    ((Some {position slot}) :when (< slot position) (raise "Invalid C output positions"))
+    ((Some {position slot kind kind}) :when (= slot position)
+      (match kind
+        ((Span buffer)
           (match (array/maybe-get inputs i)
             ((Some {item (Scalar "u32" _)})
               (do
                 (vector/push acc (variant _ Destination i j buffer))
                 (merge inputs plan (+ i 1) (+ j 1) (+ position 2) acc)))
             (_ (raise "Expected a u32 length for the C output buffer"))))
-        ((None)
+        (_
           (do
             (vector/push acc (variant _ Output j))
             (merge inputs plan i (+ j 1) (+ position 1) acc)))))

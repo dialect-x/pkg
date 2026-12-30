@@ -55,6 +55,18 @@ static int make_token(int mode, struct path_token **out) {
   }
 }
 
+// Leaves the name unset on error to detect reading any sibling before the status check.
+static int locate(int mode, const char **name, struct path_token **token, uint32_t *code) {
+  if (*name || *token || *code) abort();
+  switch (mode) {
+    case 1: *name = "first"; *token = &live; *code = 17; return 7;
+    case 2: *token = &failed; return -23;
+    case 3: *name = "none"; *code = 91; return 7;
+    case 4: *token = &failed; return 7;
+    default: abort();
+  }
+}
+
 // Reuses the released slots for two new handles with distinct values.
 static struct path_token *create_token(int id) {
   if (!id) return NULL;
@@ -116,7 +128,7 @@ static void parts(const char **path, const char *value, const char **name) {
 
 // Requires immediate cleanup of the failed output and a later drop of the surviving handle.
 static int release_token(struct path_token *value) {
-  static struct path_token *const expected[] = {&failed, &live, &live, &failed};
+  static struct path_token *const expected[] = {&failed, &live, &live, &failed, &failed, &live};
   if (dropped >= sizeof expected / sizeof *expected || value != expected[dropped]) abort();
   ++dropped;
   return -1;
@@ -176,6 +188,15 @@ static bool path_piece(wit_call *c, uint8_t mode, wit_string *out, wit_bytes *er
     case 8:
       *out = wit_copy(c, wit_text(check_storage(c) ? "stored" : "overlap"));
       return true;
+    case 9: {
+      // The invalid name must release the new token before the host tears down the store.
+      wit_val args[] = {wit_write_s32(4)};
+      wit_val value = wcb_call_path_locate(c, args);
+      if (wit_valid(c) || dropped != 1) abort();
+      wasmtime_component_val_delete(&value);
+      *out = (wit_string){0};
+      return true;
+    }
     default: abort();
   }
 }

@@ -58,12 +58,13 @@ cat > sqlite/database.wit <<'WIT'
 package demo:sqlite@1.0.0;
 interface database {
   use api.{connection, stmt};
-  prepare-first: func(db: borrow<connection>, sql: string) -> result<option<stmt>, s32>;
+  prepare-first: func(db: borrow<connection>, sql: string) -> result<tuple<option<stmt>, string>, s32>;
 }
 WIT
 wasm-tools component wit sqlite --json > api.json
 generate_sqlite "${native[@]}" --direct "$id" sqlite3 < api.json > api.h
-generate_sqlite "$factory" db "$id=sqlite3" < api.json > database.h
+generate_sqlite --own prepare_first=2 --out prepare_first=3 --success prepare_first=0 \
+  "$factory" db "$id=sqlite3" prepare-first=prepare_first < api.json > database.h
 cat > lib.dx <<'DX'
 ; Builds the generated SQLite client.
 (library "client"
@@ -103,6 +104,7 @@ typedef struct Node Handle;
 int nodeSize(struct Node *node);
 struct Info;
 int sample_count(Handle *node, struct Info *info);
+int sample_fill(void *data, int length, struct Node **node);
 typedef const struct Node ReadOnly;
 int sample_check(ReadOnly *node);
 C
@@ -158,6 +160,9 @@ reject duplicate-own 'Duplicate C own mapping' --own sqlite3_open=1 --own sqlite
 reject invalid-own 'Invalid C output position' --own sqlite3_open=-1 --direct "$id" sqlite3 < api.json
 reject unchecked-own 'An owned C output requires a success code' --own sqlite3_open=1 \
   --from-clang "$id" sqlite3 open=string < sqlite.json
+reject overlap-own 'Invalid C output positions' --out sqlite3_prepare_v2=3,4 \
+  --own sqlite3_prepare_v2=3 --success sqlite3_prepare_v2=0 --struct sqlite3_connection=sqlite3 \
+  --from-clang "$id" sqlite3 'prepare-v2=borrow<connection>,string,option<own<stmt>>,string' < sqlite.json
 reject indirect-out 'Unsupported C output|Expected a scalar output pointer' --out sqlite3_open=1 \
   --from-clang "$id" sqlite3 threadsafe open=string < sqlite.json
 reject input-out 'Expected a scalar output pointer' --out sample_add=1 \
@@ -178,7 +183,7 @@ reject twice-free 'Duplicate C free mapping' --free sqlite3_expanded_sql=free --
   --direct "$id" sqlite3 < api.json
 reject returned-borrow 'Select own<str> or option<own<str>>' --struct sqlite3_connection=sqlite3 \
   --from-clang "$id" sqlite3 'str-new=borrow<str>,borrow<connection>' < sqlite.json
-reject returned-extra 'An owned handle must be the only C output' --out sqlite3_str_new=0 \
+reject returned-extra 'A resource pointer return cannot be combined with output parameters' --out sqlite3_str_new=0 \
   --from-clang "$id" sqlite3 'str-new=own<str>' < sqlite.json
 reject unmarked 'Select borrow<stmt>' --from-clang "$id" sqlite3 column-count < sqlite.json
 reject other 'Select borrow<stmt>' --from-clang "$id" sqlite3 'column-count=borrow<blob>' < sqlite.json
@@ -196,9 +201,14 @@ reject numeric-tag 'Unsupported C type' --struct sample_node=sample_value \
   --from-clang demo:sample/api@1.0.0 sample 'change=borrow<node>' < sample.json
 reject bad-tag 'Invalid C struct tag' --struct 'sqlite3_connection=sqlite3 *' --direct "$id" sqlite3 < api.json
 # A second declaration can have the same pointer width and a different struct tag.
-tags=(--struct sample_node=Node --struct sample_info=Info --symbol size=nodeSize)
+reject overlap-count 'Invalid C output positions' --own sample_fill=1 --success sample_fill=0 \
+  --buffer 'sample_fill=0,void *,int,16' --struct sample_node=Node \
+  --from-clang demo:sample/api@1.0.0 sample 'fill=own<node>' < sample.json
+tags=(--struct sample_node=Node --struct sample_info=Info --symbol size=nodeSize
+  --buffer 'sample_fill=0,void *,int,16' --own sample_fill=2 --success sample_fill=0)
 dx run "$root/main.dx" "${tags[@]}" --from-clang demo:sample/api@1.0.0 sample \
-  'size=borrow<node>' 'count=borrow<node>,borrow<info>' < sample.json > node.wit
+  'size=borrow<node>' 'count=borrow<node>,borrow<info>' 'fill=own<node>' < sample.json > node.wit
+grep -Fq '%fill: func(a0: u32) -> result<tuple<list<u8>, %node>, s32>;' node.wit
 wasm-tools component wit node.wit --json |
   dx run "$root/main.dx" "${tags[@]}" --direct demo:sample/api@1.0.0 sample > node.h
 cat > matching.c <<'C'
