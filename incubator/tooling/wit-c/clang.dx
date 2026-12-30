@@ -71,20 +71,20 @@
         (_ (raise (text/format "Unsupported C type " name)))))))
 
 ; Uses the generated resource name after resolving a native struct tag.
-(fn borrowed [(key text/T) (raw text/T) (p Selection)] (result/T text/T text/T)
+(fn resource [(key text/T) (raw text/T) (p Selection) (owned bool/T)] (result/T text/T text/T)
   (let/* [
     (first (text/code-unit-length (get p prefix)))
     (name (text/replace (text/slice-code-units key first (text/code-unit-length key)) "_" "-"))
     (_ (if (wit-id/is-identifier name) () (raise (text/format "Unsupported C type " raw))))
-    (required (text/format "borrow<" name ">"))
+    (required (text/format (if owned "own<" "borrow<") name ">"))
     (resources (get p resources))]
     (match (iter/next (get p choices))
       ((Some choice) :when (text/= choice required)
         (do
           (if (option/is-some (vector/find-index resources (lambda [s] (text/= s name)))) ()
             (vector/push resources name))
-          (variant _ Ok (text/format "borrow<%" name ">"))))
-      (_ (raise (text/format "Select " required " for a borrowed " raw))))))
+          (variant _ Ok (if owned (text/format "%" name) (text/format "borrow<%" name ">")))))
+      (_ (raise (text/format "Select " required (if owned " for an owned " " for a borrowed ") raw))))))
 
 (fn tagged [(parts (array/T json/T)) (tag text/T)] bool/T
   (let id (text/format "c:@S@" tag)
@@ -107,10 +107,9 @@
             (variant _ Ok tag))
           (_ (raise (text/format "Unsupported C type " name " *"))))))))
 
-; Resolves the tag before taking a borrow so the diagnostic keeps the original C spelling.
-(fn input-type [(raw text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
-  (if (or (! (text/ends-with raw " *")) (text/= raw "const char *"))
-    (scalar raw parts p)
+; Resolves a struct pointer through the same tag and alias checks for borrows and new handles.
+(fn pointer [(raw text/T) (parts (array/T json/T)) (p Selection) (owned bool/T)] (result/T text/T text/T)
+  (if (and (text/ends-with raw " *") (! (text/= raw "const char *")))
     (let/* [
       (base (text/slice-code-units raw 0 (- (text/code-unit-length raw) 2)))
       (tag (if (text/starts-with base "struct ") (text/slice-code-units base 7 (text/code-unit-length base))
@@ -118,17 +117,18 @@
       (key (map/get-or (get p by-tag) tag tag))]
       (if (and (text/starts-with key (get p prefix)) (text/= tag (map/get-or (get p structs) key key))
         (tagged parts tag))
-        (borrowed key raw p)
-        (raise (text/format "Unsupported C type " raw))))))
+        (resource key raw p owned)
+        (raise (text/format "Unsupported C type " raw))))
+    (if owned (raise "Expected an owned C struct double pointer") (scalar raw parts p))))
 
-; Remove one pointer level regardless of the spacing Clang uses between stars.
-; Only a borrowed const char * can itself be a pointer.
+; Removes one pointer level regardless of the spacing Clang uses between stars.
 (fn output-type [(raw text/T) (parts (array/T json/T)) (p Selection)] (result/T text/T text/T)
   (if (text/ends-with raw "*")
     (let base (text/trim (text/slice-code-units raw 0 (- (text/code-unit-length raw) 1)))
-      (if (and (text/contains base "*") (! (text/= base "const char *")))
-        (raise (text/format "Unsupported C output " raw))
-        (scalar base parts p)))
+      (if (get (get p plan) owned) (pointer base parts p true)
+        (if (and (text/contains base "*") (! (text/= base "const char *")))
+          (raise (text/format "Unsupported C output " raw))
+          (scalar base parts p))))
     (raise (text/format "Expected a scalar output pointer, got " raw))))
 
 ; Matches an entire native span before consuming either parameter.
@@ -173,7 +173,7 @@
                     (_ (raise (text/format "Select list<u8> for a borrowed " raw " and " count))))
                   (raise (text/format "Unsupported C type pair " raw ", " count
                     " for a byte span, expected " data ", " size " from --bytes or the default"))))
-              (try/result (input-type raw parts p))))]
+              (try/result (pointer raw parts p false))))]
             (do
               (vector/push inputs (text/format "a" (vector/length inputs) ": " t))
               (parameters args (+ at (if bytes 2 1)) p inputs outputs))))))))
@@ -189,8 +189,9 @@
     (if checked (text/format " -> result<" payload ", s32>")
       (if (text/= payload "") "" (text/format " -> " payload)))))
 
-(fn signature [(symbol json/T) (p Selection) (checked bool/T)] (result/T text/T text/T)
+(fn signature [(symbol json/T) (p Selection)] (result/T text/T text/T)
   (let/* [
+    (checked (option/is-some (get (get p plan) success)))
     (parts (try/result (fragments symbol "declarationFragments")))
     (decl (try/result (spelling parts)))
     ; The signature omits a variadic tail and C adjusts array parameters to pointers.
@@ -233,8 +234,7 @@
 
 (fn declarations [(graph json/T) (prefix text/T) (names (array/T text/T))
   (structs (map/T text/T text/T)) (integers integer/T) (outputs output/T)
-  (symbols (mapping/T text/T)) (success (mapping/T i32/T)) (bytes (mapping/T text/T))
-  (buffers (mapping/T text/T))] (result/T text/T text/T)
+  (symbols (mapping/T text/T)) (bytes (mapping/T text/T))] (result/T text/T text/T)
   (let/* [
     (aliases ((map/create text/T (option/T json/T))))
     (table (try/result (functions graph aliases)))
@@ -261,18 +261,15 @@
           ((Some (None)) (raise (text/format "Duplicate C function " symbol)))
           (_ (raise (text/format "Missing C function " symbol)))))
         (_ (map/put table symbol (variant _ None)))
-        (checked (option/is-some (mapping/lookup success symbol)))
-        (plan (try/result (output/plan outputs buffers symbol checked)))
+        (plan (try/result (output/plan outputs symbol)))
         (selection (new Selection stem resources (iter/of-array choices) structs by-tag aliases integers plan
           (span/select bytes symbol)))
-        (body (try/result (signature entry selection checked)
+        (body (try/result (signature entry selection)
           :map-error (lambda [reason] (text/format symbol ": " reason))))]
         (variant _ Ok (text/format "  %" name ": " body ";\n")))))))
     (_ (try/result (integer/check integers)))
-    (_ (try/result (mapping/check outputs "output")))
-    (_ (try/result (mapping/check success "success")))
+    (_ (try/result (output/check outputs)))
     (_ (try/result (mapping/check bytes "bytes")))
-    (_ (try/result (mapping/check buffers "buffer")))
     (_ (try/result (mapping/check symbols "symbol")))
     (used (array/of-vector resources))
     (_ (try/result (def/check-structs structs (array/map used (lambda [s] (text/format stem (def/ident s)))))))
@@ -285,7 +282,7 @@
 ; Generates a WIT interface from selected functions in a Clang C symbol graph.
 ; By default each name selects the prefixed C symbol with hyphens translated to underscores.
 ; A suffix such as `=option<string>,borrow<stmt>` declares borrowed pointer types in return-then-argument order.
-; Each `borrow<name>` argument declares one resource for the corresponding native struct pointer.
+; Each `borrow<name>` or `own<name>` selects a resource for the corresponding native struct.
 ; @param symbols Maps WIT function names to C symbols that differ from the prefixed spelling.
 ; @param structs Maps prefixed resource names to C struct tags, including tags used through a plain typedef.
 ; @param integers Maps WIT integer types to C typedefs checked by the generated header.
@@ -293,6 +290,7 @@
 ; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
 ; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
+; @param owned Maps C symbols to the zero-based position of a new handle that the caller owns even on failure.
 (export/fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
@@ -300,7 +298,8 @@
   (outputs (option/T (map/T text/T (array/T i32/T))) :optional)
   (success (option/T (map/T text/T i32/T)) :optional)
   (bytes (option/T (map/T text/T text/T)) :optional)
-  (buffers (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (buffers (option/T (map/T text/T text/T)) :optional)
+  (owned (option/T (map/T text/T i32/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (_ (try/result (def/check-prefix prefix)))
     (_ (if (= (array/length names) 0) (raise "Select one or more C functions") ()))
@@ -308,8 +307,8 @@
       ((Some value) (get value path))
       (_ (raise "Expected namespace:package/interface@version"))))
     (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T)))
-      (try/result (integer/create integers)) (mapping/create outputs) (mapping/create symbols) (mapping/create success)
-      (mapping/create bytes) (mapping/create buffers))))]
+      (try/result (integer/create integers)) (output/create outputs success buffers owned)
+      (mapping/create symbols) (mapping/create bytes))))]
     (match (text/split-once path "/")
       ((Some [pkg name])
         (let version (text/slice id (text/code-unit-length path) (text/code-unit-length id))

@@ -138,6 +138,10 @@ static wasmtime_error_t *drop(void *data, wasmtime_context_t *context, uint32_t 
   return NULL;
 }
 
+void wit_discard(wit_call *call, size_t index, void *value) {
+  if (value) resource_type(&call->owner->entries[index])->drop(value);
+}
+
 wit_val wit_own(wit_call *call, size_t index, void *value) {
   // The caller keeps its provider data even when the returned resource belongs to another interface.
   const callback *cb = &call->owner->entries[index];

@@ -18,7 +18,7 @@
         ((:or "NativeDB *" "struct NativeDB *" "ReadOnly *" "Handle *") "c:@S@NativeDB")
         ("api_row_id *" "c:@S@api_row_id")
         ("api_type *" "c:@S@api_type")
-        ((:or "api_row *" "struct api_row *") "c:@S@api_row")
+        ((:or "api_row *" "struct api_row *" "api_row **" "struct api_row * *" "const api_row **" "api_row ***") "c:@S@api_row")
         ("api_value *" "c:math.h@T@api_value")
         (_ ""))
         (text/format "{'declarationFragments':[{'kind':'typeIdentifier','spelling':'" t " ',"
@@ -296,6 +296,33 @@
         "  %read: func(a0: borrow<%row-id>, a1: string, a2: borrow<%type>) -> option<string>;\n"
         "  %copy: func(a0: borrow<%type>, a1: borrow<%row-id>, a2: borrow<%row-id>);\n}\n")))
       (_ false))))
+
+(test "Clang distinguishes a borrowed input from a checked handle output of the same type"
+  (let/* [
+    (owned ((map/create text/T i32/T)))
+    (success ((map/create text/T i32/T)))
+    (_ (map/put success "api_copy" 7))
+    (run (lambda [raw slot choice]
+      (let declaration (function "copy" "int" (array/literal text/T "api_row *" "const uint8_t *" "size_t" raw "double"))
+        (do
+          (map/put owned "api_copy" slot)
+          (clang/interface (graph declaration) "demo:math/world@1.0.0" "api" (array/literal text/T choice)
+            :owned owned :success success)))))
+    (selection "copy=borrow<row>,list<u8>,own<row>")]
+    (and
+      (array/all (array/literal text/T "api_row **" "struct api_row * *") (lambda [raw]
+        (match (run raw 3 selection)
+          ((Ok s)
+            (text/= s (text/format "package %demo:%math@1.0.0;\n\ninterface %world {\n"
+              "  resource %row;\n"
+              "  %copy: func(a0: borrow<%row>, a1: list<u8>, a2: f64) -> result<%row, s32>;\n}\n")))
+          (_ false))))
+      (result/is-err (run "api_row **" 2 selection))
+      (result/is-err (run "api_row **" -1 selection))
+      (result/is-err (run "api_row **" 3 "copy=borrow<row>,list<u8>,borrow<row>"))
+      (result/is-err (run "api_row **" 3 "copy=borrow<row>,list<u8>,own<other>"))
+      (array/all (array/literal text/T "api_row *" "const api_row **" "api_row ***" "const char **" "double *")
+        (lambda [raw] (result/is-err (run raw 3 selection)))))))
 
 (test "Clang requires an explicit borrow of the matching type and rejects owned or indirect pointers"
   (let f (function "count" "int" (array/literal text/T "api_row *"))
