@@ -34,7 +34,7 @@
 
 (struct Selection [(prefix text/T) (resources (vector/T text/T)) (choices (iter/T text/T))
   (structs (map/T text/T text/T)) (by-tag (map/T text/T text/T)) (aliases (map/T text/T (option/T json/T)))
-  (integers integer/T) (slots (array/T i32/T)) (spans span/T)])
+  (integers integer/T) (plan output/Plan) (spans span/T)])
 
 (fn type-id [(f json/T)] text/T
   (match (field f "kind")
@@ -131,26 +131,41 @@
         (scalar base parts p)))
     (raise (text/format "Expected a scalar output pointer, got " raw))))
 
+; Matches an entire native span before consuming either parameter.
+(fn count-type [(args (array/T json/T)) (at i32/T)] (result/T text/T text/T)
+  (match (array/maybe-get args (+ at 1))
+    ((Some param) (spelling (try/result (fragments param "declarationFragments"))))
+    (_ (raise "Missing C byte count"))))
+
 (fn parameters [(args (array/T json/T)) (at i32/T) (p Selection)
   (inputs (vector/T text/T)) (outputs (vector/T text/T))] (result/T text/T text/T)
   (if (= at (array/length args))
-    (if (= (vector/length outputs) (array/length (get p slots)))
+    (if (= (vector/length outputs) (array/length (get (get p plan) slots)))
       (variant _ Ok (text/join (array/of-vector inputs) ", ")) (raise "Invalid C output positions"))
     (let/* [
       (parts (try/result (fragments (array/get args at) "declarationFragments")))
       (raw (try/result (spelling parts)))]
-      (match (array/maybe-get (get p slots) (vector/length outputs))
+      (match (array/maybe-get (get (get p plan) slots) (vector/length outputs))
         ((Some slot) :when (= slot at)
-          (do
-            (vector/push outputs (try/result (output-type raw parts p)))
-            (parameters args (+ at 1) p inputs outputs)))
+          (match (output/buffer-at (get p plan) at)
+            ((Some b)
+              (let count (try/result (count-type args at))
+                (if (and (text/= raw (get b data)) (text/= count (get b count)))
+                  (do
+                    (vector/push inputs (text/format "a" (vector/length inputs) ": u32"))
+                    (vector/push outputs "list<u8>")
+                    (parameters args (+ at 2) p inputs outputs))
+                  (raise (text/format "Unexpected C output buffer types " raw ", " count)))))
+            ((None)
+              (do
+                (vector/push outputs (try/result (output-type raw parts p)))
+                (parameters args (+ at 1) p inputs outputs)))))
         (_
           (let/* [
             (bytes (and (span/pointer raw) (< (+ at 1) (array/length args))))
             (t (if bytes
               (let/* [
-                (next (try/result (fragments (array/get args (+ at 1)) "declarationFragments")))
-                (count (try/result (spelling next)))
+                (count (try/result (count-type args at)))
                 ([data size] (try/result (span/next (get p spans))))]
                 (if (and (text/= raw data) (text/= count size))
                   (match (iter/next (get p choices))
@@ -218,7 +233,8 @@
 
 (fn declarations [(graph json/T) (prefix text/T) (names (array/T text/T))
   (structs (map/T text/T text/T)) (integers integer/T) (outputs output/T)
-  (symbols (mapping/T text/T)) (success (mapping/T i32/T)) (bytes (mapping/T text/T))] (result/T text/T text/T)
+  (symbols (mapping/T text/T)) (success (mapping/T i32/T)) (bytes (mapping/T text/T))
+  (buffers (mapping/T text/T))] (result/T text/T text/T)
   (let/* [
     (aliases ((map/create text/T (option/T json/T))))
     (table (try/result (functions graph aliases)))
@@ -245,16 +261,18 @@
           ((Some (None)) (raise (text/format "Duplicate C function " symbol)))
           (_ (raise (text/format "Missing C function " symbol)))))
         (_ (map/put table symbol (variant _ None)))
-        (slots (try/result (output/positions outputs symbol)))
-        (selection (new Selection stem resources (iter/of-array choices) structs by-tag aliases integers slots
+        (checked (option/is-some (mapping/lookup success symbol)))
+        (plan (try/result (output/plan outputs buffers symbol checked)))
+        (selection (new Selection stem resources (iter/of-array choices) structs by-tag aliases integers plan
           (span/select bytes symbol)))
-        (body (try/result (signature entry selection (option/is-some (mapping/lookup success symbol)))
+        (body (try/result (signature entry selection checked)
           :map-error (lambda [reason] (text/format symbol ": " reason))))]
         (variant _ Ok (text/format "  %" name ": " body ";\n")))))))
     (_ (try/result (integer/check integers)))
     (_ (try/result (mapping/check outputs "output")))
     (_ (try/result (mapping/check success "success")))
     (_ (try/result (mapping/check bytes "bytes")))
+    (_ (try/result (mapping/check buffers "buffer")))
     (_ (try/result (mapping/check symbols "symbol")))
     (used (array/of-vector resources))
     (_ (try/result (def/check-structs structs (array/map used (lambda [s] (text/format stem (def/ident s)))))))
@@ -274,13 +292,15 @@
 ; @param outputs Maps C symbols to increasing zero-based positions of scalar or borrowed string outputs.
 ; @param success Maps C symbols to the one successful s32 return code for a WIT result.
 ; @param bytes Maps C symbols to comma-separated pointer and count types for each byte input.
+; @param buffers Maps C symbols to a writable pointer position, pointer type, count type and maximum byte count.
 (export/fn interface [(graph json/T) (id text/T) (prefix text/T) (names (array/T text/T))
   (symbols (option/T (map/T text/T text/T)) :optional)
   (structs (option/T (map/T text/T text/T)) :optional)
   (integers (option/T (map/T text/T text/T)) :optional)
   (outputs (option/T (map/T text/T (array/T i32/T))) :optional)
   (success (option/T (map/T text/T i32/T)) :optional)
-  (bytes (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
+  (bytes (option/T (map/T text/T text/T)) :optional)
+  (buffers (option/T (map/T text/T text/T)) :optional)] (result/T text/T text/T)
   (let/* [
     (_ (try/result (def/check-prefix prefix)))
     (_ (if (= (array/length names) 0) (raise "Select one or more C functions") ()))
@@ -289,7 +309,7 @@
       (_ (raise "Expected namespace:package/interface@version"))))
     (body (try/result (declarations graph prefix names (option/value-or structs ((map/create text/T text/T)))
       (try/result (integer/create integers)) (mapping/create outputs) (mapping/create symbols) (mapping/create success)
-      (mapping/create bytes))))]
+      (mapping/create bytes) (mapping/create buffers))))]
     (match (text/split-once path "/")
       ((Some [pkg name])
         (let version (text/slice id (text/code-unit-length path) (text/code-unit-length id))

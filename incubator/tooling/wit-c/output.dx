@@ -1,42 +1,94 @@
+(import definition :as def)
 (import mapping)
 (import std/array)
+(import std/option)
 (import std/result)
+(import std/text)
 (import std/vector)
 
 ; Tracks selected native symbols and their zero-based output positions.
 (export/type T (mapping/T (array/T i32/T)))
 
-; Selects the output parameters of one direct call.
-(export/fn positions [(table T) (symbol text/T)] (result/T (array/T i32/T) text/T)
+(fn positions [(table T) (symbol text/T)] (result/T (array/T i32/T) text/T)
   (match (mapping/lookup table symbol)
     ((None) (variant _ Ok (array/literal i32/T)))
     ((Some (:array)) (raise "Expected at least one C output position"))
     ((Some slots) (variant _ Ok slots))))
 
-; Keeps each native argument list fragment together with its prototype.
-; A borrowed byte span occupies two consecutive C parameters.
-(export/struct Argument [(prototype text/T) (value text/T) (width i32/T)])
+; Describes one caller-allocated output span with a provider-selected size limit.
+(export/struct Buffer [(slot i32/T) (data text/T) (count text/T) (limit i32/T)])
 
-; Advancing past an output catches a repeated, descending or split position.
-(fn merge [(inputs (array/T Argument)) (slots (array/T i32/T)) (outputs (array/T Argument))
-  (i i32/T) (j i32/T) (position i32/T) (acc (vector/T Argument))] (result/T (array/T Argument) text/T)
-  (match (array/maybe-get slots j)
+; Orders all output positions, including the first slot of the writable span.
+(export/struct Plan [(slots (array/T i32/T)) (buffer (option/T Buffer))])
+
+(fn number [(s text/T)] (result/T i32/T text/T)
+  (match (text/parse-i32 s)
+    ((Some n) :when (and (>= n 0) (text/= (text/of-i32 n) s)) (variant _ Ok n))
+    (_ (raise (text/format "Invalid C buffer number " s)))))
+
+; Restricts every fragment that can reach a generated C prototype.
+(fn parse [(spec text/T)] (result/T Buffer text/T)
+  (match (array/map (text/split spec ",") text/trim)
+    ((:array pos (:as (:or "void *" "uint8_t *") data) (:as (:or "int" "size_t") count) size)
+      (let/* [
+        (slot (try/result (number pos)))
+        (limit (try/result (number size)))]
+        (if (= limit 0) (raise "Expected a positive C buffer limit")
+          (variant _ Ok (new Buffer slot data count limit)))))
+    (_ (raise "Expected a C buffer position, void * or uint8_t *, int or size_t and a byte limit"))))
+
+; Inserts the buffer in output order without treating its count as another output.
+(export/fn plan [(table T) (buffers (mapping/T text/T)) (symbol text/T) (checked bool/T)] (result/T Plan text/T)
+  (let slots (try/result (positions table symbol))
+    (match (mapping/lookup buffers symbol)
+      ((None) (variant _ Ok (new Plan slots (variant _ None))))
+      ((Some _) :when (! checked) (raise "A C output buffer requires a success code"))
+      ((Some spec)
+        (let/* [
+          (buffer (try/result (parse spec)))
+          (at (get buffer slot))
+          (index (array/count-if slots (lambda [slot] (< slot at))))
+          (all (array/init (+ 1 (array/length slots)) (lambda [i]
+            (if (= i index) at (array/get slots (if (< i index) i (- i 1)))))))]
+          (variant _ Ok (new Plan all (variant _ Some buffer))))))))
+
+; Finds the writable pointer at a native parameter position.
+(export/fn buffer-at [(plan Plan) (position i32/T)] (option/T Buffer)
+  (match (get plan buffer)
+    ((Some b) :when (= (get b slot) position) (variant _ Some b))
+    (_ (variant _ None))))
+
+; Associates each native argument with the WIT inputs and outputs it consumes.
+(export/enum Parameter (Input i32/T) (Output i32/T) (Destination i32/T i32/T Buffer))
+
+; Advancing past an output catches repeated, descending or split positions.
+(fn merge [(inputs (array/T def/Part)) (plan Plan) (i i32/T) (j i32/T)
+  (position i32/T) (acc (vector/T Parameter))] (result/T (array/T Parameter) text/T)
+  (match (array/maybe-get (get plan slots) j)
     ((Some slot) :when (< slot position) (raise "Invalid C output positions"))
     ((Some slot) :when (= slot position)
-      (do
-        (vector/push acc (array/get outputs j))
-        (merge inputs slots outputs i (+ j 1) (+ position 1) acc)))
+      (match (buffer-at plan position)
+        ((Some buffer)
+          (match (array/maybe-get inputs i)
+            ((Some {item (Scalar "u32" _)})
+              (do
+                (vector/push acc (variant _ Destination i j buffer))
+                (merge inputs plan (+ i 1) (+ j 1) (+ position 2) acc)))
+            (_ (raise "Expected a u32 length for the C output buffer"))))
+        ((None)
+          (do
+            (vector/push acc (variant _ Output j))
+            (merge inputs plan i (+ j 1) (+ position 1) acc)))))
     (_ :when (< i (array/length inputs))
-      (let input (array/get inputs i)
+      (let width (match (get (array/get inputs i) item) ((Scalar "bytes" _) 2) (_ 1))
         (do
-          (vector/push acc input)
-          (merge inputs slots outputs (+ i 1) j (+ position (get input width)) acc))))
+          (vector/push acc (variant _ Input i))
+          (merge inputs plan (+ i 1) j (+ position width) acc))))
     ((None) (variant _ Ok (array/of-vector acc)))
     (_ (raise "Invalid C output positions"))))
 
-; Interleaves single-slot output pointers with inputs in native declaration order.
-(export/fn arrange [(inputs (array/T Argument)) (slots (array/T i32/T)) (outputs (array/T Argument))]
-  (result/T (array/T Argument) text/T)
-  (if (!= (array/length slots) (array/length outputs)) (raise "Invalid C output positions")
-    (if (= (array/length slots) 0) (variant _ Ok inputs)
-      (merge inputs slots outputs 0 0 0 ((vector/create Argument))))))
+; Interleaves inputs and outputs in native declaration order.
+(export/fn arrange [(inputs (array/T def/Part)) (plan Plan)] (result/T (array/T Parameter) text/T)
+  (if (= (array/length (get plan slots)) 0)
+    (variant _ Ok (array/init (array/length inputs) (lambda [i] (variant Parameter Input i))))
+    (merge inputs plan 0 0 0 ((vector/create Parameter)))))

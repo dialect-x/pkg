@@ -55,12 +55,18 @@
     (execute db "INSERT INTO t(rowid, x, y) VALUES (1, 'blob', zeroblob(6))" false)
     (match (incoming/database--open-blob db)
       ((Ok blob)
-        (let valid (and
-          (= (incoming/api--blob-bytes blob) 6)
-          (result/is-ok (incoming/api--blob-write blob (byte-array/literal 0 255 128) 1))
-          (result/is-ok (incoming/api--blob-write blob (byte-array/literal) 6))
-          (match (incoming/api--blob-write blob (byte-array/literal 1 2) 5) ((Err 1) true) (_ false)))
-          (do (t/drop--blob blob) valid)))
+        (let/* [
+          (saved (incoming/api--blob-read blob 6 0))
+          (valid (and
+            (= (incoming/api--blob-bytes blob) 6)
+            (result/is-ok (incoming/api--blob-write blob (byte-array/literal 0 255 128) 1))
+            (result/is-ok (incoming/api--blob-write blob (byte-array/literal) 6))
+            (match (incoming/api--blob-write blob (byte-array/literal 1 2) 5) ((Err 1) true) (_ false))
+            (match (incoming/api--blob-read blob 3 1) ((Ok (:bytes 0 255 128)) true) (_ false))
+            (match (incoming/api--blob-read blob 0 6) ((Ok (:bytes)) true) (_ false))
+            (match (incoming/api--blob-read blob 2 5) ((Err 1) true) (_ false))))
+          (_ (t/drop--blob blob))]
+          (and valid (match saved ((Ok (:bytes 0 0 0 0 0 0)) true) (_ false)))))
       (_ false))
     (execute db "SELECT y = x'0000ff800000' FROM t WHERE rowid = 1" true)))
 
