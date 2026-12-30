@@ -121,10 +121,43 @@ You can use the same [document markers](#read-several-documents) for a single va
   A digit from 1 through 9 specifies indentation relative to the parent.
 
 `config/read` rejects multiple documents.
-Both readers reject directives, tags, anchors, aliases and complex keys.
+Both readers reject directives, tags and complex keys.
 An implicit key and its colon must fit on one line.
 The limit of 1,024 Unicode characters before the colon includes quotes, escapes and spaces.
 The reader does not expand merge keys or interpret dates and implementation-specific types.
+
+## Anchors and aliases
+
+Give a value an [anchor](https://yaml.org/spec/1.2.2/#692-node-anchors) such as `&ports`.
+Use [an alias](https://yaml.org/spec/1.2.2/#71-alias-nodes) such as `*ports` to refer to it later in the same document.
+An alias follows the most recent definition of its name, including one inside a nested collection.
+
+```dx
+(import config)
+
+(test "share a port list between services"
+  (match (config/read "web: &ports [80, 443]\nproxy: *ports\n")
+    ((Ok (Object (:array {key "web" value (Array a)} {key "proxy" value (Array b)})))
+      (ref/same a b))
+    (_ false)))
+```
+
+The reader shares the same collection at every reference.
+Mutating its array changes what you see through all its aliases.
+The writer expands each occurrence and discards the anchor names.
+A literal `<<` remains an ordinary key.
+
+A key with an anchor binds its text, even when the spelling would resolve to a boolean or number in a value.
+An alias can supply a key only if it refers to text.
+Separate that alias from the colon with whitespace as in `*name : value` because a colon can be part of an anchor name.
+
+An undefined or forward reference reports `Syntax`.
+A recursive reference reports `Unsupported` because the configuration must be representable as a JSON tree.
+The reader checks the nesting limit again at the alias.
+Each document allows 1,048,576 units of alias expansion.
+Each reference counts one unit per value in the referenced tree plus the UTF-16 lengths of keys, strings and number spellings.
+A reference exceeding that budget reports `AliasLimit` at the `*`.
+Values written directly in the document do not use this budget.
 
 ## Explicit keys in block mappings
 

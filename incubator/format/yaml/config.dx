@@ -5,6 +5,7 @@
 (import std/character)
 (import std/iter)
 (import std/json)
+(import std/map)
 (import std/option)
 (import std/pair)
 (import std/result)
@@ -15,19 +16,27 @@
 
 ; Distinguishes malformed input, indentation errors and unsupported features.
 ; A duplicate reports the decoded key at its second occurrence.
-(export/enum Kind (Syntax) (Indentation) (DuplicateKey text/T) (Unsupported) (DepthLimit))
+; AliasLimit marks the reference that would exceed the document’s expansion budget.
+(export/enum Kind (Syntax) (Indentation) (DuplicateKey text/T) (Unsupported) (DepthLimit) (AliasLimit))
 
 ; Locates a failure by one-based line and UTF-16 column after an optional leading byte order mark.
 (export/struct Error [(line i32/T) (column i32/T) (kind Kind)])
+
+; Reserve the name before its children so nested definitions take effect in source order.
+; A reference to an unfinished node would introduce a cycle.
+(struct Anchor [(mut value (Nullable json/T))])
+(type/alias Names (map/T text/T Anchor))
 
 (struct Reader [
   (source text/T)
   (mut offset i32/T)
   (mut line i32/T)
   (mut s text/T)
-  (mut at i32/T)])
+  (mut at i32/T)
+  (mut anchors (Nullable Names))
+  (mut remaining i32/T)])
 
-(struct Token [(value text/T) (quoted bool/T)])
+(enum Token (Plain text/T) (Quoted text/T) (Alias json/T))
 
 (fn error [(p Reader) (at i32/T) (kind Kind)] Error
   (new Error (get p line) (+ at 1) kind))
@@ -67,7 +76,7 @@
     (_ i)))
 
 (fn reader [(source text/T)] Reader
-  (new Reader source (if (= (unit source 0) 65279) 1 0) 0 "" 0))
+  (new Reader source (if (= (unit source 0) 65279) 1 0) 0 "" 0 (ref/null Names) 0))
 
 (fn more [(p Reader)] bool/T
   (< (get p offset) (text/code-unit-length (get p source))))
@@ -266,7 +275,7 @@
 (fn finish-quote [(p Reader) (stop i32/T) (value text/T)] (result/T Token Error)
   (do
     (set p at (spaces (get p s) (+ stop 1)))
-    (variant _ Ok (new Token value true))))
+    (variant _ Ok (variant _ Quoted value))))
 
 ; No escape or folded break expands beyond its source spelling.
 (fn grow-quote [(p Reader) (out u16-array/T) (size i32/T) (need i32/T)] u16-array/T
@@ -390,23 +399,96 @@
       (if (and (= (peek q) -1) (may-fold (get q source) (get q offset) minimum)
         (try/result (plain-next q flow minimum)))
         (plain-lines p q flow minimum out)
-        (variant _ Ok (new Token (text/of-builder out) false))))))
+        (variant _ Ok (variant _ Plain (text/of-builder out)))))))
 
 (fn plain [(p Reader) (flow bool/T) (minimum i32/T) (value text/T)] (result/T Token Error)
   (let q (with p {s "" at 0})
-    (if (! (try/result (plain-next q flow minimum))) (variant _ Ok (new Token value false))
+    (if (! (try/result (plain-next q flow minimum))) (variant _ Ok (variant _ Plain value))
       (let out (text/builder)
         (do (text/append out value) (plain-lines p q flow minimum out))))))
 
+; A colon or a number sign may belong to the name.
+(fn name-end [(s text/T) (i i32/T)] i32/T
+  (let c (unit s i)
+    (if (or (= c -1) (space c) (delimiter c)) i (name-end s (+ i 1)))))
+
+(fn label [(p Reader)] (result/T text/T Error)
+  (let/* [
+    (s (get p s))
+    (start (+ (get p at) 1))
+    (stop (name-end s start))]
+    (if (or (= start stop) (= (unit s stop) 91) (= (unit s stop) 123))
+      (raise (error p (get p at) (variant _ Syntax)))
+      (do
+        (set p at (spaces s stop))
+        (variant _ Ok (text/slice-code-units s start stop))))))
+
+(fn names [(p Reader)] Names
+  (match (get p anchors)
+    ((non-null table) table)
+    (null (let table ((map/create text/T Anchor))
+      (do
+        (set p anchors (ref/nullable table))
+        (set p remaining 1048576)
+        table)))))
+
+; A property may end the line inside a flow collection or an explicit key.
+(fn anchor [(p Reader) (minimum i32/T :default -1)] (result/T (Nullable Anchor) Error)
+  (let/* [
+    (name (try/result (label p)))
+    (slot (new Anchor (ref/null json/T)))]
+    (do
+      (if (and (>= minimum 0) (end p)) (try/result (flow-break p minimum)) ())
+      (if (or (= (peek p) 38) (= (peek p) 42)) (raise (error p (get p at) (variant _ Syntax))) ())
+      (map/put (names p) name slot)
+      (variant _ Ok (ref/nullable slot)))))
+
+(fn bind [(slot (Nullable Anchor)) (value json/T)] json/T
+  (do
+    (match slot (null ()) ((non-null target) (set target value (ref/nullable value))))
+    value))
+
+; Bound the work of expanding shared values, including object keys and scalar text.
+; Check depth here because a shallow definition may be referenced in a deeper collection.
+(fn charge [(value json/T) (depth i32/T) (left i32/T)] (result/T i32/T Kind)
+  (if (<= left 0) (raise (variant _ AliasLimit))
+    (match value
+      ((Array items)
+        (if (>= depth 64) (raise (variant _ DepthLimit))
+          (array/try-fold items (- left 1) (lambda [n item] (charge item (+ depth 1) n)))))
+      ((Object members)
+        (if (>= depth 64) (raise (variant _ DepthLimit))
+          (array/try-fold members (- left 1) (lambda [n member]
+            (charge (get member value) (+ depth 1) (- n (text/code-unit-length (get member key))))))))
+      ((:or (String s) (Number s))
+        (let n (text/code-unit-length s)
+          (if (>= n left) (raise (variant _ AliasLimit)) (variant _ Ok (- (- left 1) n)))))
+      (_ (variant _ Ok (- left 1))))))
+
+(fn alias [(p Reader) (depth i32/T)] (result/T json/T Error)
+  (let/* [
+    (at (get p at))
+    (name (try/result (label p)))
+    (slot (match (map/get (names p) name)
+      ((Some slot) slot)
+      ((None) (raise (error p at (variant _ Syntax))))))
+    (value (match (get slot value)
+      ((non-null value) value)
+      (null (raise (error p at (variant _ Unsupported))))))]
+    (match (charge value depth (get p remaining))
+      ((Err kind) (raise (error p at kind)))
+      ((Ok n) (do (set p remaining n) (variant _ Ok value))))))
+
 ; An implicit key cannot continue onto another line.
-(fn word [(p Reader) (flow bool/T) (minimum i32/T :default -1)] (result/T Token Error)
+(fn word [(p Reader) (flow bool/T) (depth i32/T) (minimum i32/T :default -1)] (result/T Token Error)
   (let/* [
     (s (get p s))
     (at (get p at))
     (c (peek p))]
     (match c
       ((:or 34 39) (quoted p c minimum (+ at 1) 0 (ref/cast u16-array/T "")))
-      ((:or 33 37 38 42 62 64 96 124) (raise (error p at (variant _ Unsupported))))
+      (42 (variant _ Ok (variant _ Alias (try/result (alias p depth)))))
+      ((:or 33 37 38 62 64 96 124) (raise (error p at (variant _ Unsupported))))
       (_
         (let stop (plain-end s at at flow)
           (if (or (= stop at) (= c 35) (delimiter c)
@@ -420,18 +502,31 @@
                 (set p at after)
                 (if (and (= after n) (>= minimum 0) (may-fold (get p source) (get p offset) minimum))
                   (plain p flow minimum value)
-                  (variant _ Ok (new Token value false)))))))))))
+                  (variant _ Ok (variant _ Plain value)))))))))))
 
-(fn scalar [(token Token)] json/T
-  (let s (get token value)
-    (if (get token quoted) (variant _ String s)
+(fn scalar [(slot (Nullable Anchor)) (token Token)] json/T
+  (let value (match token
+    ((Plain s)
       (match s
         ((:or "~" "null" "Null" "NULL") (variant _ Null))
         ((:or "true" "True" "TRUE") (variant _ Bool true))
         ((:or "false" "False" "FALSE") (variant _ Bool false))
         (_ (match (json/read-number s)
           ((Ok n) (variant _ Number n))
-          (_ (variant _ String s))))))))
+          (_ (variant _ String s))))))
+    ((Quoted s) (variant _ String s))
+    ((Alias value) value))
+    (if (ref/is-null slot) value (bind slot value))))
+
+(fn key-name [(slot (Nullable Anchor)) (token Token) (line i32/T) (at i32/T)] (result/T text/T Error)
+  (match token
+    ((:or (Plain s) (Quoted s) (Alias (String s)))
+      (do
+        (match slot
+          (null ())
+          ((non-null target) (set target value (ref/nullable (variant json/T String s)))))
+        (variant _ Ok s)))
+    (_ (raise (new Error line (+ at 1) (variant _ Unsupported))))))
 
 ; Check the container limit before descending through either collection syntax.
 (fn enter [(p Reader) (at i32/T) (depth i32/T)] (result/T i32/T Error)
@@ -451,18 +546,19 @@
   (and (= (get p line) line) (= (peek p) 58)
     (let next (+ (get p at) 1)
       (or (separated (get p s) next)
-        (and flow (or (get token quoted) (flow-end (unit (get p s) next))))))
+        (and flow (or (match token ((Quoted _) true) (_ false)) (flow-end (unit (get p s) next))))))
     (key-fits (get p s) at (get p at))))
 
 (fn unique-key [(seen (set/T text/T)) (line i32/T) (at i32/T) (name text/T)] (result/T text/T Error)
   (if (set/insert seen name) (variant _ Ok name)
     (raise (new Error line (+ at 1) (variant _ DuplicateKey name)))))
 
-(fn key [(p Reader) (seen (set/T text/T)) (line i32/T) (at i32/T) (token Token) (flow bool/T)]
+(fn key [(p Reader) (seen (set/T text/T)) (line i32/T) (at i32/T) (slot (Nullable Anchor))
+  (token Token) (flow bool/T)]
   (result/T text/T Error)
   (if (! (key-end p line at token flow))
     (raise (error p (get p at) (variant _ Syntax)))
-    (do (advance p) (unique-key seen line at (get token value)))))
+    (do (advance p) (unique-key seen line at (try/result (key-name slot token line at))))))
 
 ; A continuation belongs to the outer block even inside nested flow collections.
 ; Keep the previous location if the input ends before the next token.
@@ -498,16 +594,19 @@
     (93 (do (advance p) (variant _ Ok (variant _ Array (array/of-vector items)))))
     ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-array p depth minimum items)))
     ((:as _ c)
-      (let value (if (or (= c 91) (= c 123))
-        (try/result (collection p depth minimum))
-        ; Only a sequence item can be a single mapping without braces.
-        (let/* [
-          (line (get p line))
-          (at (get p at))
-          (token (try/result (word p true minimum)))]
-          (if (key-end p line at token true)
-            (try/result (flow-pair p depth minimum at (get token value)))
-            (scalar token))))
+      (let/* [
+        (line (get p line))
+        (at (get p at))
+        (slot (if (= c 38) (try/result (anchor p minimum)) (ref/null Anchor)))
+        ; A property on an implicit pair belongs to the key.
+        (value (match (if (= c 38) (peek p) c)
+          ((:or 91 123) (bind slot (try/result (collection p depth minimum))))
+          ((:or 44 93) :when (! (ref/is-null slot)) (bind slot (variant _ Null)))
+          (_
+            (let token (try/result (word p true depth minimum))
+              (if (key-end p line at token true)
+                (try/result (flow-pair p depth minimum at (try/result (key-name slot token line at))))
+                (scalar slot token))))))]
         (do
           (vector/push items value)
           (try/result (separator p minimum 93))
@@ -519,14 +618,15 @@
   (match (peek p)
     (125 (do (advance p) (variant _ Ok (variant _ Object (array/of-vector items)))))
     ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-map p depth minimum items seen)))
-    (_
+    ((:as _ c)
       (let/* [
         (line (get p line))
         (at (get p at))
-        (token (try/result (word p true minimum)))
+        (slot (if (= c 38) (try/result (anchor p minimum)) (ref/null Anchor)))
+        (token (try/result (word p true depth minimum)))
         (colon (= (peek p) 58))
-        (name (try/result
-          (if colon (key p seen line at token true) (unique-key seen line at (get token value)))))
+        (name (try/result (if colon (key p seen line at slot token true)
+          (unique-key seen line at (try/result (key-name slot token line at))))))
         (value (if colon (try/result (flow-value p depth minimum 125)) (variant _ Null)))]
         (do
           (vector/push items (new json/Member name value))
@@ -546,35 +646,57 @@
 (fn flow-value [(p Reader) (depth i32/T) (minimum i32/T) (close i32/T)] (result/T json/T Error)
   (match (peek p)
     ((:or 91 123) (collection p depth minimum))
+    (38 (let slot (try/result (anchor p minimum))
+      (variant _ Ok (bind slot (try/result (flow-value p depth minimum close))))))
     ((:or -1 35) (do (try/result (flow-break p minimum)) (flow-value p depth minimum close)))
     ((:as _ c) :when (or (= c 44) (= c close)) (variant _ Ok (variant _ Null)))
-    (_ (variant _ Ok (scalar (try/result (word p true minimum)))))))
+    (_ (variant _ Ok (scalar (ref/null Anchor) (try/result (word p true depth minimum)))))))
 
-(fn line-value [(p Reader) (depth i32/T) (margin i32/T)] (result/T json/T Error)
-  (match (peek p)
-    ((:or 62 124) (variant _ Ok (variant _ String (try/result (multiline p margin)))))
-    (_ (let/* [
-      (minimum (if (= depth 0) 0 (+ margin 1)))
-      (value (try/result
-        (if (or (= (peek p) 91) (= (peek p) 123))
-          (collection p depth minimum)
-          (variant _ Ok (scalar (try/result (word p false minimum)))))))]
-      (do (try/result (finish p)) (variant _ Ok value))))))
+; An inline value follows a colon or document marker and cannot open a compact mapping.
+(fn block-value [(p Reader) (depth i32/T) (parent i32/T)
+  (mapping bool/T :default false) (inline bool/T :default false)] (result/T json/T Error)
+  (let/* [
+    (line (get p line))
+    (at (get p at))
+    (c (peek p))
+    (_ (if (and (! inline) (= c 45) (indicator p 45))
+      (return (block-array p (try/result (enter p at depth)) at ((vector/create json/T)))) ()))
+    (_ (if (and (! inline) (= c 63) (indicator p 63)) (return (start-map p depth at)) ()))
+    (minimum (if (= depth 0) 0 (+ parent 1)))
+    (slot (if (= c 38) (try/result (anchor p)) (ref/null Anchor)))]
+    (match (if (= c 38) (peek p) c)
+      ((:or -1 35)
+        (variant _ Ok (bind slot (try/result (below p depth parent mapping :named true)))))
+      ((:or 62 124)
+        (variant _ Ok (bind slot (variant _ String (try/result (multiline p parent))))))
+      ((:or 91 123)
+        (let value (try/result (collection p depth minimum))
+          (do (try/result (finish p)) (variant _ Ok (bind slot value)))))
+      (_
+        (let token (try/result (word p false depth minimum))
+          (if (and (! inline) (= (get p line) line) (= (peek p) 58))
+            (implicit-entry p (try/result (enter p at depth)) at
+              ((vector/create json/Member)) ((set/create text/T)) slot token)
+            (do (try/result (finish p)) (variant _ Ok (scalar slot token)))))))))
 
 ; A sequence may start in the same column as the key whose value it supplies.
-(fn below [(p Reader) (depth i32/T) (margin i32/T) (mapping bool/T)]
+(fn below [(p Reader) (depth i32/T) (margin i32/T) (mapping bool/T) (named bool/T :default false)]
   (result/T json/T Error)
   (do
     (try/result (next p))
-    (if (or (> (get p at) margin) (and mapping (= (get p at) margin) (indicator p 45)))
-      (block-value p depth margin)
+    (if (if (= depth 0) (! (boundary p))
+      (or (> (get p at) margin) (and mapping (= (get p at) margin) (indicator p 45))))
+      ; A second property or an alias can only start the first key of a nested mapping.
+      (if (and named (or (= (peek p) 38) (= (peek p) 42)))
+        (start-map p depth (get p at))
+        (block-value p depth margin mapping))
       (variant _ Ok (variant _ Null)))))
 
 ; Sequence entries and explicit mapping values both allow a compact block after the indicator.
 (fn block-child [(p Reader) (depth i32/T) (margin i32/T) (mapping bool/T)] (result/T json/T Error)
   (do
     (advance p)
-    (if (end p) (below p depth margin mapping) (block-value p depth margin))))
+    (if (end p) (below p depth margin mapping) (block-value p depth margin mapping))))
 
 (fn block-array [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/T))]
   (result/T json/T Error)
@@ -591,24 +713,33 @@
     (45 (marker p "---"))
     (_ false)))
 
-(fn explicit-key [(p Reader) (margin i32/T)] (result/T text/T Error)
-  (do
-    (advance p)
-    (if (end p)
-      (do
-        (try/result (next p))
-        (if (<= (get p at) margin) (raise (error p (get p at) (variant _ Syntax))) ())) ())
-    (match (peek p)
-      ((:or 62 124) (multiline p margin))
-      (_ (let token (try/result (word p false (+ margin 1)))
-        (do (try/result (finish p)) (variant _ Ok (get token value))))))))
+(fn key-line [(p Reader) (margin i32/T)] (result/T unit/T Error)
+  (if (end p)
+    (do
+      (try/result (next p))
+      (if (<= (get p at) margin) (raise (error p (get p at) (variant _ Syntax))) (variant _ Ok ())))
+    (variant _ Ok ())))
+
+(fn explicit-key [(p Reader) (depth i32/T) (margin i32/T)] (result/T text/T Error)
+  (let/* [
+    (_ (advance p))
+    (_ (try/result (key-line p margin)))
+    (slot (if (= (peek p) 38) (try/result (anchor p (+ margin 1))) (ref/null Anchor)))
+    (line (get p line))
+    (at (get p at))
+    (token (match (peek p)
+      ((:or 62 124) (variant Token Quoted (try/result (multiline p margin))))
+      (_ (let token (try/result (word p false depth (+ margin 1)))
+        (do (try/result (finish p)) token)))))]
+    (key-name slot token line at)))
 
 (fn implicit-entry [(p Reader) (depth i32/T) (margin i32/T) (items (vector/T json/Member))
-  (seen (set/T text/T)) (token Token)]
+  (seen (set/T text/T)) (slot (Nullable Anchor)) (token Token)]
   (result/T json/T Error)
   (let/* [
-    (name (try/result (key p seen (get p line) margin token false)))
-    (value (try/result (if (end p) (below p depth margin true) (line-value p depth margin))))]
+    (name (try/result (key p seen (get p line) margin slot token false)))
+    (value (try/result (if (end p) (below p depth margin true)
+      (block-value p depth margin :mapping true :inline true))))]
     (do
       (vector/push items (new json/Member name value))
       (block-map p depth margin items seen))))
@@ -622,7 +753,7 @@
     (if (indicator p 63)
       (let/* [
         (line (get p line))
-        (name (try/result (unique-key seen line margin (try/result (explicit-key p margin)))))
+        (name (try/result (unique-key seen line margin (try/result (explicit-key p depth margin)))))
         ; The colon must align with the question mark.
         (value (if (and (= (get p at) margin) (indicator p 58))
           (try/result (block-child p depth margin true))
@@ -630,24 +761,12 @@
         (do
           (vector/push items (new json/Member name value))
           (block-map p depth margin items seen)))
-      (implicit-entry p depth margin items seen (try/result (word p false))))))
+      (let slot (if (= (peek p) 38) (try/result (anchor p)) (ref/null Anchor))
+        (implicit-entry p depth margin items seen slot (try/result (word p false depth)))))))
 
-(fn block-value [(p Reader) (depth i32/T) (parent i32/T)] (result/T json/T Error)
-  (let margin (get p at)
-    (match (peek p)
-      (45 :when (indicator p 45)
-        (block-array p (try/result (enter p margin depth)) margin ((vector/create json/T))))
-      (63 :when (indicator p 63)
-        (block-map p (try/result (enter p margin depth)) margin
-          ((vector/create json/Member)) ((set/create text/T))))
-      ((:or 62 91 123 124) (line-value p depth parent))
-      (_ (let/* [
-        (line (get p line))
-        (token (try/result (word p false (if (= depth 0) 0 (+ parent 1)))))]
-        (if (and (= (get p line) line) (= (peek p) 58))
-          (implicit-entry p (try/result (enter p margin depth)) margin
-            ((vector/create json/Member)) ((set/create text/T)) token)
-          (do (try/result (finish p)) (variant _ Ok (scalar token)))))))))
+(fn start-map [(p Reader) (depth i32/T) (margin i32/T)] (result/T json/T Error)
+  (block-map p (try/result (enter p margin depth)) margin
+    ((vector/create json/Member)) ((set/create text/T))))
 
 (fn skip-marker [(p Reader)] unit/T
   (set p at (spaces (get p s) 3)))
@@ -664,12 +783,15 @@
     (if (marker p "---")
       (do
         (skip-marker p)
-        (if (end p) (try/result (next p)) (return (line-value p 0 0)))) ())
+        (if (end p) (try/result (next p)) (return (block-value p 0 0 :inline true)))) ())
     (if (boundary p) (variant _ Ok (variant _ Null)) (block-value p 0 0))))
 
 ; Leave a start marker for the next document and stop at an explicit end marker.
 (fn document [(p Reader)] (result/T json/T Error)
-  (let value (try/result (document-value p))
+  (let/* [
+    (result (document-value p))
+    (_ (set p anchors (ref/null Names)))
+    (value (try/result result))]
     (do
       (if (marker p "...") (try/result (finish-marker p)) ())
       (if (or (end p) (marker p "---")) (variant _ Ok value)
@@ -677,6 +799,7 @@
 
 ; Reads a single configuration document with at most 64 nested collections.
 ; Returns null for an empty document and rejects duplicate keys in each mapping.
+; Aliases share their target and count toward the document’s expansion limit.
 (export/fn read [(source text/T)] (result/T json/T Error)
   (let/* [
     (p (reader source))
@@ -698,6 +821,7 @@
 ; Reads successive configuration documents on demand and stops after the first error.
 ; Yields no values for an empty stream and null for an explicit empty document.
 ; Reports positions relative to the start of the stream.
+; Starts each document with no anchors and a fresh alias expansion budget.
 (export/fn documents [(source text/T)] (iter/T (result/T json/T Error))
   (iter/try-unfold (reader source) pull))
 
