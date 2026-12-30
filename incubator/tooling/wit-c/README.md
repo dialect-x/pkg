@@ -463,17 +463,14 @@ dx run "$root/main.dx" "${options[@]}" --from-clang "$api" sqlite3 \
   'open=string,own<connection>' 'str-new=own<str>,borrow<connection>' \
   'str-appendall=borrow<str>,string' 'str-length=borrow<str>' > builders.wit < api.json
 wasm-tools component wit builders.wit --json |
-  dx run "$root/main.dx" "${options[@]}" --direct "$api" sqlite3 > builders.h
+  dx run "$root/main.dx" "${options[@]}" --drop connection=sqlite3_close_v2 --direct "$api" sqlite3 > builders.h
 ```
 
-Include `sqlite3.h` before `builders.h` and define both destructors.
+Include `sqlite3.h` before `builders.h` and [bind the connection destructor](#bind-a-resource-destructor) directly.
+Define the builder destructor by hand because it also releases the buffer.
 [Finishing the builder](https://sqlite.org/c3ref/str_finish.html) releases the handle and yields a buffer for SQLite to free.
 
 ```c
-static void sqlite3_drop_connection(sqlite3 *db) {
-  sqlite3_close_v2(db);
-}
-
 static void sqlite3_drop_str(sqlite3_str *builder) {
   sqlite3_free(sqlite3_str_finish(builder));
 }
@@ -500,7 +497,7 @@ api=demo:sqlite/api@1.0.0
 open=(--struct sqlite3_connection=sqlite3 --own sqlite3_open=1 --success sqlite3_open=0)
 dx run "$root/main.dx" "${open[@]}" --from-clang "$api" sqlite3 'open=string,own<connection>' < api.json > open.wit
 wasm-tools component wit open.wit --json |
-  dx run "$root/main.dx" "${open[@]}" --direct "$api" sqlite3 > open.h
+  dx run "$root/main.dx" "${open[@]}" --drop connection=sqlite3_close_v2 --direct "$api" sqlite3 > open.h
 ```
 
 ```wit
@@ -508,7 +505,7 @@ resource connection;
 open: func(a0: string) -> result<connection, s32>;
 ```
 
-Define `sqlite3_drop_connection` after the generated header.
+Include `sqlite3.h` before `open.h` to supply both functions.
 The binding starts with a null pointer.
 On success the guest receives the new handle.
 A null pointer on success traps.
@@ -519,6 +516,24 @@ Use this mapping only when the slot is always null or a fresh handle that is saf
 The function must never retain the address of the output slot.
 Use a typed callback if failure can leave an unspecified pointer, success can mean no handle or the call has additional outputs.
 In dX, supply the position map as `:owned` and the success code map as `:success` to `clang/interface`, `binding/direct-header` or `binding/header`.
+
+### Bind a resource destructor
+
+Use `--drop RESOURCE=SYMBOL` when generating the C header for the interface that declares the resource.
+For example, `--drop connection=sqlite3_close_v2` uses [SQLite’s deferred close](https://www.sqlite.org/c3ref/close.html) even if the guest still holds statements.
+The WIT name stays `connection` when `--struct` changes its C tag.
+An interface that imports the resource uses its owner's destructor.
+
+Declare the function before including the header.
+For a resource represented by `T *`, the C compiler checks for `void release(T *)` or `int release(T *)`.
+WIT drops discard the status, so the function must consume the handle even on error.
+For instance, [`sqlite3_blob_close`](https://www.sqlite.org/c3ref/blob_close.html) always closes the handle, while `sqlite3_close` can leave a busy connection open.
+Expose a separate operation when callers need to see a status or retry the operation.
+The [builder example](#return-a-handle-directly) combines a direct destructor with a handwritten one.
+
+Use `--drop` with either a mixed header or `--direct`.
+Omit it during Clang extraction because the WIT declaration is unchanged.
+From dX, supply the name map as `:drops` to `binding/header` or `binding/direct-header`.
 
 ## Call existing C functions directly
 
@@ -578,7 +593,7 @@ Use [`--success`](#check-a-c-status-before-reading-outputs) to map a signed stat
 Both direct modes follow WIT type aliases to their underlying values before checking the C prototype.
 In whole-interface `--direct` mode every type must have a direct representation.
 Each resource must be local to the interface and appear as a borrow or an owned result.
-Define its destructor after the generated header.
+[Bind its destructor](#bind-a-resource-destructor) or define the generated callback after the header.
 The generator emits the resource's struct declaration and leaves scalar aliases to the library header.
 
 For a mixed interface, pass `FUNCTION=SYMBOL` for each freestanding function, constructor, static function or method that should call C directly.

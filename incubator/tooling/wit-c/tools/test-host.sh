@@ -44,6 +44,12 @@ reject_binding invalid 'Expected OWNER=PREFIX' demo:buffer/archive@1.0.0 arc buf
 reject_binding duplicate 'Duplicate WIT resource owner' demo:buffer/archive@1.0.0 arc \
   demo:buffer/buffer@1.0.0=buf demo:buffer/buffer@1.0.0=other
 
+reject_binding missing-drop 'Expected --drop RESOURCE=SYMBOL' --drop snapshot demo:buffer/buffer@1.0.0 buf
+reject_binding duplicate-drop 'Duplicate C drop mapping' --drop snapshot=a --drop snapshot=b demo:buffer/buffer@1.0.0 buf
+reject_binding bad-drop 'Invalid C destructor' --drop 'snapshot=release()' demo:buffer/buffer@1.0.0 buf
+reject_binding foreign-drop 'Unused C drop mapping' --drop snapshot=release \
+  demo:buffer/archive@1.0.0 arc demo:buffer/buffer@1.0.0=buf
+reject_binding listed-drop 'Use --drop when generating a C header' --drop snapshot=release --functions demo:buffer/buffer@1.0.0
 reject_binding repeated 'Duplicate WIT function' demo:buffer/buffer@1.0.0 buf size=first size=second
 reject_binding mistyped 'Unknown WIT function' demo:buffer/buffer@1.0.0 buf typo=unknown
 reject_binding owned 'An owned handle must be the only C output' --out duplicate=0 \
@@ -133,7 +139,7 @@ dx deps --wit --target app --write-adapters app >/dev/null
 dx build --target app -o strings.wasm
 wasm-tools component wit strings.wasm --json > strings.json
 dx run "$root/main.dx" --out parts=0,2 --out lookup_name=1 --success lookup_name=1 \
-  --own make_token=1 --success make_token=7 \
+  --own make_token=1 --success make_token=7 --drop token=release_token \
   --free render=a0 --free mirror=a0 --out mirror=1 \
   --buffer 'pad=3,uint8_t *,size_t,4' --out pad=2,5 --success pad=1 \
   --bytes 'matches=const uint8_t *, int, const void *, size_t' demo:strings/path@1.0.0 path \
@@ -165,39 +171,32 @@ check_error null-bytes 'Invalid WIT list'
 check_error large-buffer 'WIT byte count exceeds the C output buffer limit'
 check_error long-bytes 'WIT byte count exceeds INT_MAX'
 
-cat >wrong.c <<'C'
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-struct path_token;
-int make_token(int, struct path_token *);
-const struct path_token *create_token(int);
-int token_id(struct path_token *);
-uint32_t drop_count(void);
-const char *render(uint8_t);
-char *mirror(uint8_t, const char **);
-void a0(int *);
-uint32_t releases(void);
-int lookup_name(const char *, const char **);
-const char *out(char *);
-char *optional_name(const char *);
-void parts(const char **, const char *, char **);
-int pad(const uint8_t *, size_t, int32_t *, const uint8_t *, size_t, uint32_t *, uint8_t);
-bool matches(const uint8_t *, int, uint32_t, void *, size_t);
-#include "path.h"
-static uint32_t path_length(wit_call *c, wit_string v) { (void)c; return (uint32_t)v.size; }
+# Check one incompatible declaration at a time so the compiler's diagnostic limit cannot hide a later assertion.
+mkdir incompatible
+reject_type() {
+  local name=$1
+  cat >| incompatible/path.h <<C
+#undef $name
+$2
+#define $name mismatch
+#include "../path.h"
+#undef $name
 C
-if "${CC:-cc}" -std=c11 -fsyntax-only -I. -I"$root/native" -isystem "$sdk/include" wrong.c 2>wrong.log; then
-  echo 'Unexpectedly accepted incompatible C pointer types' >&2
-  exit 1
-fi
-grep -Fq 'Wrong signature for make_token' wrong.log
-grep -Fq 'Wrong signature for create_token' wrong.log
-grep -Fq 'Wrong signature for render' wrong.log
-grep -Fq 'Wrong signature for a0' wrong.log
-grep -Fq 'Wrong signature for out' wrong.log
-grep -Fq 'Wrong signature for optional_name' wrong.log
-grep -Fq 'Wrong signature for parts' wrong.log
-grep -Fq 'Wrong signature for pad' wrong.log
-grep -Fq 'Wrong signature for matches' wrong.log
+  if "${CC:-cc}" -std=c11 -fsyntax-only -Iincompatible -I. -I"$root/native" -isystem "$sdk/include" \
+    "$root/tools/string-call.c" 2>| wrong.log; then
+    echo "Unexpectedly accepted an incompatible declaration for $name" >&2
+    exit 1
+  fi
+  grep -Fq "Wrong signature for $name" wrong.log || { cat wrong.log >&2; exit 1; }
+}
+reject_type release_token 'int mismatch(struct path_token **);'
+reject_type make_token 'int mismatch(int, struct path_token *);'
+reject_type create_token 'const struct path_token *mismatch(int);'
+reject_type render 'const char *mismatch(uint8_t);'
+reject_type a0 'void mismatch(int *);'
+reject_type out 'const char *mismatch(char *);'
+reject_type optional_name 'char *mismatch(const char *);'
+reject_type parts 'void mismatch(const char **, const char *, char **);'
+reject_type pad 'int mismatch(const uint8_t *, size_t, int32_t *, const uint8_t *, size_t, uint32_t *, uint8_t);'
+reject_type matches 'bool mismatch(const uint8_t *, int, uint32_t, void *, size_t);'
 echo 'WIT C provider checks passed'

@@ -617,6 +617,33 @@
         (text/contains h "api_store *a0 = wit_borrow(c, &args[0], 0);")))
     (_ false)))
 
+(test "a direct destructor uses the WIT name and keeps the registered resource slot"
+  (let/* [
+    (input (document "{'name':'open-file','kind':'resource'},{'kind':{'handle':{'own':0}}}"
+      "'open-file':0" (read-call "1")))
+    (drops ((map/create text/T text/T)))
+    (_ (map/put drops "open-file" "close_file"))]
+    (match (binding/direct-header input "demo:sample/api@1.0.0" "api" :drops drops)
+      ((Ok h)
+        (and
+          (text/contains h "_Generic(&close_file, void (*)(api_open_file *): 1, int (*)(api_open_file *): 1,")
+          (text/contains h "static void wcb_drop_api_open_file(void *wcb_v) { (void)(close_file)(wcb_v); }")
+          (text/contains h ".name = \"open-file\", .drop = wcb_drop_api_open_file")
+          (! (text/contains h "api_drop_open_file("))
+          (map/contains drops "open-file")))
+      (_ false))))
+
+(test "destructors require a C symbol outside the generated namespaces"
+  (let input (document "{'name':'file','kind':'resource'}" "'file':0" "")
+    (array/all (array/literal text/T "" "free()" "1close" "wcb_drop_file" "wit_release")
+      (lambda [name]
+        (let drops ((map/create text/T text/T))
+          (do
+            (map/put drops "file" name)
+            (match (binding/header input "demo:sample/api@1.0.0" "demo" :drops drops)
+              ((Err reason) (text/contains reason "Invalid C destructor"))
+              (_ false))))))))
+
 (test "struct tags cannot introduce invalid identifiers, overlap another resource or go unused"
   (and
     (array/all (array/literal _ "" "1abc" "struct Name" "a *" "file-id" "x;" "wit_bad" "wcb_bad" "api_row")
@@ -1100,6 +1127,25 @@
           (text/contains h "typedef demo_store_entry demo_saved;")
           (! (text/contains h "wcb_read_demo_store_entry"))))
       (_ false))))
+
+(test "only the declaring interface can supply a native destructor"
+  (let/* [
+    (providers ((map/create text/T text/T)))
+    (_ (map/put providers "demo:fs/store@2.1.0" "fs"))
+    (bind (lambda [name]
+      (let drops ((map/create text/T text/T))
+        (do
+          (map/put drops name "release")
+          (binding/header (shared-resource) "demo:sample/api@1.0.0" "demo" :providers providers :drops drops)))))]
+    (and
+      (match (bind "local")
+        ((Ok h) (and (text/contains h "(release)(wcb_v)") (text/contains h ".owner = &fs_interface")))
+        (_ false))
+      (array/all (array/literal text/T "file" "store_file" "entry" "leaf" "unknown")
+        (lambda [name]
+          (match (bind name)
+            ((Err reason) (text/contains reason "Unused C drop mapping"))
+            (_ false)))))))
 
 (test "a renamed resource import uses the declaring provider's tag mapping"
   (let/* [

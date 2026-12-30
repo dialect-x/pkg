@@ -36,13 +36,13 @@
 (struct Options [(bytes (map/T text/T text/T)) (buffers (map/T text/T text/T))
   (structs (map/T text/T text/T)) (integers (map/T text/T text/T))
   (symbols (map/T text/T text/T)) (outputs (map/T text/T (array/T i32/T))) (success (map/T text/T i32/T))
-  (owned (map/T text/T i32/T)) (releases (map/T text/T text/T))])
+  (owned (map/T text/T i32/T)) (releases (map/T text/T text/T)) (drops (map/T text/T text/T))])
 
 (fn options [] Options
   (new Options ((map/create text/T text/T)) ((map/create text/T text/T))
     ((map/create text/T text/T)) ((map/create text/T text/T)) ((map/create text/T text/T))
     ((map/create text/T (array/T i32/T))) ((map/create text/T i32/T)) ((map/create text/T i32/T))
-    ((map/create text/T text/T))))
+    ((map/create text/T text/T)) ((map/create text/T text/T))))
 
 (fn run [(args (array/T text/T)) (opts Options)] (result/T text/T text/T)
   (match args
@@ -66,10 +66,11 @@
                 (map/put outputs symbol (try/result (array/try-map (text/split positions ",") (lambda [s] (number s true)))))
                 (run rest opts)))))
         (_ (raise "Expected --out SYMBOL=POSITIONS"))))
-    ((:array (:as (:or "--struct" "--integer" "--symbol" "--bytes" "--buffer" "--free") flag) entry :rest rest)
+    ((:array (:as (:or "--struct" "--integer" "--symbol" "--bytes" "--buffer" "--free" "--drop") flag) entry :rest rest)
       (match (text/split entry "=")
         ((:array key name)
           (let table (match flag
+            ("--drop" (get opts drops))
             ("--free" (get opts releases))
             ("--buffer" (get opts buffers))
             ("--bytes" (get opts bytes))
@@ -80,12 +81,15 @@
               (raise (text/format "Duplicate C " (text/slice flag 2 (text/code-unit-length flag)) " mapping " key))
               (do (map/put table key name) (run rest opts)))))
         (_ (raise (match flag
+          ("--drop" "Expected --drop RESOURCE=SYMBOL")
           ("--free" "Expected --free SYMBOL=DEALLOCATOR")
           ("--buffer" "Expected --buffer SYMBOL=POSITION,POINTER,COUNT,LIMIT")
           ("--bytes" "Expected --bytes SYMBOL=TYPES")
           ("--struct" "Expected --struct PREFIX_RESOURCE=TAG")
           ("--integer" "Expected --integer TYPE=TYPEDEF")
           (_ "Expected --symbol FUNCTION=SYMBOL"))))))
+    ((:array (:or "--from-clang" "--functions") :rest _) :when (> (map/size (get opts drops)) 0)
+      (raise "Use --drop when generating a C header"))
     ((:array "--from-clang" id prefix :rest names)
       (clang/interface (try/result (document "Clang")) id prefix names :bytes (get opts bytes) :buffers (get opts buffers)
         :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs)
@@ -93,7 +97,7 @@
     ((:array "--direct" id prefix)
       (binding/direct-header (try/result (document)) id prefix :bytes (get opts bytes) :buffers (get opts buffers)
         :symbols (get opts symbols) :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs)
-        :success (get opts success) :owned (get opts owned) :releases (get opts releases)))
+        :success (get opts success) :owned (get opts owned) :releases (get opts releases) :drops (get opts drops)))
     (_ :when (> (map/size (get opts symbols)) 0) (raise "Use --symbol with --from-clang or --direct"))
     ((:array "--functions" id) :when (and (= (map/size (get opts structs)) 0) (= (map/size (get opts bytes)) 0) (= (map/size (get opts buffers)) 0)
       (= (map/size (get opts integers)) 0) (= (map/size (get opts outputs)) 0) (= (map/size (get opts owned)) 0)
@@ -105,9 +109,10 @@
         (binding/header (try/result (document)) id prefix
           :providers (get sources providers) :direct (get sources direct) :bytes (get opts bytes) :buffers (get opts buffers)
           :structs (get opts structs) :integers (get opts integers) :outputs (get opts outputs)
-          :success (get opts success) :owned (get opts owned) :releases (get opts releases))))
+          :success (get opts success) :owned (get opts owned) :releases (get opts releases) :drops (get opts drops))))
     (_ (raise (text/format "Usage: wit-c [--struct PREFIX_RESOURCE=TAG | --integer TYPE=TYPEDEF | --bytes SYMBOL=TYPES | "
       "--buffer SYMBOL=POSITION,POINTER,COUNT,LIMIT | --out SYMBOL=POSITIONS | --own SYMBOL=POSITION | --free SYMBOL=DEALLOCATOR | --success SYMBOL=CODE]... "
+      "[--drop RESOURCE=SYMBOL]... "
       "(INTERFACE PREFIX [OWNER=PREFIX | FUNCTION=SYMBOL ...] | [--symbol FUNCTION=SYMBOL]... "
       "(--direct INTERFACE PREFIX | --from-clang INTERFACE PREFIX FUNCTION[=TYPES] ...)) | wit-c --functions INTERFACE")))))
 
