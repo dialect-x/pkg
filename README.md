@@ -7,7 +7,7 @@ Browse [dX applications](https://github.com/dialect-x/app) to see the packages i
 
 ## Find a package
 
-Use [dX v0.37.0](https://github.com/dialect-x/dx/releases/tag/v0.37.0) to test the [stable](stable) and [incubator](incubator) packages together.
+Use [dX v0.38.0](https://github.com/dialect-x/dx/releases/tag/v0.38.0) to test the [stable](stable) and [incubator](incubator) packages together.
 The collection uses [explicit source exports](https://github.com/dialect-x/dx/blob/v0.26.0/releases/v0.26.0.md#upgrading-from-v0250).
 For dX v0.25.0, pin the [last collection with public declarations by default](https://github.com/dialect-x/pkg/tree/f3b429774dcd3c7032facb1450fe12006b34e17983b884de8c4d519e48452fc6).
 The [incubator](incubator) holds newer APIs.
@@ -139,6 +139,45 @@ Run `dx fetch` and `dx test boxes.test.dx`.
 Commit `lib.dx` and `dx.lock` together.
 Use `dx fetch --locked` in a fresh checkout.
 Tests and builds can then run offline.
+
+### Bundle an editor buffer
+
+The [LSP](incubator/protocol/lsp) and [tar](incubator/format/tar) libraries work without an editor.
+An LSP position counts UTF-16 code units, while an archive stores bytes.
+This example keeps the document URI separate from the relative name inside the archive.
+
+Create `lib.dx` in an empty directory.
+
+```lisp
+(library "other"
+  (depend language (git "https://github.com/dialect-x/pkg.git" "d526276c212f60c2b3ee85e17c3625382748d50f414f894ffc6c1c37aac685e2" "incubator/protocol/lsp"))
+  (depend binary (git "https://github.com/dialect-x/pkg.git" "d526276c212f60c2b3ee85e17c3625382748d50f414f894ffc6c1c37aac685e2" "incubator/format/tar")))
+```
+
+Save the test as `buffer.test.dx`.
+
+```lisp
+(import language/document)
+(import binary/archive)
+(import std/array)
+(import std/utf8)
+
+(test "three UTF-16 units take five UTF-8 bytes"
+  (let/* [
+    (doc (document/open (new document/Item "untitled:greeting" "text" 1 "A🙂")))
+    (data (match (utf8/encode (get (document/item doc) text)) ((Ok bytes) bytes) (_ (return false))))
+    (files (array/literal _ (new archive/Input "greeting.txt" data)))
+    (bytes (match (archive/write files 2048) ((Ok out) out) (_ (return false))))]
+    (and
+      (match (document/maybe-position doc 3) ((Some {line 0 character 3}) true) (_ false))
+      (match (archive/read bytes 1)
+        ((Ok (:array {path "greeting.txt" start at end end})) (= (- end at) 5))
+        (_ false)))))
+```
+
+Run `dx fetch` and `dx test buffer.test.dx`.
+Copy the two source files and `dx.lock` into a fresh directory and run `dx fetch --locked` to reproduce the same inputs.
+The same LSP pin provides `language/navigation` for [grouping calls](incubator/protocol/lsp/README.md#report-calls).
 
 ### Update one package at a time
 
