@@ -16,6 +16,30 @@
 (fn done [(docs (iter/T (result/T json/T config/Error)))] bool/T
   (and (option/is-none (iter/next docs)) (option/is-none (iter/next docs))))
 
+(test "alias expansion counts keys, number spellings, strings and containers in each document"
+  (let/* [
+    ; Each use counts four values and 1,020 code units.
+    (head (text/format "[&unit [{key: 12}, '" (text/repeat "x" 1015) "'], " (text/repeat "*unit, " 1024)))
+    (exact (text/format head "]"))
+    (docs (config/documents (text/format exact "\n---\n" exact "\n---\n" head "\n&flag true,\n *flag]")))]
+    (and
+      (match (iter/next docs) ((Some (Ok (Array _))) true) (_ false))
+      (match (iter/next docs) ((Some (Ok (Array _))) true) (_ false))
+      (match (iter/next docs)
+        ((Some (Err {line 7 column 2 kind (AliasLimit)})) true)
+        (_ false))
+      (done docs))))
+
+(test "each document has its own anchors and an unresolved name ends the stream"
+  (let docs (config/documents "--- [&n one, *n]\n--- [&n two, *n]\n--- *n\n--- valid")
+    (and
+      (item docs "[\"one\",\"one\"]")
+      (item docs "[\"two\",\"two\"]")
+      (match (iter/next docs)
+        ((Some (Err {line 3 column 5 kind (Syntax)})) true)
+        (_ false))
+      (done docs))))
+
 (test "a stream can be empty while a single empty document reads as null"
   (and
     (done (config/documents ""))

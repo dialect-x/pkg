@@ -544,10 +544,102 @@
         ((Err {line 65 column 1 kind (DepthLimit)}) true)
         (_ false)))))
 
-(test "rejects directives, tags, anchors, aliases and extra documents"
+(test "an alias reuses the most recent definition at its own position"
+  (and
+    (reads "a: &mark one\nb: *mark\nc: &mark false\nd: *mark"
+      "{\"a\":\"one\",\"b\":\"one\",\"c\":false,\"d\":false}")
+    (reads "[&a old, &a [&a new, *a], *a]" "[\"old\",[\"new\",\"new\"],\"new\"]")
+    (rejects "[&a old, &a [*a]]")))
+
+(test "anchors on block values keep their whole nested collection"
+  (and
+    (reads "defaults: &d # service\n  port: 80\n  flags: [one, two]\napp: *d"
+      "{\"defaults\":{\"port\":80,\"flags\":[\"one\",\"two\"]},\"app\":{\"port\":80,\"flags\":[\"one\",\"two\"]}}")
+    (reads "a:\n &items\n- one\n- two\nb: *items" "{\"a\":[\"one\",\"two\"],\"b\":[\"one\",\"two\"]}")
+    (reads "--- &root\n- &a\n- *a\n- &b |\n  more\n- *b" "[null,null,\"more\\n\",\"more\\n\"]")
+    (reads "a: &n\nb: *n" "{\"a\":null,\"b\":null}")))
+
+(test "anchors in flow syntax distinguish scalars, empty values, collections and pair keys"
+  (and
+    (reads "[&a 5e+2, *a, &b 'true', *b, &n, *n]" "[5e+2,5e+2,\"true\",\"true\",null,null]")
+    (reads "{a: &x # note\n [1, {b: &y yes}], b: *x, c: *y}" "{\"a\":[1,{\"b\":\"yes\"}],\"b\":[1,{\"b\":\"yes\"}],\"c\":\"yes\"}")
+    (reads "[&k k: &n 1, *k : *n, {&m m: *k}, *m]" "[{\"k\":1},{\"k\":1},{\"m\":\"k\"},\"m\"]")
+    (reads "{name: &v, x: *v, &key plain, y: *key}" "{\"name\":null,\"x\":null,\"plain\":null,\"y\":\"plain\"}")))
+
+(test "an alias of a collection refers to the same JSON array"
+  (match (config/read "[&items [one], *items]")
+    ((Ok (Array (:array (Array a) (Array b)))) (ref/same a b))
+    (_ false)))
+
+(test "keys always bind as text and string aliases may supply a key"
+  (and
+    (reads "&a true: &b example\n*b : *a" "{\"true\":\"example\",\"example\":\"true\"}")
+    (reads "a: &x\n  &k item: 1\nb: *x\nc: *k" "{\"a\":{\"item\":1},\"b\":{\"item\":1},\"c\":\"item\"}")
+    (reads "? &k |-\n  where\n: *k" "{\"where\":\"where\"}")
+    (reads "k: &name item\n? *name\n: yes" "{\"k\":\"item\",\"item\":\"yes\"}")
+    (rejects "value: &v [x]\n*v : other")
+    (rejects "value: &v false\n*v : other")
+    (match (config/read "&k key: first\n*k : second")
+      ((Err {line 2 column 1 kind (DuplicateKey "key")}) true)
+      (_ false))))
+
+(test "anchor names may contain punctuation and non-ASCII characters"
+  (and
+    (reads "&a: key: &a value\nfoo:\n  *a:" "{\"key\":\"value\",\"foo\":\"key\"}")
+    (reads "[&x:y today, *x:y, &🌊# a, *🌊#]" "[\"today\",\"today\",\"a\",\"a\"]")
+    (reads "[a&b, c*d, '*n', \"&x\"]" "[\"a&b\",\"c*d\",\"*n\",\"&x\"]")
+    (reads "base: &base {x: 1}\n<<: *base" "{\"base\":{\"x\":1},\"<<\":{\"x\":1}}")))
+
+(test "unknown, forward and recursive aliases fail at the reference"
+  (and
+    (match (config/read "name: *absent")
+      ((Err {line 1 column 7 kind (Syntax)}) true)
+      (_ false))
+    (rejects "[*new, &new later]")
+    (match (config/read "&self\n- *self")
+      ((Err {line 2 column 3 kind (Unsupported)}) true)
+      (_ false))
+    (rejects "x: &outer {y: &inner [*outer]}")))
+
+(test "names cannot be empty and aliases cannot carry properties or further content"
+  (and
+    (rejects "a: & value")
+    (rejects "[&, *a]")
+    (rejects "a: * name")
+    (rejects "[&a 1, *a extra]")
+    (rejects "[&a 1, &b *a]")
+    (rejects "[&a 1, &b\n *a]")
+    (rejects "&a &b 1")
+    (rejects "&a\n&b 1")
+    (rejects "[&x[1], *x]")
+    (rejects "a: &first a\nb: &second\n  *first")))
+
+(test "an anchor on an implicit key counts toward the spelling limit"
+  (let k (text/repeat "x" 1021)
+    (and
+      (reads (text/format "&a " k ": *a") (text/format "{\"" k "\":\"" k "\"}"))
+      (rejects (text/format "&a a" k ": *a")))))
+
+(test "an alias of a collection includes all nested references in its budget"
+  (let source (text/format "a: &a " (text/repeat "x" 1023) "\nb: &b [" (text/repeat "*a, " 32)
+    "]\nc: [" (text/repeat "*b, " 30) "\n  *b]")
+    (match (config/read source)
+      ((Err {line 4 column 3 kind (AliasLimit)}) true)
+      (_ false))))
+
+(test "an alias adds the depth of its target at the use site"
+  (let/* [
+    (open (text/repeat "[" 62))
+    (close (text/repeat "]" 62))]
+    (and
+      (reads (text/format "[&x [], " open "*x" close "]") (text/format "[[]," open "[]" close "]"))
+      (match (config/read (text/format "[&x [], [" open "*x" close "]]"))
+        ((Err {line 1 column 72 kind (DepthLimit)}) true)
+        (_ false)))))
+
+(test "rejects directives, tags and extra documents"
   (and
     (rejects "%YAML 1.2\n---\n1") (rejects "key: !!str 123")
-    (rejects "a: &mark one\nb: *mark") (rejects "*other")
     (rejects "---\n---") (rejects "a: 1\n---\n2") (rejects "1\n...\n2")))
 
 (test "rejects raw control characters and unpaired surrogates even inside comments"
