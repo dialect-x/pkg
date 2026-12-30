@@ -34,7 +34,7 @@ wasm-tools component wit guest/mapped-file/wit --json |
 
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic "${flags[@]}" \
   -isystem "$sdk/include" -I. -I"$runtime/share" \
-  "$tools/example/capture.c" "$root/io/mapped-file/native/provider.c" \
+  "$tools/example/capture.c" "$root/io/mapped-file/share/provider.c" \
   "$runtime/share/wit.c" "$runtime/share/wit-command.c" \
   -L"$sdk/lib" -Wl,-rpath,"$sdk/lib" -lwasmtime -o capture
 printf '🍋Hello\nsecond' > 'two lines'

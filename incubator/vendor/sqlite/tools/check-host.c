@@ -1,5 +1,5 @@
 // Runs named boolean exports from a trusted test module against one in-memory database.
-#include "../native/dx-sqlite.h"
+#include "../share/dx-sqlite.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

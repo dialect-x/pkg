@@ -56,7 +56,7 @@ for provider in "$@"; do
   if [[ -e $work/$header ]]; then usage; fi
   wasm-tools component wit "$package/wit" --json |
     dx run "$runtime/main.dx" "${binding[@]}" > "$work/$header"
-  sources+=("$package/native/provider.c")
+  sources+=("$package/share/provider.c")
 done
 
 stage=$(mktemp -d "$(dirname -- "$output")/.native-host.XXXXXXXX")

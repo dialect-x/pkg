@@ -3,7 +3,7 @@
 For file creation, anonymous memory and writable mappings, see [the WIT provider](README.md).
 
 Use `file/mapped` to search a large file or copy a small range into dX.
-The application chooses one regular file and maps it with the [Wasmtime adapter](native/dx-mapped-file.h).
+The application chooses one regular file and maps it with the [Wasmtime adapter](share/dx-mapped-file.h).
 A guest can read the entire file.
 It receives no file descriptor, host address or path.
 
@@ -156,8 +156,19 @@ Save this module as `check.dx` and run `dx build --module check.dx -o check.wasm
 ```
 
 The ordinary `dx run` host does not provide the `dx_mapped_file_v1` import.
-Get the [C source](native/dx-mapped-file.c) and [header](native/dx-mapped-file.h) from the same package revision as the dX code.
+Get the [C source](share/dx-mapped-file.c) and [header](share/dx-mapped-file.h) from the same package revision as the dX code.
 The [test host](tools/check-host.c) shows how to link and call the module.
+
+On a development build of dX, [unpack](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#unpacking-one-dependency) the verified package offline after fetching it as `input`.
+Choose a new directory for the copy and point `WASMTIME_C_API` at the Wasmtime SDK.
+
+```sh
+dx fetch --locked --unpack input mapping
+cc -std=c11 -I"$WASMTIME_C_API/include" -c mapping/share/dx-mapped-file.c -o dx-mapped-file.o
+```
+
+Add `-Imapping/share` when compiling your host and link `dx-mapped-file.o` with Wasmtime.
+With dX v0.30.0 or earlier, get the C files from a checkout at the same commit.
 
 1. Open a regular file for reading on a 64-bit POSIX host.
 2. Call `dx_mapped_file_link(linker, fd)` before instantiating the guest.

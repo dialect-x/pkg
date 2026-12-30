@@ -4,7 +4,7 @@ Use [`dx:mmap/mapping@0.1.0`](wit/mmap.wit) to map regular files or allocate ano
 A file descriptor and its mappings have independent lifetimes.
 Map a page-aligned range, close the descriptor and use each region until the guest unmaps or drops it.
 
-The [native provider](native/provider.c) calls the operating system's [`mmap`](https://man7.org/linux/man-pages/man3/mmap.3p.html), `mprotect`, `msync`, `madvise`, `mlock`, `munlock`, `mincore` and `munmap`.
+The [native provider](share/provider.c) calls the operating system's [`mmap`](https://man7.org/linux/man-pages/man3/mmap.3p.html), `mprotect`, `msync`, `madvise`, `mlock`, `munlock`, `mincore` and `munmap`.
 This package defines the WIT contract.
 File descriptors and addresses stay in the host.
 For read-only slices, record iteration and a core Wasm adapter for an application-selected file, see [file views](view.md).

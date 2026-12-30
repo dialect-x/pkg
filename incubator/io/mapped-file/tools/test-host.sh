@@ -17,7 +17,7 @@ dx build --module view.dx -o "$work/view.wasm"
 wasmtime run -W gc=y,tail-call=y,function-references=y "$work/view.wasm"
 dx build --module host-check.dx -o "$work/check.wasm"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -isystem "$sdk/include" \
-  native/dx-mapped-file.c tools/check-host.c -L"$sdk/lib" \
+  share/dx-mapped-file.c tools/check-host.c -L"$sdk/lib" \
   -Wl,-rpath,"$sdk/lib" -lwasmtime -o "$work/check-host"
 
 : > "$work/empty"

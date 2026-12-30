@@ -6,7 +6,7 @@ This adapter embeds a core module in a host that already owns a connection.
 Use `database/run` to get a table or [`database/visit`](#visit-rows-as-they-arrive) to handle one row at a time.
 Use [`database/run-many`](#run-the-same-command-with-several-inputs) to reuse a statement for a stream of inputs.
 All three bind values by slot on a connection your application opens.
-The [native adapter](native/dx-sqlite.h) links SQLite to a Wasmtime guest.
+The [native adapter](share/dx-sqlite.h) links SQLite to a Wasmtime guest.
 Use it with trusted programs and SQL.
 The guest has the SQL capabilities of the supplied connection, including any file access SQLite permits.
 
@@ -216,8 +216,20 @@ After a trap or failed cleanup, the host should finish any active statement and 
 
 ## Embed the adapter
 
-Get [the C source](native/dx-sqlite.c) and header from the same revision as the dX dependency.
-Compile them into your host and link SQLite and Wasmtime as in [the test script](tools/test-host.sh).
+Get [the C source](share/dx-sqlite.c) and header from the same revision as the dX dependency.
+The [test script](tools/test-host.sh) shows how to compile and link the host.
+
+On a development build of dX, [unpack](https://github.com/dialect-x/dx/blob/main/docs/spec/dependencies.md#unpacking-one-dependency) the verified package offline after fetching it as `store`.
+Choose a new directory for the copy and point `WASMTIME_C_API` at the Wasmtime SDK.
+
+```sh
+dx fetch --locked --unpack store storage
+cc -std=c11 -I"$WASMTIME_C_API/include" -c storage/share/dx-sqlite.c -o dx-sqlite.o
+```
+
+Add `-Istorage/share` when compiling your host and link `dx-sqlite.o` with Wasmtime and SQLite.
+With dX v0.30.0 or earlier, get the C files from a checkout at the same commit.
+
 The package uses one connection and one active statement per guest.
 Keep that connection and the adapter state alive until all calls finish.
 

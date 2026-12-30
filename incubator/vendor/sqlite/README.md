@@ -7,7 +7,7 @@ Each guest can own multiple connections, statements, blob handles and backups.
 The interface uses the [WebAssembly Component Model](https://component-model.bytecodealliance.org/design/wit.html).
 This package defines the SQLite contract.
 The [WIT C generator](../../tooling/wit-c) and dX derive both sides of the interface from it.
-The [native provider](native/provider.c) calls the [SQLite C API](https://www.sqlite.org/c3ref/intro.html) and manages its pointers.
+The [native provider](share/provider.c) calls the [SQLite C API](https://www.sqlite.org/c3ref/intro.html) and manages its pointers.
 The [host builder](../../../tools/build-host.sh) binds library diagnostics and [memory statistics](#inspect-sqlite-memory-use) directly to SQLite.
 When upgrading a custom host, regenerate `sqlite.h` with the [symbol, integer and output mappings](../../tooling/wit-c/README.md#call-existing-c-functions-directly) and include `sqlite3.h` first.
 For a core Wasm application with an existing host connection, see [the embedded adapter](embedded.md).

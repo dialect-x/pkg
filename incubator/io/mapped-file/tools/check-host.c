@@ -1,6 +1,6 @@
 // Calls boolean exports after closing the input descriptor and releasing the linker.
 #define _POSIX_C_SOURCE 200809L
-#include "../native/dx-mapped-file.h"
+#include "../share/dx-mapped-file.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
