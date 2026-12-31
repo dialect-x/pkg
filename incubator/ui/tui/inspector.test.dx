@@ -96,3 +96,35 @@
       (match (inspector/control (variant _ Click 20 3) surface) ((Navigate (Refresh)) true) (_ false))
       (match (inspector/control (variant _ WheelUp 1 4) surface) ((Navigate (ScrollUp)) true) (_ false))
       (match (inspector/control (variant _ WheelDown 20 4) surface) ((Navigate (Refresh)) true) (_ false)))))
+
+(fn last-row [(columns i32/T) (count i32/T :default 3)] text/T
+  (let surface (inspector/view (display) (inspector/create (items count (new Counter 0)) columns 6))
+    (ansi/row (frame/content surface (- (frame/length surface) 1)) false)))
+
+(test "the footer shows whole bindings at narrow widths"
+  (and (text/= (last-row 1) "q")
+    (text/= (last-row 6) "q")
+    (text/= (last-row 7) "q close")
+    (text/= (last-row 10) "q close")
+    (text/= (last-row 16) "q close  j/k")
+    (text/= (last-row 17) "q close  j/k move")
+    (text/= (last-row 27) "q close  j/k move  Space")
+    (text/= (last-row 40) "q close  j/k move  Space toggle")
+    (text/= (last-row 41) "q close  j/k move  Space/click  PgUp/PgDn")
+    (text/= (last-row 75) "Up/Down or j/k move  Space/Enter or click toggle  PgUp/PgDn scroll  q close")))
+
+(test "an empty source only offers the exit binding"
+  (and (text/= (last-row 6 :count 0) "q")
+    (text/= (last-row 120 :count 0) "q close")))
+
+(test "a short screen uses spare space for help without losing a target or a detail row"
+  (let/* [
+    (short (inspector/create (items 2 (new Counter 0)) 17 4))
+    (full (inspector/create (items 3 (new Counter 0)) 17 4))
+    (opened (move short (variant _ Toggle)))
+    (rows (inspector/view (display) short))]
+    (and (text/= (show short) "List\n> + 1 cell0\n  + 2 cell1\nq close  j/k move")
+      (equal/same (frame/hit rows 0 3) (variant _ None))
+      (equal/same (frame/hit (inspector/view (display) full) 0 3) (variant _ Some 2))
+      (text/= (show opened) "List\n> - 1 cell0\ncell0-0\ncell0-1")
+      (text/= (show (move opened (variant _ Toggle))) (show short)))))
