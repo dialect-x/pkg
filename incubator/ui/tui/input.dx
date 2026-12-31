@@ -9,9 +9,10 @@
 
 ; Represents one decoded input event.
 ; Char carries a printable ASCII byte from feed or a Unicode scalar from typed.
+; Left, Right and Delete come from typed only.
 ; Pointer coordinates start at zero.
 (export/enum Event (Char i32/T) (Enter) (Interrupt) (Eof)
-  (Up) (Down) (Home) (End) (PageUp) (PageDown)
+  (Up) (Down) (Left) (Right) (Delete) (Home) (End) (PageUp) (PageDown)
   (Click i32/T i32/T) (WheelUp i32/T i32/T) (WheelDown i32/T i32/T)
   :derive [equal/Eq])
 
@@ -60,15 +61,17 @@
             ("<65" (emit out (variant _ WheelDown x y)))
             (_ (variant _ Idle))))))))
 
-(fn cursor [(out (vector/T Event)) (code i32/T)] Mode
+(fn cursor [(out (vector/T Event)) (code i32/T) (typing bool/T)] Mode
   (match code
     (65 (emit out (variant _ Up)))
     (66 (emit out (variant _ Down)))
+    (67 :when typing (emit out (variant _ Right)))
+    (68 :when typing (emit out (variant _ Left)))
     (72 (emit out (variant _ Home)))
     (70 (emit out (variant _ End)))
     (_ (variant _ Idle))))
 
-(fn finish [(out (vector/T Event)) (params text/T) (code i32/T) (current bool/T)] Mode
+(fn finish [(out (vector/T Event)) (params text/T) (code i32/T) (current bool/T) (typing bool/T)] Mode
   (match code
     (77 (if (text/= params "") (variant _ Legacy 3)
       (if current (mouse out params) (variant _ Idle))))
@@ -76,10 +79,11 @@
       ("200" (variant _ Paste 0))
       ((:or "1" "7") (emit out (variant _ Home)))
       ((:or "4" "8") (emit out (variant _ End)))
+      ("3" :when typing (emit out (variant _ Delete)))
       ("5" (emit out (variant _ PageUp)))
       ("6" (emit out (variant _ PageDown)))
       (_ (variant _ Idle))))
-    (_ (if (text/= params "") (cursor out code) (variant _ Idle)))))
+    (_ (if (text/= params "") (cursor out code typing) (variant _ Idle)))))
 
 ; Match only the paste terminator.
 ; It has no internal ESC, so an unmatched ESC starts the next candidate.
@@ -130,12 +134,12 @@
         (93 (variant _ String true false))
         ((:or 80 88 94 95) (variant _ String false false))
         (_ (variant _ Idle))))
-      ((Keypad) (cursor out code))
+      ((Keypad) (cursor out code typing))
       ((Legacy left) (if (= left 1) (variant _ Idle) (variant _ Legacy (- left 1))))
       ((Discard) (if (and (>= code 64) (<= code 126)) (variant _ Idle) mode))
       ((Csi params current)
         (match code
-          ((:range 64 126) (finish out params code current))
+          ((:range 64 126) (finish out params code current typing))
           ((:range 32 63) :when (< (text/code-unit-length params) 16)
             (variant _ Csi (text/format params (text/slice-code-units s index (+ index 1))) current))
           (_ (variant _ Discard))))
@@ -159,7 +163,7 @@
 (export/fn feed [(state Decoder) (bytes text/T)] Batch :effects []
   (decode state bytes false))
 
-; Decodes typed UTF-8 in addition to the keys and pointer events from feed.
+; Decodes UTF-8, Left, Right and Delete in addition to the events from feed.
 ; Unbound ASCII control bytes, including Backspace and DEL, also produce Char.
 ; Malformed UTF-8, C1 controls and bracketed paste produce no text.
 ; Map bytes one-to-one to code units and discard the decoder on loss of focus.

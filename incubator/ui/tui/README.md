@@ -5,7 +5,7 @@ Use [cell](cell.dx) to measure and style rows and [frame](frame.dx) to arrange t
 The library performs no terminal I/O.
 A host owns raw mode, terminal modes, input, output and cleanup.
 
-For editable prompts, see the [line-oriented terminal helpers](../terminal).
+For multiline drafts and command completion, see the [line-oriented terminal helpers](../terminal).
 For programs that schedule commands or timers, see [Runtime](../../../stable/ui/runtime).
 
 ## Build a frame
@@ -158,6 +158,8 @@ Selection stays on the same item. Both calls reuse the wrapped rows.
 `input/feed` handles navigation keys, printable ASCII and SGR button and wheel reports.
 Use `input/typed` when the application also accepts text.
 It assembles UTF-8 across reads and reports each code point as `Char`.
+It also recognizes Left, Right and Delete.
+Include these variants when matching `input/Event` exhaustively.
 Unbound ASCII controls such as Backspace and DEL also produce `Char`.
 Handle those bindings before inserting text.
 Malformed encodings and C1 controls produce no text.
@@ -198,6 +200,42 @@ For `Ignore` continue reading.
 Discard the decoder when returning focus to another application.
 Use bounded reads to limit the number of events in a batch.
 
+## Edit a single line
+
+[Entry](entry.dx) keeps the text, a cursor on a grapheme boundary and a limit in UTF-16 code units.
+Use `entry/value` for the whole draft and `entry/offset` for the insertion offset in those units.
+`entry/prompt` displays an underscore at the cursor with as many nearby cells as fit.
+It escapes controls through [cell](cell.dx).
+Pass the prompt through the same cell renderer as other labels.
+The caller owns Enter, cancellation, focus and paste policy.
+
+```dx
+(import entry)
+(import input)
+(import std/array)
+(import std/text)
+
+(test "insert a missing letter before the end of a word"
+  (let/* [
+    (events (get (input/typed (input/start) "wst\u001b[D\u001b[De") events))
+    (draft (array/fold events (entry/create 32) entry/update))]
+    (and (text/= (entry/value draft) "west")
+      (= (entry/offset draft) 2)
+      (text/= (entry/prompt draft 5) "we_st")
+      (text/= (entry/prompt draft 2) "_s"))))
+```
+
+| Key | Effect |
+| --- | --- |
+| Left or Ctrl-B, Right or Ctrl-F | Move by one grapheme. |
+| Home or Ctrl-A, End or Ctrl-E | Move to the start or end. |
+| Backspace, Delete | Remove the previous or next grapheme. |
+| Ctrl-U | Clear the line. |
+
+If an edit joins neighboring graphemes, the cursor moves to the end of the joined grapheme.
+The limit applies to the whole draft.
+An insertion that would exceed it leaves the draft unchanged.
+
 ## Search without changing row numbers
 
 [Search](search.dx) is an optional model for a fixed set of rows.
@@ -205,7 +243,8 @@ Give it the current absolute selection and each event from `input/typed`.
 Slash starts a query, Enter submits it, and `n` or `N` moves in either direction with wraparound.
 A submission includes the current row. A repeat moves past it.
 Ctrl-G cancels the draft or clears the results.
-Inside a draft, Ctrl-U erases the query, Backspace removes one grapheme and `q` is text.
+Inside the 64-unit draft, [single-line editing](#edit-a-single-line) applies and `q` is text.
+Backspace on an empty draft cancels it.
 Interrupt and EOF still pass to the caller.
 
 ```dx

@@ -158,3 +158,31 @@
     (match (apply key b (variant _ Enter))
       ((Select t 1) (= (search/count t) 1))
       (_ false))))
+
+(test "moving the cursor changes the visible draft without submitting or rebuilding the index"
+  (let/* [
+    (first (start-search))
+    (key (lambda [(s Model) (event input/Event)] Model
+      (match (search/update s event 1 missing never text/contains)
+        ((Set next) next)
+        (_ (trap)))))
+    (draft (array/fold (get (input/typed (input/start) "/wst") events) first key))
+    (left (apply key draft (variant _ Left)))
+    (insert (type-key (apply key left (variant _ Left)) 101))]
+    (and (! (search/same left draft))
+      (equal/same (search/prompt left 6) (variant _ Some "/ ws_t"))
+      (equal/same (search/prompt insert 7) (variant _ Some "/ we_st"))
+      (search/same draft (apply key left (variant _ Right)))
+      (search/same first (type-key left 7))
+      (text/= (search/query (submit insert 0 1 rows)) "west"))))
+
+(test "erase at the start of a nonempty draft keeps the draft open"
+  (let/* [
+    (draft (type-key (open (start-search)) 97))
+    (start (type-key draft 1))
+    (erase (type-key start 8))
+    (empty (type-key erase 21))]
+    (and (search/same erase start)
+      (equal/same (search/prompt erase 4) (variant _ Some "/ _a"))
+      (search/editing empty)
+      (! (search/editing (type-key empty 8))))))

@@ -93,3 +93,11 @@
     (and (= (array/length (get first events)) 0)
       (equal/same (get last events) (array/literal input/Event (variant _ Char 128161)))
       (equal/same (get plain events) (array/literal input/Event (variant _ Char 113))))))
+
+(test "text navigation handles arrows and forward delete at every split in typed input only"
+  (let wire (text/format "\u001b[C\u001b[D\u001bOC\u001bOD\u001b[3~"
+    "\u001b[1;5C\u001b[3;2~\u001b[200~\u001b[D\u001b[3~\u001b[201~x")
+    (and (splits wire (array/literal input/Event
+      (variant _ Right) (variant _ Left) (variant _ Right) (variant _ Left)
+      (variant _ Delete) (variant _ Char 120)) 0 :typing true)
+      (splits wire (array/literal input/Event (variant _ Char 120)) 0))))
