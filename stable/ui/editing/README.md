@@ -9,6 +9,21 @@ The words can occur in any order.
 Each word must fit inside one field.
 All three modules use only the dX standard library.
 
+Use `prose/grapheme-preview` to keep combining marks, flags and joined emoji together.
+Both preview functions collapse ASCII whitespace and fit the result into a UTF-16 budget including the ellipsis.
+When the next cluster would cross the cut, the grapheme preview omits the whole cluster.
+It preserves the original spelling, including decomposed accents.
+The budget counts code units, so measure rendered or terminal width separately.
+
+```dx
+(import prose)
+(import std/text)
+
+(test "the accent stays with its letter"
+  (and (text/= (prose/grapheme-preview "cafe\u0301 noir" 5) "caf…")
+    (text/= (prose/grapheme-preview "cafe\u0301 noir" 6) "cafe\u0301…")))
+```
+
 Selections use UTF-16 code units and exclude the end offset.
 The seedling below occupies two units.
 The replacement fills the same span.

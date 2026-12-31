@@ -1,4 +1,6 @@
 (import std/ascii)
+(import std/grapheme)
+(import std/iter)
 (import std/option)
 (import std/text)
 
@@ -10,29 +12,46 @@
     (space (and (> size 0) (= (text/code-unit-at prefix (- size 1)) 32)))]
     (text/format (if space (text/slice-code-units prefix 0 (- size 1)) prefix) "…")))
 
+(fn shorten-graphemes [(out text/Builder) (limit i32/T)] text/T
+  ; Keep the last complete cluster that leaves room for the marker.
+  ; Even a space can belong to a cluster with a preceding character.
+  (let/* [
+    (s (text/of-builder out))
+    (end (iter/fold (grapheme/boundaries s) 0 (lambda [last at]
+      (if (or (= at 0) (>= at limit) (= (text/code-unit-at s (- at 1)) 32)) last at))))]
+    (text/format (text/slice-code-units s 0 end) "…")))
+
 ; Reads only enough of the current word to prove that it needs an ellipsis.
 ; Whitespace between words costs one unit, trailing whitespace costs nothing.
-(fn collect [(s text/T) (out text/Builder) (limit i32/T) (start i32/T) (at i32/T)] text/T
+(fn collect [(s text/T) (out text/Builder) (limit i32/T) (start i32/T) (at i32/T)
+  (clip (-> text/Builder i32/T text/T :effects []))] text/T
   (let end (= at (text/code-unit-length s))
     (if (or end (ascii/is-whitespace (text/code-unit-at s at)))
       (do
         (if (< start at) (text/append out (text/slice-code-units s start at)) ())
-        (if end (text/of-builder out) (collect s out limit (+ at 1) (+ at 1))))
+        (if end (text/of-builder out) (collect s out limit (+ at 1) (+ at 1) clip)))
       (let/* [
         (n (text/builder-length out))
         (gap (and (= at start) (> n 0)))
         (used (+ n (- at start)))]
         (if (>= used (if gap (- limit 1) limit))
           (do
-            (if (< start at) (text/append out (text/slice-code-units s start at)) ())
-            (shorten out limit))
+            ; A boundary before the marker depends on the next scalar.
+            ; Include both halves even when it starts in the last slot.
+            (text/append out (if gap " " (text/slice-code-units s start (+ at 1))))
+            (clip out limit))
           (do
             (if gap (text/append out " ") ())
-            (collect s out limit start (+ at 1))))))))
+            (collect s out limit start (+ at 1) clip)))))))
 
 ; Fits a whitespace-collapsed preview in the given UTF-16 budget.
 (export/fn preview [(body text/T) (limit i32/T)] text/T :effects []
-  (if (<= limit 0) "" (collect body (text/builder) limit 0 0)))
+  (if (<= limit 0) "" (collect body (text/builder) limit 0 0 shorten)))
+
+; Fits a whitespace-collapsed preview without splitting extended grapheme clusters.
+; Counts UTF-16 units including the ellipsis.
+(export/fn grapheme-preview [(body text/T) (limit i32/T)] text/T :effects []
+  (if (<= limit 0) "" (collect body (text/builder) limit 0 0 shorten-graphemes)))
 
 (fn count [(s text/T) (at i32/T) (gap bool/T) (n i32/T)] i32/T
   (if (= at (text/code-unit-length s)) n

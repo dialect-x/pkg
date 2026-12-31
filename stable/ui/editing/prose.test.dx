@@ -33,6 +33,33 @@
       (text/= (prose/preview (text/format value word) 5) "ab…")
       (text/= (prose/preview word 4) "zzz…"))))
 
+(test "grapheme previews count UTF-16 units without stranding a mark, half flag or joiner"
+  (and (text/= (prose/preview "cafe\u0301!" 5) "cafe…")
+    (text/= (prose/grapheme-preview "cafe\u0301!" 5) "caf…")
+    (text/= (prose/grapheme-preview "cafe\u0301!" 6) "cafe\u0301!")
+    (text/= (prose/grapheme-preview "a\u0308\u0301bc" 3) "…")
+    (text/= (prose/grapheme-preview "a\u0308\u0301bc" 4) "a\u0308\u0301…")
+    (text/= (prose/grapheme-preview "🇨🇭 ok" 3) "…")
+    (text/= (prose/grapheme-preview "🇨🇭 ok" 5) "🇨🇭…")
+    (text/= (prose/grapheme-preview "a🌱bc" 3) "a…")
+    (text/= (prose/grapheme-preview "👩‍💻!" 4) "…")
+    (text/= (prose/grapheme-preview "👩‍💻!" 5) "…")))
+
+(test "clip after collapsing whitespace and keep a complete prefix within a tiny budget"
+  (and (text/= (prose/grapheme-preview "  \n\t " 4) "")
+    (text/= (prose/grapheme-preview "a" -1) "")
+    (text/= (prose/grapheme-preview "ab" 0) "")
+    (text/= (prose/grapheme-preview "ab" 1) "…")
+    (text/= (prose/grapheme-preview " a   b  " 3) "a b")
+    (text/= (prose/grapheme-preview " a   e\u0301x" 4) "a…")
+    (text/= (prose/grapheme-preview "abc\u0600    word" 5) "abc…")
+    (text/= (prose/grapheme-preview "x\t\ne\u0301!" 5) "x e\u0301!")))
+
+(test "a long first cluster and a long prefix of clusters have bounded previews"
+  (let text (text/repeat "a\u0301" 32768)
+    (and (text/= (prose/grapheme-preview (text/format "a" (text/repeat "\u0301" 65536)) 4) "…")
+      (text/= (prose/grapheme-preview text 32768) (text/format (text/repeat "a\u0301" 16383) "…")))))
+
 (test "the draft count follows text/words across separators, scripts and supplementary characters"
   (array/all (array/literal text/T "" " \t\r\n" "word" "one two  three" "🌍🌱🌍" "हिन्दी　東京" "A B C"
     "💌\t🚲\n小城\u000bПривет\u000cمرحبا\r\n" "έ\t   three, four.  ")
