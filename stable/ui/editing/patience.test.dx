@@ -1,0 +1,17 @@
+(import patience)
+(import std/array)
+
+(test "anchors keep an ordered chain, omit repeated lines and prefer the smaller tail"
+  (let/* [
+    (a (array/literal _ "x" "A" "x" "B" "C" "D" "🍊"))
+    (b (array/literal _ "B" "x" "A" "🍊" "C" "D" "🍊"))]
+    (and
+      (match (patience/anchors a b) ((:array -1 -1 -1 0 4 5 -1) true) (_ false))
+      (match (patience/anchors b a) ((:array -1 -1 1 -1 4 5 -1) true) (_ false)))))
+
+(test "an empty side has no anchors"
+  (and
+    (= (array/length (patience/anchors (array/literal _) (array/literal _ "a"))) 0)
+    (match (patience/anchors (array/literal _ "a" "b") (array/literal _))
+      ((:array -1 -1) true)
+      (_ false))))

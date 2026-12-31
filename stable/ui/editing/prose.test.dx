@@ -97,3 +97,23 @@
 (test "scan large shared prefixes and suffixes without a recursive stack"
   (let s (text/repeat "🌏" 65535)
     (difference (text/format s "x" s) (text/format s "🦋" s) 131070 131072)))
+
+(test "apply one replacement using separate coordinates for source and result"
+  (let/* [
+    (source "🌾\n")
+    (cut (new prose/Range 0 2))
+    (selection (new prose/Selection (new prose/Range 1 3) true))
+    (patch (new prose/Patch cut "A🌱" selection))
+    (split (new prose/Range 0 1))
+    (inside (with selection {range (new prose/Range 1 2)}))]
+    (and (text/= (option/value-or (prose/patched source patch) "") "A🌱\n")
+      (option/is-none (prose/patched source (with patch {range split})))
+      (option/is-none (prose/patched source (with patch {selection inside})))
+      (option/is-none (prose/patched source (with patch {insert "A🌱\r"})))
+      (option/is-none (prose/patched source (with patch {insert "A🌱\u0000"}))))))
+
+(test "remove the last scalar and leave an empty selection at the new end"
+  (let/* [
+    (caret (new prose/Selection (new prose/Range 1 1) false))
+    (cut (new prose/Patch (new prose/Range 1 3) "" caret))]
+    (text/= (option/value-or (prose/patched "A🌱" cut) "") "A")))
