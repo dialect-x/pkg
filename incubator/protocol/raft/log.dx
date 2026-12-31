@@ -1,0 +1,115 @@
+; @module
+; Keeps the entries after a snapshot in a persistent ordered index.
+; The latest membership in the log applies as soon as it is appended.
+
+(import membership)
+(import std/array)
+(import std/option)
+(import std/pair)
+(import std/rb-tree :as tree)
+
+; Carries an application command or an entry the protocol needs for itself.
+(export/enum (Payload Item) (Blank) (Command Item) (Configure membership/T))
+
+; Locates an entry by its index and the term of the leader that created it.
+(export/struct Position [(index i64/T) (term i64/T)])
+
+; Stores one payload at a fixed place in the log.
+(export/struct (Entry Item) [(index i64/T) (term i64/T) (payload (Payload Item))])
+
+; Replaces every entry through `index` with the application state they produced.
+; The image can be a complete value or a handle that the host transfers separately.
+(export/struct (Snapshot Image) [(index i64/T) (term i64/T) (membership membership/T) (image Image)])
+
+; Holds a snapshot and the consecutive entries that follow it.
+(export/struct/opaque (T Item Image) [(snapshot (Snapshot Image))
+  (entries (tree/T i64/T (Entry Item))) (configs (tree/T i64/T membership/T))])
+
+; Starts an empty log after a snapshot.
+(export/fn (create Item Image) [(snapshot (Snapshot Image))] (T Item Image)
+  (new T snapshot (tree/empty) (tree/empty)))
+
+; Returns the snapshot before the first entry.
+(export/fn (snapshot Item Image) [(log (T Item Image))] (Snapshot Image)
+  (get log snapshot))
+
+; Returns the index of the final entry or of the snapshot in an empty log.
+(export/fn (last-index Item Image) [(log (T Item Image))] i64/T
+  (i64/+ (get (get log snapshot) index) (i64/from-i32 (tree/size (get log entries)))))
+
+; Finds the term at an index.
+; @returns None outside the retained entries and the snapshot boundary.
+(export/fn (maybe-term Item Image) [(log (T Item Image)) (index i64/T)] (option/T i64/T)
+  (if (i64/= index (get (get log snapshot) index)) (variant _ Some (get (get log snapshot) term))
+    (option/map (tree/get (get log entries) index) (lambda [entry] (get entry term)))))
+
+; Returns the position of the final entry or of the snapshot in an empty log.
+(export/fn (last-position Item Image) [(log (T Item Image))] Position
+  (let index (last-index log)
+    (match (maybe-term log index)
+      ((Some term) (new Position index term))
+      ((None) (trap)))))
+
+; Copies the retained entries from start inclusive to end exclusive.
+(export/fn (entries-range Item Image) [(log (T Item Image)) (start i64/T) (end i64/T)] (array/T (Entry Item))
+  (array/map (tree/entries-range (get log entries) start end) (lambda [[_ entry]] entry)))
+
+; Appends the next consecutive entry and traps for any other index.
+(export/fn (append Item Image) [(log (T Item Image)) (entry (Entry Item))] (T Item Image)
+  (let index (get entry index)
+    (if (! (i64/= index (i64/+ (last-index log) (i64/from-i32 1)))) (trap)
+      (with log {
+        entries (tree/put (get log entries) index entry)
+        configs (match (get entry payload)
+          ((Configure members) (tree/put (get log configs) index members))
+          (_ (get log configs)))}))))
+
+; Drops the entry at an index and everything after it.
+(export/fn (truncate Item Image) [(log (T Item Image)) (index i64/T)] (T Item Image)
+  (let last (last-index log)
+    (if (or (i64/> index last) (i64/<= index (get (get log snapshot) index))) log
+      (truncate (with log {
+        entries (tree/remove (get log entries) last)
+        configs (tree/remove (get log configs) last)}) index))))
+
+; Finds the membership in force when the log ended at an index.
+; @returns the index that introduced it and the membership.
+(export/fn (membership-at Item Image) [(log (T Item Image)) (index i64/T)] (pair/T i64/T membership/T)
+  (let/* [
+    (configs (get log configs))
+    (base (get log snapshot))]
+    (match (tree/maybe-at configs (- (tree/rank configs (i64/+ index (i64/from-i32 1))) 1))
+      ((Some found) found)
+      ((None) (pair/make (get base index) (get base membership))))))
+
+; Finds the membership in force now, whether or not it is committed.
+(export/fn (latest-membership Item Image) [(log (T Item Image))] (pair/T i64/T membership/T)
+  (membership-at log (last-index log)))
+
+; Walks back to the last position whose term does not exceed a limit.
+; A rejected append uses this to skip a whole diverging term in one exchange.
+(export/fn (hint Item Image) [(log (T Item Image)) (index i64/T) (limit i64/T)] Position
+  (match (maybe-term log index)
+    ((Some term) :when (i64/> term limit) (hint log (i64/- index (i64/from-i32 1)) limit))
+    ((Some term) (new Position index term))
+    ((None) (new Position index (i64/from-i32 0)))))
+
+(fn (drop-through Item) [(entries (tree/T i64/T (Entry Item))) (index i64/T)] (tree/T i64/T (Entry Item))
+  (match (tree/maybe-at entries 0)
+    ((Some [first _]) :when (i64/<= first index) (drop-through (tree/remove entries first) index))
+    (_ entries)))
+
+(fn drop-configs [(configs (tree/T i64/T membership/T)) (index i64/T)] (tree/T i64/T membership/T)
+  (match (tree/maybe-at configs 0)
+    ((Some [first _]) :when (i64/<= first index) (drop-configs (tree/remove configs first) index))
+    (_ configs)))
+
+; Replaces the entries through an index with an image of their result.
+; @returns None for an index that is already compacted or beyond the log.
+(export/fn (compact Item Image) [(log (T Item Image)) (index i64/T) (image Image)] (option/T (T Item Image))
+  (if (i64/<= index (get (get log snapshot) index)) (variant _ None)
+    (let/* [
+      (term (try/option (maybe-term log index)))
+      ([_ members] (membership-at log index))]
+      (variant _ Some (new T (new Snapshot index term members image)
+        (drop-through (get log entries) index) (drop-configs (get log configs) index))))))

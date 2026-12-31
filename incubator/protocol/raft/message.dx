@@ -1,0 +1,32 @@
+; @module
+; Defines the messages exchanged between nodes.
+; The host chooses the encoding and may lose, repeat, delay or reorder any message.
+
+(import log)
+(import std/array)
+
+; Holds a request or reply without its addresses and term.
+; `RequestPreVote` and `RequestVote` carry the final log position of the sender.
+; The flag on `RequestVote` marks an election started by a leadership transfer.
+; `Append` carries the position before its entries, the entries and the commit index.
+; `Accepted` acknowledges every entry through an index.
+; `Rejected` repeats the refused preceding index and suggests an earlier position.
+; `Heartbeat` carries a commit index and a round that `HeartbeatReply` returns.
+; `Outdated` tells the leader of an earlier term about the term in the message.
+(export/enum (Body Item Image)
+  (RequestPreVote log/Position)
+  (PreVoteReply bool/T)
+  (RequestVote log/Position bool/T)
+  (VoteReply bool/T)
+  (Append log/Position (array/T (log/Entry Item)) i64/T)
+  (Accepted i64/T)
+  (Rejected i64/T log/Position)
+  (Heartbeat i64/T i64/T)
+  (HeartbeatReply i64/T)
+  (Install (log/Snapshot Image))
+  (TimeoutNow)
+  (Outdated))
+
+; Addresses a body from one node to another in a term.
+; The transport must authenticate `from` if other parties can reach the cluster.
+(export/struct (T Item Image) [(from i32/T) (to i32/T) (term i64/T) (body (Body Item Image))])

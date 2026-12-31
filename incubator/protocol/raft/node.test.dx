@@ -1,0 +1,287 @@
+(import log)
+(import membership)
+(import message)
+(import node)
+(import storage)
+(import std/array)
+(import std/iter)
+(import std/option)
+(import std/pair)
+(import std/result)
+(import std/text)
+
+(type/alias Node (node/T text/T text/T))
+(type/alias Message (message/T text/T text/T))
+(type/alias Body (message/Body text/T text/T))
+(type/alias Entry (log/Entry text/T))
+(type/alias Output (node/Output text/T text/T))
+
+(fn int [(n i32/T)] i64/T (i64/from-i32 n))
+
+(fn (ok A E) [(value (result/T A E))] A (match value ((Ok item) item) (_ (trap))))
+
+(fn founders [(count i32/T)] membership/T
+  (match (membership/create (array/of-iter (iter/range 1 (+ count 1)))) ((Some members) members) (_ (trap))))
+
+(fn position [(index i32/T) (term i32/T)] log/Position
+  (new log/Position (int index) (int term)))
+
+(fn entry [(index i32/T) (term i32/T) (item text/T)] Entry
+  (new log/Entry (int index) (int term) (variant _ Command item)))
+
+; Starts node 1 with one stored command per listed term.
+(fn begin [(count i32/T) (term i32/T) (terms (array/T i32/T))] Node
+  (let/* [
+    (blank ((storage/create text/T text/T) (founders count) "initial"))
+    (stored (with blank {
+      hard (new storage/HardState (int term) (variant _ None) (int 0))
+      entries (array/map-indexed terms (lambda [i term] (entry (+ i 1) term "old")))}))]
+    (get (node/take (ok (node/create (new node/Settings {id 1 seed 7 batch 2 window 4}) stored))) second)))
+
+(fn hear [(state Node) (from i32/T) (term i32/T) (body Body)] Node
+  (node/step state (new Message from 1 (int term) body)))
+
+(fn wait [(state Node) (ticks i32/T)] Node
+  (iter/fold (iter/range 0 ticks) state (lambda [state _] (node/tick state))))
+
+; Wins an election among `count` voters with the votes of node 2.
+(fn elect [(count i32/T) (term i32/T) (terms (array/T i32/T))] Node
+  (let/* [
+    (waiting (wait (begin count term terms) 20))
+    (asked (hear waiting 2 (+ term 1) (variant _ PreVoteReply true)))]
+    (hear asked 2 (+ term 1) (variant _ VoteReply true))))
+
+(fn sent [(state Node)] (array/T Message) (get (get (node/take state) first) messages))
+
+(fn flushed [(state Node)] Node (get (node/take state) second))
+
+(fn replies [(state Node) (accept (-> Body bool/T))] bool/T
+  (match (sent state) ((:array message) (accept (get message body))) (_ false)))
+
+(fn is-leader [(state Node)] bool/T (match (node/role state) ((Leader) true) (_ false)))
+
+(fn is-follower [(state Node)] bool/T (match (node/role state) ((Follower) true) (_ false)))
+
+(test "a single voter elects itself, commits and reads in one output"
+  (let/* [
+    (leader (wait (begin 1 0 (array/literal _)) 20))
+    ([at proposed] (ok (node/propose leader "a")))
+    ([key reading] (ok (node/read proposed)))
+    ([output rest] (node/take reading))]
+    (and (i64/= (get at index) (int 2)) (i64/= (get at term) (int 1))
+      (match (get output save)
+        ((Some {hard (Some {term term vote (Some 1)}) suffix (Some {:start :entries})})
+          (and (i64/= term (int 1)) (i64/= start (int 1)) (= (array/length entries) 2)))
+        (_ false))
+      (match (get output committed) ((:array {payload (Blank)} {payload (Command "a")}) true) (_ false))
+      (match (get output reads) ((:array {:id :index}) (and (i64/= id key) (i64/= index (int 2)))) (_ false))
+      (let [quiet _] (node/take rest)
+        (and (option/is-none (get quiet save)) (= (array/length (get quiet committed)) 0))))))
+
+(test "a preliminary vote leaves the term alone until a majority agrees"
+  (let/* [
+    (waiting (wait (begin 3 4 (array/literal _)) 20))
+    (asked (hear waiting 2 5 (variant _ PreVoteReply true)))]
+    (and (i64/= (node/term waiting) (int 4)) (i64/= (node/term asked) (int 5))
+      (array/all (sent waiting) (lambda [message]
+        (match (get message body) ((RequestPreVote _) (i64/= (get message term) (int 5))) (_ false)))))))
+
+(test "a node votes once per term and only for a complete log"
+  (let/* [
+    (state (begin 3 2 (array/literal _ 1 2)))
+    (ask (lambda [(state Node) (from i32/T) (index i32/T) (term i32/T)]
+      (hear state from 3 (variant _ RequestVote (position index term) false))))
+    (granted (lambda [(state Node) (expected bool/T)]
+      (replies state (lambda [body] (match body ((VoteReply value) (= (if value 1 0) (if expected 1 0))) (_ false))))))
+    (voted (ask state 2 2 2))]
+    (and (granted (ask state 2 1 2) false) (granted (ask state 2 9 1) false) (granted (ask state 2 1 3) true)
+      (granted voted true)
+      (granted (ask (flushed voted) 3 9 9) false)
+      (granted (ask (flushed voted) 2 2 2) true))))
+
+(test "a live leader protects its followers from elections except for a transfer"
+  (let/* [
+    (state (flushed (hear (begin 3 1 (array/literal _)) 2 1 (variant _ Heartbeat (int 0) (int 0)))))
+    (plain (hear state 3 9 (variant _ RequestVote (position 9 9) false)))
+    (forced (hear state 3 9 (variant _ RequestVote (position 9 9) true)))]
+    (and (i64/= (node/term plain) (int 1)) (= (array/length (sent plain)) 0)
+      (i64/= (node/term forced) (int 9))
+      (i64/= (node/term (hear (wait state 10) 3 9 (variant _ RequestVote (position 9 9) false))) (int 9)))))
+
+(fn append [(state Node) (previous log/Position) (entries (array/T Entry)) (commit i32/T)] Node
+  (hear state 2 5 (variant _ Append previous entries (int commit))))
+
+(test "a follower replaces only conflicting entries and commits only what it verified"
+  (let/* [
+    (state (begin 3 5 (array/literal _ 1 1 4 4)))
+    (rejected (append state (position 4 3) (array/literal _) 0))
+    (replaced (append state (position 2 1) (array/literal _ (entry 3 5 "new")) 9))
+    (shorter (append state (position 1 1) (array/literal _ (entry 2 1 "old")) 9))
+    (gap (append state (position 2 1) (array/literal _ (entry 4 5 "new")) 0))]
+    (and
+      (replies rejected (lambda [body]
+        (match body ((Rejected index hint) (and (i64/= index (int 4)) (i64/= (get hint index) (int 2)))) (_ false))))
+      (i64/= (node/last-index replaced) (int 3)) (i64/= (node/commit-index replaced) (int 3))
+      (match (get (get (node/take replaced) first) save)
+        ((Some {suffix (Some {:start entries (:array _)})}) (i64/= start (int 3))) (_ false))
+      (i64/= (node/last-index shorter) (int 4)) (i64/= (node/commit-index shorter) (int 2))
+      (= (array/length (sent gap)) 0))))
+
+(test "a leader commits an older term only through an entry of its own"
+  (let/* [
+    (leader (flushed (elect 3 2 (array/literal _ 1 2))))
+    (older (hear leader 2 3 (variant _ Accepted (int 2))))
+    (own (hear older 2 3 (variant _ Accepted (int 3))))]
+    (and (is-leader leader) (i64/= (node/commit-index older) (int 0)) (i64/= (node/commit-index own) (int 3)))))
+
+(test "a follower with a diverging log is found again term by term"
+  (let/* [
+    (leader (flushed (elect 3 5 (array/literal _ 1 3 3 3 5 5 5 5 5))))
+    (retry (hear leader 2 6 (variant _ Rejected (int 9) (position 6 2))))]
+    (match (sent retry)
+      ((:array {to 2 body (Append previous entries _)})
+        (and (i64/= (get previous index) (int 1)) (= (array/length entries) 2)))
+      (_ false))))
+
+(test "unacknowledged entries stop at the window and a heartbeat reply finds a loss"
+  (let/* [
+    (leader (flushed (hear (flushed (elect 3 0 (array/literal _))) 2 1 (variant _ Accepted (int 1)))))
+    (full (iter/fold (iter/range 0 9) leader (lambda [state _] (get (ok (node/propose state "x")) second))))
+    (count (lambda [(state Node)] (array/fold (sent state) 0 (lambda [total message]
+      (match message ({to 2 body (Append _ entries _)} (+ total (array/length entries))) (_ total))))))
+    (waiting (flushed full))
+    (probed (hear waiting 2 1 (variant _ HeartbeatReply (int 0))))]
+    (and (= (count full) 4) (= (count waiting) 0)
+      (match (sent probed)
+        ((:array {to 2 body (Append previous (:array) _)}) (i64/= (get previous index) (int 5))) (_ false))
+      (= (count (hear waiting 2 1 (variant _ Accepted (int 3)))) 2)
+      (= (count (hear (flushed probed) 2 1 (variant _ Rejected (int 5) (position 1 1)))) 2))))
+
+(test "a leader without a majority steps down and cancels its reads"
+  (let/* [
+    (leader (flushed (hear (flushed (elect 3 0 (array/literal _))) 2 1 (variant _ Accepted (int 1)))))
+    ([key reading] (ok (node/read leader)))
+    (confirmed (hear (flushed reading) 2 1 (variant _ HeartbeatReply (int 1))))
+    (reads (lambda [(state Node)] (array/length (get (get (node/take state) first) reads))))
+    (alone (wait (flushed reading) 20))]
+    (and (= (reads reading) 0) (= (reads confirmed) 1)
+      (= (reads (hear (flushed reading) 2 1 (variant _ HeartbeatReply (int 0)))) 0)
+      (is-follower alone) (i64/= (node/term alone) (int 1))
+      (match (get (get (node/take alone) first) cancelled) ((:array id) (i64/= id key)) (_ false)))))
+
+(test "a transfer waits for a complete log and blocks proposals"
+  (let/* [
+    (leader (flushed (elect 3 0 (array/literal _))))
+    (moving (ok (node/transfer leader 2)))
+    (ready (hear (flushed moving) 2 1 (variant _ Accepted (int 1))))
+    (told (lambda [(state Node)] (array/any (sent state) (lambda [message]
+      (match message ({to 2 body (TimeoutNow)} true) (_ false))))))]
+    (and (! (told moving)) (told ready)
+      (match (node/propose moving "a") ((Err (Transferring)) true) (_ false))
+      (match (node/transfer leader 9) ((Err (InvalidTarget)) true) (_ false))
+      (match (node/role (hear (begin 3 1 (array/literal _)) 2 1 (variant _ TimeoutNow))) ((Candidate) true) (_ false)))))
+
+(test "a dropped entry is replaced by an image that is sent again after a timeout"
+  (let/* [
+    (leader (flushed (hear (flushed (elect 3 0 (array/literal _))) 2 1 (variant _ Accepted (int 1)))))
+    (compacted (flushed (ok (node/compact leader (int 1) "state"))))
+    (installs (lambda [(state Node)] (array/count-if (sent state) (lambda [message]
+      (match message ({to 3 body (Install {image "state"})} true) (_ false))))))
+    (rejected (hear compacted 3 1 (variant _ Rejected (int 0) (position 0 0))))
+    (behind (hear rejected 3 1 (variant _ HeartbeatReply (int 0))))
+    (keep (lambda [(state Node)] (iter/fold (iter/range 0 99) state (lambda [state _]
+      (flushed (hear (hear (node/tick state) 2 1 (variant _ HeartbeatReply (int 0)))
+        3 1 (variant _ HeartbeatReply (int 0))))))))
+    (waited (keep (flushed behind)))]
+    (and (= (installs behind) 1) (= (installs waited) 0) (= (installs (hear (node/tick waited) 3 1 (variant _ HeartbeatReply (int 0)))) 1)
+      (match (node/compact leader (int 2) "early") ((Err (InvalidIndex)) true) (_ false)))))
+
+(test "an installed image replaces a conflicting log"
+  (let/* [
+    (state (begin 3 1 (array/literal _ 1 1)))
+    ([output next] (node/take (hear state 2 5
+      (variant _ Install (new log/Snapshot (int 9) (int 4) (founders 3) "state")))))]
+    (and (i64/= (node/last-index next) (int 9)) (i64/= (node/commit-index next) (int 9))
+      (match output
+        ({restore (Some {image "state"}) committed (:array) save (Some {snapshot (Some _) suffix (Some {:start entries (:array)})})}
+          (i64/= start (int 10)))
+        (_ false)))))
+
+(test "requests explain why they were refused"
+  (let/* [
+    (follower (hear (begin 3 1 (array/literal _)) 2 1 (variant _ Heartbeat (int 0) (int 0))))
+    (leader (flushed (elect 3 0 (array/literal _))))
+    (ready (flushed (hear leader 2 1 (variant _ Accepted (int 1)))))]
+    (and
+      (match (node/propose follower "a") ((Err (NotLeader (Some 2))) true) (_ false))
+      (match (node/read follower) ((Err (NotLeader (Some 2))) true) (_ false))
+      (match (node/reconfigure leader (array/literal _ 1 2)) ((Err (Busy)) true) (_ false))
+      (match (node/reconfigure ready (array/literal _)) ((Err (InvalidMembership)) true) (_ false))
+      (match (node/reconfigure ready (array/literal _ 1 2)) ((Ok _) true) (_ false)))))
+
+(test "a node refuses unusable settings and stored logs"
+  (let/* [
+    (blank ((storage/create text/T text/T) (founders 1) ""))
+    (settings (new node/Settings {id 1 seed 1}))
+    (refuses (lambda [(entries (array/T Entry)) (commit i32/T)]
+      (match (node/create settings (with blank {:entries
+        hard (new storage/HardState (int 3) (variant _ None) (int commit))}))
+        ((Err (InvalidStorage)) true) (_ false))))]
+    (and (refuses (array/literal _ (entry 2 1 "gap")) 0) (refuses (array/literal _ (entry 1 4 "future")) 0)
+      (refuses (array/literal _ (entry 1 2 "a") (entry 2 1 "b")) 0) (refuses (array/literal _) 1)
+      (! (refuses (array/literal _ (entry 1 1 "a")) 1))
+      (match (node/create (with settings {heartbeat-ticks 10}) blank) ((Err (InvalidSettings)) true) (_ false)))))
+
+(test "a durable application resumes after the index it applied"
+  (let/* [
+    (stored (with ((storage/create text/T text/T) (founders 1) "") {
+      hard (new storage/HardState (int 1) (variant _ None) (int 1))
+      entries (array/literal _ (entry 1 1 "a") (entry 2 1 "b") (entry 3 1 "c"))}))
+    (settings (new node/Settings {id 1 seed 1}))
+    (first (get (node/take (ok (node/create settings stored))) first))
+    (resumed (ok (node/create settings stored (int 2))))]
+    (and (option/is-some (get first restore)) (= (array/length (get first committed)) 1)
+      (i64/= (node/commit-index resumed) (int 2))
+      (let [output _] (node/take resumed)
+        (and (option/is-none (get output restore)) (= (array/length (get output committed)) 0))))))
+
+(test "stepping down in the same term keeps the vote"
+  (let/* [
+    (candidate (hear (wait (begin 3 0 (array/literal _)) 20) 2 1 (variant _ PreVoteReply true)))
+    (follower (flushed (hear candidate 2 1 (variant _ Heartbeat (int 0) (int 0)))))
+    (forgetful (flushed (wait follower 20)))
+    (asked (hear forgetful 3 1 (variant _ RequestVote (position 9 1) false)))]
+    (and (is-follower follower) (i64/= (node/term forgetful) (int 1))
+      (replies asked (lambda [body] (match body ((VoteReply false) true) (_ false)))))))
+
+(test "a removed leader announces the final commit and then steps down"
+  (let/* [
+    (ready (flushed (hear (flushed (elect 3 0 (array/literal _))) 2 1 (variant _ Accepted (int 1)))))
+    (joint (flushed (hear ready 3 1 (variant _ Accepted (int 1)))))
+    (changing (flushed (get (ok (node/reconfigure joint (array/literal _ 2 3))) second)))
+    (single (flushed (hear changing 2 1 (variant _ Accepted (int 2)))))
+    (finishing (flushed (hear single 3 1 (variant _ Accepted (int 2)))))
+    (acked (hear finishing 2 1 (variant _ Accepted (int 3))))
+    (done (hear acked 3 1 (variant _ Accepted (int 3))))
+    ([output retired] (node/take done))]
+    (and (membership/is-joint (node/members changing))
+      (i64/= (node/last-index single) (int 2)) (i64/= (node/last-index finishing) (int 3))
+      (is-leader (flushed acked))
+      (is-leader done) (is-follower retired)
+      (! (membership/is-voter (node/members retired) 1))
+      (array/any (get output messages) (lambda [message]
+        (match message ({body (Append _ _ commit)} (i64/= commit (int 3))) (_ false)))))))
+
+(test "a voter leaving in an uncommitted membership can still win an election"
+  (let/* [
+    (blank ((storage/create text/T text/T) (founders 1) ""))
+    (configure (lambda [(index i32/T) (members membership/T)]
+      (new (log/Entry text/T) (int index) (int 1) (variant _ Configure members))))
+    (joint (new membership/T (array/literal _ 2) (array/literal _ 1) (array/literal _)))
+    (begin-at (lambda [(commit i32/T)]
+      (ok (node/create (new node/Settings {id 1 seed 7}) (with blank {
+        hard (new storage/HardState (int 1) (variant _ None) (int commit))
+        entries (array/literal _ (configure 1 joint) (configure 2 (membership/finish joint)))})))))
+    (asks (lambda [(state Node)] (array/any (sent (wait state 20)) (lambda [message]
+      (match message ({to 2 body (RequestPreVote _)} true) (_ false))))))]
+    (and (asks (begin-at 1)) (! (asks (begin-at 2))))))

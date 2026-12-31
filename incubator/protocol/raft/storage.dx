@@ -1,0 +1,47 @@
+; @module
+; Describes what a node must keep across a restart.
+; `record` applies a write in memory and serves as the reference for durable stores.
+
+(import log)
+(import membership)
+(import std/array)
+(import std/iter)
+(import std/option)
+
+; Prevents a second vote in one term and remembers a lower bound of the commit index.
+(export/struct HardState [(term i64/T) (vote (option/T i32/T)) (commit i64/T)])
+
+; Replaces the stored log from `start` onwards with `entries`, which may be empty.
+(export/struct (Suffix Item) [(start i64/T) (entries (array/T (log/Entry Item)))])
+
+; Collects the changes for one atomic durable write.
+; A snapshot replaces the stored snapshot and all entries through its index.
+; Apply the suffix after the snapshot.
+(export/struct (Save Item Image) [(hard (option/T HardState))
+  (snapshot (option/T (log/Snapshot Image))) (suffix (option/T (Suffix Item)))])
+
+; Holds the complete durable state of one node.
+(export/struct (T Item Image) [(hard HardState) (snapshot (log/Snapshot Image)) (entries (array/T (log/Entry Item)))])
+
+; Describes a node before its first start.
+; Start every founding node with the same membership and image.
+; Start a node that joins later with `membership/empty`.
+(export/fn (create Item Image) [(members membership/T) (image Image)] (T Item Image)
+  (let zero (i64/from-i32 0)
+    (new T (new HardState zero (variant _ None) zero) (new log/Snapshot zero zero members image) (array/literal _))))
+
+; Applies one write to the durable state.
+(export/fn (record Item Image) [(stored (T Item Image)) (save (Save Item Image))] (T Item Image)
+  (let/* [
+    (hard (option/value-or (get save hard) (get stored hard)))
+    (snapshot (option/value-or (get save snapshot) (get stored snapshot)))
+    (base (get snapshot index))
+    (kept (array/filter (get stored entries) (lambda [entry]
+      (and (i64/> (get entry index) base)
+        (match (get save suffix)
+          ((Some change) (i64/< (get entry index) (get change start)))
+          ((None) true))))))
+    (entries (match (get save suffix)
+      ((Some change) (array/of-iter (iter/chain (iter/of-array kept) (iter/of-array (get change entries)))))
+      ((None) kept)))]
+    (new T hard snapshot entries)))
