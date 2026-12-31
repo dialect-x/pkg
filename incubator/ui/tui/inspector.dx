@@ -47,7 +47,7 @@
       (_ (variant _ Navigate (variant _ Refresh)))))
     (_ (variant _ Ignore))))
 
-(struct Layout [(columns i32/T) (height i32/T) (window disclosure/Window) (hint bool/T)])
+(struct Layout [(columns i32/T) (height i32/T) (window disclosure/Window)])
 
 ; Retains only the selected item's wrapped rows while its pane is open.
 (export/struct/opaque (Model A) [(source (Source A)) (layout Layout) (selection disclosure/Model)
@@ -60,11 +60,11 @@
   (let/* [
     (width (clamp columns 1 240))
     (height (clamp lines 1 128))
-    (hint (>= height 5))
-    (body (- height (if hint 2 1)))
+    ; Only reserve a footer when there is room for at least three content rows.
+    (body (- height (if (>= height 5) 2 1)))
     (capacity (if (< body 2) 0 (clamp (i32// body 3) 1 6)))
     (opened (clamp (get source count) 0 capacity))]
-    (new Layout width height (new disclosure/Window body opened (- body opened)) hint)))
+    (new Layout width height (new disclosure/Window body opened (- body opened)))))
 
 (fn (detail A) [(renderer (Renderer A)) (source (Source A)) (selected i32/T) (columns i32/T)] (array/T cell/Row)
   (if (or (< selected 0) (>= selected (get source count))) (array/literal cell/Row)
@@ -151,6 +151,23 @@
       (vector/push out (frame/line (array/get rows at)))
       (details out rows (+ at 1) (- left 1)))))
 
+; Every binding here is ASCII.
+; Choose the longest complete hint before converting it to cells.
+(fn hint [(columns i32/T) (count i32/T)] text/T
+  (let close (if (>= columns 7) "q close" "q")
+    (if (<= count 0) close
+      (match (array/find (array/literal _
+        "Up/Down or j/k move  Space/Enter or click toggle  PgUp/PgDn scroll  q close"
+        "q close  j/k move  Space/click  PgUp/PgDn"
+        "q close  j/k move  Space toggle"
+        "q close  j/k move  Space"
+        "q close  j/k  Space"
+        "q close  j/k move"
+        "q close  j/k")
+        (lambda [s] (<= (text/code-unit-length s) columns)))
+        ((Some help) help)
+        (_ close)))))
+
 ; Draws only the visible entries and the selected window of detail.
 ; A selectable row carries its index relative to the first visible entry.
 (export/fn (view A) [(renderer (Renderer A)) (model (Model A))] frame/T :effects []
@@ -168,7 +185,6 @@
         (vector/push out (frame/line (cell/line (get source empty) columns)))
         (entries renderer out source state (get state first) capacity columns))
       (details out (get model detail) (get state offset) (get window detail))
-      (if (get size hint) (vector/push out (frame/line (cell/line
-        (if (>= columns 76) "Up/Down or j/k move  Space/Enter or click toggle  PgUp/PgDn scroll  q close"
-          "q close  j/k move  Space/click  PgUp/PgDn") columns))) ())
+      (if (< (vector/length out) height)
+        (vector/push out (frame/line (cell/line (hint columns (get source count)) columns))) ())
       (frame/create columns height (array/of-vector out)))))

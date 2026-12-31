@@ -107,6 +107,9 @@ It also accepts a count of rows dropped from the front.
 Use `Resize` with the drawable width and height.
 Reserve the last column in hosts where autowrap could scroll the screen.
 The inspector uses at most 240 columns and 128 lines.
+The footer shows only complete keyboard hints that fit the width.
+Below five lines it uses spare space after the list and detail.
+An empty list shows only the exit binding.
 Clicking a different row opens it and clicking the selected row toggles it.
 Use the arrow keys or `j` and `k` to move, Home and End to jump and Space or Enter to toggle.
 Page keys and the mouse wheel scroll an open detail.
