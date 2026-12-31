@@ -1,0 +1,17 @@
+; @module
+; Handles one WebSocket text message as JSON-RPC for a service catalog.
+
+(import call)
+(import catalog)
+(import rpc)
+(import std/json)
+(import std/option)
+(import std/result)
+
+; Dispatches one WebSocket text payload through the catalog.
+; Notifications omit a reply.
+; Binary frames stay with the caller.
+; @returns Encoded JSON or no reply for a notification.
+(export/fn handle [(service catalog/Catalog) (handler call/Handler) (message text/T)]
+  (result/T (option/T text/T) json/WriteError)
+  (rpc/handle service handler message))
