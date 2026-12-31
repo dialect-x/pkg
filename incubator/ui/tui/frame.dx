@@ -1,0 +1,78 @@
+; @module Immutable terminal frames with zero-based cell coordinates.
+
+(import cell)
+(import std/array)
+(import std/equal)
+(import std/option)
+
+; Locates one cell in the viewport.
+(export/struct Point [(column i32/T) (row i32/T)] :derive [equal/Eq])
+
+; Associates a rendered row with an optional whole-row pointer target.
+(export/struct Line [(content cell/Row) (target (option/T i32/T))])
+
+; Stores only supplied lines, leaving unused cells blank.
+(export/struct/opaque T [(columns i32/T) (height i32/T) (rows (array/T Line)) (cursor (option/T Point))])
+
+; Makes an inert line unless the caller supplies a target.
+(export/fn line [(content cell/Row) (target (option/T i32/T) :optional)] Line
+  (new Line content target))
+
+(fn nonnegative [(value i32/T)] i32/T (if (< value 0) 0 value))
+
+; Copies and clips supplied lines to the viewport with a hidden cursor.
+(export/fn create [(columns i32/T) (height i32/T) (rows (array/T Line))] T
+  (let/* [
+    (width (nonnegative columns))
+    (size (nonnegative height))
+    (count (if (< size (array/length rows)) size (array/length rows)))
+    (visible (array/init count (lambda [i]
+      (let source (array/get rows i)
+        (with source {content (cell/clip (get source content) width)})))))]
+    (new T width size visible (variant _ None))))
+
+; Returns the viewport width, including unused cells.
+(export/fn columns [(frame T)] i32/T (get frame columns))
+
+; Returns the viewport height, including unused rows.
+(export/fn height [(frame T)] i32/T (get frame height))
+
+; Returns the number of supplied lines that fit.
+(export/fn length [(frame T)] i32/T (array/length (get frame rows)))
+
+; Returns the content of a supplied line at an index below length.
+(export/fn content [(frame T) (index i32/T)] cell/Row
+  (get (array/get (get frame rows) index) content))
+
+(fn inside [(frame T) (x i32/T) (y i32/T)] bool/T
+  (and (>= x 0) (< x (get frame columns)) (>= y 0) (< y (get frame height))))
+
+; Distinguishes empty viewport cells from coordinates outside the frame.
+(export/fn at [(frame T) (x i32/T) (y i32/T)] (option/T cell/T)
+  (if (! (inside frame x y)) (variant _ None)
+    (variant _ Some (if (< y (length frame)) (cell/at (content frame y) x) (variant _ Blank)))))
+
+; Resolves a click against the exact lines visible in this frame.
+(export/fn hit [(frame T) (x i32/T) (y i32/T)] (option/T i32/T)
+  (if (and (inside frame x y) (< y (length frame))) (get (array/get (get frame rows) y) target)
+    (variant _ None)))
+
+; Returns the cursor position, or None when hidden.
+(export/fn cursor [(frame T)] (option/T Point) (get frame cursor))
+
+; Positions a cursor on a valid lead or blank cell, hiding it elsewhere.
+(export/fn focus [(frame T) (position Point)] T
+  (match (at frame (get position column) (get position row))
+    ((:or (None) (Some (Trail))) (with frame {cursor (variant _ None)}))
+    (_ (with frame {cursor (variant _ Some position)}))))
+
+; Discards lines beyond a transport limit without changing viewport dimensions.
+(export/fn take [(frame T) (count i32/T)] T
+  (if (>= count (length frame)) frame
+    (let/* [
+      (n (nonnegative count))
+      (rows (array/init n (lambda [i] (array/get (get frame rows) i))))
+      (point (match (cursor frame)
+        ((Some p) :when (< (get p row) n) (variant (option/T Point) Some p))
+        (_ (variant _ None))))]
+      (with frame {rows rows, cursor point}))))

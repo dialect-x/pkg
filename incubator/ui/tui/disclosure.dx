@@ -1,0 +1,100 @@
+; @module A list of rows with a single expandable, scrollable detail pane.
+
+(import components/listbox)
+
+; Holds the absolute selection, first visible row and first visible detail line.
+; An empty list has selected = -1.
+(export/struct Model [(selected i32/T) (first i32/T) (expanded bool/T) (offset i32/T)])
+
+; Sets the list row capacity when closed and opened and the detail line capacity.
+(export/struct Window [(closed i32/T) (opened i32/T) (detail i32/T)])
+
+; Describes a change to the list or its detail pane.
+; Pick carries the zero-based visible list row.
+; Select uses an absolute index.
+; Refresh applies a change in content or viewport dimensions.
+(export/enum Event (Up) (Down) (Home) (End) (Toggle) (PageUp) (PageDown)
+  (ScrollUp) (ScrollDown) (Select i32/T) (Pick i32/T) (Refresh))
+
+; Starts with an empty list and a closed detail pane.
+(export/fn initial [] Model :effects []
+  (new Model -1 0 false 0))
+
+(fn nonnegative [(value i32/T)] i32/T :effects []
+  (if (< value 0) 0 value))
+
+(fn clamp [(value i32/T) (limit i32/T)] i32/T :effects []
+  (if (> value limit) limit (nonnegative value)))
+
+; Returns the list's current capacity in rows.
+(export/fn list-rows [(model Model) (window Window)] i32/T :effects []
+  (nonnegative (if (get model expanded) (get window opened) (get window closed))))
+
+(fn select-row [(model Model) (index i32/T)] Model :effects []
+  (if (= (get model selected) index) model (with model {selected index, offset 0})))
+
+(fn pick-row [(model Model) (row i32/T) (count i32/T) (rows i32/T)] Model :effects []
+  (let/* [
+    (mounted (listbox/visible count 1 (get model first) rows))
+    (first (get mounted first))]
+    (if (and (>= row 0) (< row (- (get mounted end) first)))
+      (let/* [
+        (index (+ first row))
+        (expanded (or (bool/! (get model expanded)) (bool/! (= (get model selected) index))))]
+        (with (select-row model index) {expanded expanded}))
+      model)))
+
+(fn advance [(position i32/T) (page i32/T) (last i32/T)] i32/T :effects []
+  (let remaining (- last position)
+    (if (< remaining page) last (+ position page))))
+
+(fn move [(model Model) (event Event) (count i32/T) (window Window) (detail-last i32/T)] Model :effects []
+  (let/* [
+    (selected (get model selected))
+    (offset (get model offset))
+    (rows (list-rows model window))
+    (page (if (= rows 0) 1 rows))
+    (detail-page (nonnegative (get window detail)))
+    (last (- count 1))]
+    (match event
+      ((Up) (select-row model (nonnegative (- selected 1))))
+      ((Down) (select-row model (advance selected 1 last)))
+      ((Home) (select-row model 0))
+      ((End) (select-row model last))
+      ((Select index) (if (and (>= index 0) (< index count)) (select-row model index) model))
+      ((Toggle) (with model {expanded (bool/! (get model expanded))}))
+      ((Pick row) (pick-row model row count rows))
+      ((ScrollUp) (if (get model expanded)
+        (with model {offset (nonnegative (- offset 1))})
+        (select-row model (nonnegative (- selected 1)))))
+      ((ScrollDown) (if (get model expanded)
+        (with model {offset (advance offset 1 detail-last)})
+        (select-row model (advance selected 1 last))))
+      ((PageUp) (if (get model expanded)
+        (with model {offset (nonnegative (- offset detail-page))})
+        (select-row model (nonnegative (- selected page)))))
+      ((PageDown) (if (get model expanded)
+        (with model {offset (advance offset detail-page detail-last)})
+        (select-row model (advance selected page last))))
+      ((Refresh) model))))
+
+; Applies one event and recomputes the viewport from current row counts.
+; Up, Down, Home and End select rows.
+; Page keys and wheel events move by rows when closed and scroll the detail when expanded.
+; Picking a different row opens it.
+; Picking the current row toggles it.
+; detail-lines is the current selection's content height.
+; A selection change resets the detail offset.
+(export/fn update [(model Model) (event Event) (count i32/T) (window Window) (detail-lines i32/T)] Model :effects []
+  (if (<= count 0) (initial)
+    (let/* [
+      (detail-page (nonnegative (get window detail)))
+      (detail-last (if (= detail-page 0) 0 (nonnegative (- (nonnegative detail-lines) detail-page))))
+      (current (select-row model (clamp (get model selected) (- count 1))))
+      (ready (with current {offset (if (get current expanded) (clamp (get current offset) detail-last) 0)}))
+      (next (move ready event count window detail-last))
+      (rows (list-rows next window))
+      (last (nonnegative (- count rows)))
+      (top (clamp (get next first) last))
+      (first (if (= rows 0) top (clamp (listbox/reveal (get next selected) 1 top rows) last)))]
+      (with next {first first, offset (if (get next expanded) (get next offset) 0)}))))

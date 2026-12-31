@@ -1,0 +1,174 @@
+; @module Model, messages and view for a read-only list with one detail pane.
+
+(import cell)
+(import disclosure)
+(import frame)
+(import input)
+(import std/array)
+(import std/text)
+(import std/vector)
+
+; Supplies immutable data for one list, indexed from zero up to but excluding count.
+(export/struct (Source A) [(title text/T) (empty text/T) (count i32/T) (data A)])
+
+; Pairs a label renderer with a detail renderer.
+; Each takes the source data, absolute index and available width.
+; Store data in the model and pass callbacks separately, including in Wasm clients.
+(export/struct (Renderer A) [
+  (label (-> A i32/T i32/T cell/Row :effects []))
+  (detail (-> A i32/T i32/T (array/T cell/Row) :effects []))])
+
+; Uses the dimensions of the drawable viewport, excluding any terminal margin.
+(export/enum Msg (Resize i32/T i32/T) (Navigate disclosure/Event))
+
+; Asks the caller to release input, ignore a key or move in the list.
+(export/enum Control (Close) (Ignore) (Navigate disclosure/Event))
+
+(fn wheel [(shown frame/T) (x i32/T) (y i32/T) (direction disclosure/Event)] Control
+  (match (frame/at shown x y)
+    ((Some _) (variant _ Navigate direction))
+    (_ (variant _ Navigate (variant _ Refresh)))))
+
+; Resolves input against the visible portion of the last rendered frame.
+(export/fn control [(event input/Event) (shown frame/T)] Control :effects []
+  (match event
+    ((:or (Interrupt) (Eof) (Char 113) (Char 81)) (variant _ Close))
+    ((:or (Enter) (Char 32)) (variant _ Navigate (variant _ Toggle)))
+    ((:or (Up) (Char 107)) (variant _ Navigate (variant _ Up)))
+    ((:or (Down) (Char 106)) (variant _ Navigate (variant _ Down)))
+    ((Home) (variant _ Navigate (variant _ Home)))
+    ((End) (variant _ Navigate (variant _ End)))
+    ((PageUp) (variant _ Navigate (variant _ PageUp)))
+    ((PageDown) (variant _ Navigate (variant _ PageDown)))
+    ((WheelUp x y) (wheel shown x y (variant _ ScrollUp)))
+    ((WheelDown x y) (wheel shown x y (variant _ ScrollDown)))
+    ((Click x y) (match (frame/hit shown x y)
+      ((Some index) (variant _ Navigate (variant _ Pick index)))
+      (_ (variant _ Navigate (variant _ Refresh)))))
+    (_ (variant _ Ignore))))
+
+(struct Layout [(columns i32/T) (height i32/T) (window disclosure/Window) (hint bool/T)])
+
+; Retains only the selected item's wrapped rows while its pane is open.
+(export/struct/opaque (Model A) [(source (Source A)) (layout Layout) (selection disclosure/Model)
+  (detail (array/T cell/Row))])
+
+(fn clamp [(value i32/T) (low i32/T) (high i32/T)] i32/T
+  (if (< value low) low (if (> value high) high value)))
+
+(fn (layout A) [(source (Source A)) (columns i32/T) (lines i32/T)] Layout
+  (let/* [
+    (width (clamp columns 1 240))
+    (height (clamp lines 1 128))
+    (hint (>= height 5))
+    (body (- height (if hint 2 1)))
+    (capacity (if (< body 2) 0 (clamp (i32// body 3) 1 6)))
+    (opened (clamp (get source count) 0 capacity))]
+    (new Layout width height (new disclosure/Window body opened (- body opened)) hint)))
+
+(fn (detail A) [(renderer (Renderer A)) (source (Source A)) (selected i32/T) (columns i32/T)] (array/T cell/Row)
+  (if (or (< selected 0) (>= selected (get source count))) (array/literal cell/Row)
+    (apply (get renderer detail) (get source data) selected columns)))
+
+(fn (change A) [(renderer (Renderer A)) (model (Model A)) (action disclosure/Event)] (Model A)
+  (let/* [
+    (source (get model source))
+    (old (get model selection))
+    (size (get model layout))
+    (rows (get model detail))
+    (next (disclosure/update old action (get source count) (get size window) (array/length rows)))
+    (visible (if (! (get next expanded)) (array/literal cell/Row)
+      (if (and (get old expanded) (= (get old selected) (get next selected))) rows
+        (detail renderer source (get next selected) (get size columns)))))]
+    (with model {selection next, detail visible})))
+
+(fn (mount A) [(renderer (Renderer A)) (source (Source A)) (size Layout) (selection disclosure/Model)] (Model A)
+  (let rows (if (get selection expanded)
+    (detail renderer source (get selection selected) (get size columns))
+    (array/literal cell/Row))
+    (change renderer (new Model source size selection rows) (variant _ Refresh))))
+
+; Selects the first entry without expanding it.
+(export/fn (create A) [(source (Source A)) (columns i32/T) (height i32/T)] (Model A) :effects []
+  (let/* [
+    (size (layout source columns height))
+    (start (disclosure/update (disclosure/initial) (variant _ Refresh) (get source count) (get size window) 0))]
+    (new Model source size start (array/literal cell/Row))))
+
+; Replaces all data, accounting for an optional prefix removed from the list.
+; A removed selection closes its detail.
+; Old rows are never reused across sources.
+(export/fn (replace A) [(renderer (Renderer A)) (model (Model A)) (source (Source A)) (dropped i32/T)] (Model A) :effects []
+  (let/* [
+    (size (get model layout))
+    (old (get model selection))
+    (selected (get old selected))
+    (first (get old first))
+    (next (if (or (< dropped 0) (< selected dropped) (>= (- selected dropped) (get source count)))
+      (disclosure/initial)
+      (with old {selected (- selected dropped), first (if (> first dropped) (- first dropped) 0)})))]
+    (mount renderer source (layout source (get size columns) (get size height)) next)))
+
+; Advances one message.
+; The viewport and selection determine the detail cache.
+(export/fn (update A) [(renderer (Renderer A)) (msg Msg) (model (Model A))] (Model A) :effects []
+  (match msg
+    ((Navigate event) (change renderer model event))
+    ((Resize columns height)
+      (let/* [
+        (source (get model source))
+        (size (layout source columns height))]
+        (if (= (get size columns) (get (get model layout) columns))
+          (change renderer (with model {layout size}) (variant _ Refresh))
+          (mount renderer source size (get model selection)))))))
+
+; Returns the data bound to this model.
+(export/fn (data A) [(model (Model A))] A :effects [] (get (get model source) data))
+
+; Exposes the current selection and scroll offsets without returning item data.
+(export/fn (selection A) [(model (Model A))] disclosure/Model :effects [] (get model selection))
+
+(fn (entry A) [(renderer (Renderer A)) (source (Source A)) (model disclosure/Model) (at i32/T) (columns i32/T)] frame/Line
+  (let/* [
+    (selected (= at (get model selected)))
+    (prefix (text/format (if selected "> " "  ")
+      (if (and selected (get model expanded)) "- " "+ ") (+ at 1) " "))
+    (marker (cell/line prefix columns :style (if selected (variant _ Bold) (variant _ Plain))))
+    (width (- columns (cell/width marker)))
+    (row (if (= width 0) marker (cell/join marker (apply (get renderer label) (get source data) at width))))]
+    (frame/line row :target (- at (get model first)))))
+
+(fn (entries A) [(renderer (Renderer A)) (out (vector/T frame/Line)) (source (Source A)) (model disclosure/Model)
+  (at i32/T) (left i32/T) (columns i32/T)] unit/T
+  (if (or (<= left 0) (>= at (get source count))) ()
+    (do
+      (vector/push out (entry renderer source model at columns))
+      (entries renderer out source model (+ at 1) (- left 1) columns))))
+
+(fn details [(out (vector/T frame/Line)) (rows (array/T cell/Row)) (at i32/T) (left i32/T)] unit/T
+  (if (or (<= left 0) (>= at (array/length rows))) ()
+    (do
+      (vector/push out (frame/line (array/get rows at)))
+      (details out rows (+ at 1) (- left 1)))))
+
+; Draws only the visible entries and the selected window of detail.
+; A selectable row carries its index relative to the first visible entry.
+(export/fn (view A) [(renderer (Renderer A)) (model (Model A))] frame/T :effects []
+  (let/* [
+    (source (get model source))
+    (size (get model layout))
+    (columns (get size columns))
+    (height (get size height))
+    (window (get size window))
+    (state (get model selection))
+    (capacity (disclosure/list-rows state window))
+    (out (vector/single (frame/line (cell/line (get source title) columns))))]
+    (do
+      (if (and (<= (get source count) 0) (> capacity 0))
+        (vector/push out (frame/line (cell/line (get source empty) columns)))
+        (entries renderer out source state (get state first) capacity columns))
+      (details out (get model detail) (get state offset) (get window detail))
+      (if (get size hint) (vector/push out (frame/line (cell/line
+        (if (>= columns 76) "Up/Down or j/k move  Space/Enter or click toggle  PgUp/PgDn scroll  q close"
+          "q close  j/k move  Space/click  PgUp/PgDn") columns))) ())
+      (frame/create columns height (array/of-vector out)))))

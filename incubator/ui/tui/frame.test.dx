@@ -1,0 +1,87 @@
+(import ansi)
+(import cell)
+(import frame)
+(import std/array)
+(import std/equal)
+(import std/option)
+(import std/text)
+
+(fn example [] frame/T
+  (frame/create 4 3 (array/literal _
+    (frame/line (cell/line "e\u0301京" 4 :style (variant _ Bold)) :target 8)
+    (frame/line (cell/line "xy" 4)))))
+
+(test "cell coordinates count an accent once and reserve the second half of a wide glyph"
+  (let surface (example)
+    (and (equal/same (frame/at surface 0 0) (variant _ Some (variant _ Lead "e\u0301" 1 (variant _ Bold))))
+      (equal/same (frame/at surface 1 0) (variant _ Some (variant _ Lead "京" 2 (variant _ Bold))))
+      (equal/same (frame/at surface 2 0) (variant _ Some (variant _ Trail)))
+      (equal/same (frame/at surface 3 0) (variant _ Some (variant _ Blank)))
+      (equal/same (frame/at surface 0 2) (variant _ Some (variant _ Blank)))
+      (equal/same (frame/at surface 4 0) (variant _ None))
+      (equal/same (frame/at surface 0 -1) (variant _ None)))))
+
+(test "a row target covers only its viewport and includes wide continuations"
+  (let surface (example)
+    (and (equal/same (frame/hit surface 0 0) (variant _ Some 8))
+      (equal/same (frame/hit surface 2 0) (variant _ Some 8))
+      (equal/same (frame/hit surface 3 0) (variant _ Some 8))
+      (equal/same (frame/hit surface -1 0) (variant _ None))
+      (equal/same (frame/hit surface 4 0) (variant _ None))
+      (equal/same (frame/hit surface 0 1) (variant _ None))
+      (equal/same (frame/hit surface 0 2) (variant _ None)))))
+
+(test "cursor is hidden by default and cannot sit outside or inside a wide glyph"
+  (let/* [
+    (surface (example))
+    (position (new frame/Point 1 0))
+    (visible (frame/focus surface position))]
+    (and (equal/same (frame/cursor surface) (variant _ None))
+      (equal/same (frame/cursor visible) (variant _ Some position))
+      (equal/same (frame/cursor (frame/focus visible (new frame/Point 2 0))) (variant _ None))
+      (equal/same (frame/cursor (frame/focus visible (new frame/Point 0 3))) (variant _ None))
+      (equal/same (frame/cursor (frame/focus visible (new frame/Point -1 0))) (variant _ None)))))
+
+(test "clipping at the wide edge never paints half a character or an extra row"
+  (let/* [
+    (rows (array/literal _ (frame/line (cell/line "ab京" 4)) (frame/line (cell/line "end" 4))))
+    (small (frame/create 3 1 rows))
+    (none (frame/create -1 0 rows))]
+    (and (text/= (get (ansi/render small false 20) text) "ab")
+      (equal/same (frame/at small 2 0) (variant _ Some (variant _ Blank)))
+      (equal/same (frame/at small 0 1) (variant _ None))
+      (text/= (get (ansi/render none true 20) text) "")
+      (equal/same (frame/at none 0 0) (variant _ None)))))
+
+(test "UTF-8 budget drops whole rows with their targets and cursor including style resets"
+  (let/* [
+    (surface (frame/focus (example) (new frame/Point 0 1)))
+    (plain (ansi/render surface false 9))
+    (short (ansi/render surface false 8))
+    (painted (ansi/render surface true 14))
+    (too-small (ansi/render surface true 13))]
+    (and (text/= (get plain text) "e\u0301京\nxy")
+      (text/= (get short text) "e\u0301京")
+      (equal/same (frame/cursor (get short visible)) (variant _ None))
+      (text/= (get painted text) "\u001b[1me\u0301京\u001b[0m")
+      (equal/same (frame/hit (get painted visible) 1 0) (variant _ Some 8))
+      (text/= (get too-small text) "")
+      (equal/same (frame/hit (get too-small visible) 1 0) (variant _ None)))))
+
+(test "a blank first line consumes its separator and controls never become style"
+  (let/* [
+    (rows (array/literal _ (frame/line (cell/line "" 12))
+      (frame/line (cell/line "\u001b[1m\n" 20) :target 1)))
+    (surface (frame/create 20 2 rows))
+    (small (ansi/render surface false 15))]
+    (and (text/= (get (ansi/render surface true 16) text) "\n\\u001b[1m\\u000a")
+      (text/= (get small text) "")
+      (equal/same (frame/hit (get small visible) 0 1) (variant _ None)))))
+
+(test "intensity and foreground never leak across style transitions"
+  (let/* [
+    (green (cell/line "g" 1 :style (variant _ Green)))
+    (dim (cell/line "d" 1 :style (variant _ Dim)))
+    (row (cell/join green (cell/join dim green)))]
+    (and (text/= (ansi/row row false) "gdg")
+      (text/= (ansi/row row true) "\u001b[32mg\u001b[0m\u001b[2md\u001b[0m\u001b[32mg\u001b[0m"))))

@@ -1,0 +1,63 @@
+; @module Encode terminal frames as bounded LF-separated text.
+
+(import cell)
+(import frame)
+(import std/equal)
+(import std/text)
+(import std/utf8)
+
+; Pairs the exact visible lines with their encoding for pointer input.
+(export/struct Rendered [(visible frame/T) (text text/T)])
+
+(fn escape [(style cell/Style)] text/T
+  (match style
+    ((Plain) "\u001b[0m")
+    ((Bold) "\u001b[1m")
+    ((Dim) "\u001b[2m")
+    ((Green) "\u001b[32m")
+    ((Cyan) "\u001b[36m")))
+
+(fn switch [(out text/Builder) (from cell/Style) (to cell/Style)] unit/T
+  (if (equal/same from to) ()
+    (do
+      ; A foreground replaces another foreground. Intensity and color stack.
+      (match from
+        ((Plain) ())
+        ((:or (Green) (Cyan)) :when (match to ((:or (Green) (Cyan)) true) (_ false)) ())
+        (_ (if (equal/same to (variant _ Plain)) () (text/append out "\u001b[0m"))))
+      (text/append out (escape to)))))
+
+(fn emit [(out text/Builder) (line cell/Row) (color bool/T) (at i32/T) (paint cell/Style)] text/T
+  (if (= at (cell/width line))
+    (do
+      (if color (switch out paint (variant _ Plain)) ())
+      (text/of-builder out))
+    (match (cell/at line at)
+      ((Lead value width style)
+        (do
+          (if color (switch out paint style) ())
+          (text/append out value)
+          (emit out line color (+ at width) style)))
+      (_ (trap)))))
+
+; Emits a single row and resets any active style.
+(export/fn row [(line cell/Row) (color bool/T)] text/T
+  (emit (text/builder) line color 0 (variant _ Plain)))
+
+(fn lines [(surface frame/T) (color bool/T) (left i64/T) (index i32/T) (out text/Builder)] Rendered
+  (if (= index (frame/length surface)) (new Rendered surface (text/of-builder out))
+    (let/* [
+      (value (row (frame/content surface index) color))
+      (cost (match (utf8/encoded-length value) ((Ok size) size) (_ (trap))))
+      (remaining (i64/- (i64/- left cost) (i64/from-i32 (if (= index 0) 0 1))))]
+      (if (i64/< remaining (i64/from-i32 0))
+        (new Rendered (frame/take surface index) (text/of-builder out))
+        (do
+          (if (= index 0) () (text/append out "\n"))
+          (text/append out value)
+          (lines surface color remaining (+ index 1) out))))))
+
+; Keeps complete rows and their separators within the UTF-8 byte budget.
+; The host owns terminal modes and cursor placement.
+(export/fn render [(surface frame/T) (color bool/T) (limit i32/T)] Rendered
+  (lines surface color (i64/from-i32 limit) 0 (text/builder)))

@@ -1,0 +1,137 @@
+; @module Measure untrusted text and build terminal rows without escape sequences.
+
+(import std/array)
+(import std/equal)
+(import std/hex)
+(import std/option)
+(import std/text)
+(import std/vector)
+
+; Describes styles independently of the output encoding.
+(export/enum Style (Plain) (Bold) (Dim) (Green) (Cyan) :derive [equal/Eq])
+
+; Represents a blank, a lead glyph or its continuation.
+; A lead occupies one or two cells.
+; A two-cell lead is followed by a trail.
+; Blank describes unused space beyond the content of a row.
+(export/enum T (Lead text/T i32/T Style) (Trail) (Blank) :derive [equal/Eq])
+
+; Keeps the cells immutable and prevents injection of raw terminal instructions.
+(export/struct/opaque Row [(cells (array/T T))])
+
+; Describes a safe display unit and the following UTF-16 offset.
+(export/struct Glyph [(value text/T) (columns i32/T) (code i32/T) (end i32/T)])
+
+(fn hex-units [(code i32/T)] text/T
+  (if (<= code 65535)
+    (text/format "\\u" (hex/encode (byte-array/literal (i32/>>> code 8) (i32/& code 255))))
+    (text/format "\\U" (hex/encode (byte-array/literal 0 (i32/>>> code 16)
+      (i32/& (i32/>>> code 8) 255) (i32/& code 255))))))
+
+; Unicode control, format and line separator ranges and isolated UTF-16 surrogates.
+(fn escaped-scalar [(code i32/T)] bool/T
+  (match code
+    ((:or (:range 0 31) (:range 127 159) 173 (:range 1536 1541) 1564 1757 1807
+      (:range 2192 2193) 2274 6158 (:range 8203 8207) (:range 8232 8238)
+      (:range 8288 8303) (:range 55296 57343) 65279 (:range 65529 65531)
+      69821 69837 (:range 78896 78911) (:range 113824 113827) (:range 119155 119162)
+      917505 (:range 917536 917631)) true)
+    (_ false)))
+
+; Keep basic combining marks with their base across wrapping and preview cuts.
+; A mark without a visible base is rendered as an escape.
+(fn mark [(code i32/T)] bool/T (and (>= code 768) (<= code 879)))
+
+(fn after-marks [(source text/T) (at i32/T)] i32/T
+  (if (and (< at (text/code-unit-length source)) (mark (text/code-unit-at source at)))
+    (after-marks source (+ at 1)) at))
+
+; Reads one display unit at a valid UTF-16 offset.
+; Uses one column for printable Latin through Extended-B and budgets two for other scripts.
+; Start at zero and advance by the returned end offset.
+(export/fn read [(source text/T) (at i32/T)] Glyph
+  (let/* [
+    (code (option/value-or (text/scalar-at source at) (text/code-unit-at source at)))
+    (end (+ at (if (> code 65535) 2 1)))]
+    (if (or (escaped-scalar code) (mark code))
+      (let value (hex-units code) (new Glyph value (text/code-unit-length value) code end))
+      (let stop (if (= code 32) end (after-marks source end))
+        (new Glyph (text/slice-code-units source at stop) (if (<= code 591) 1 2) code stop)))))
+
+; Returns the occupied width in terminal cells.
+(export/fn width [(row Row)] i32/T (array/length (get row cells)))
+
+; Reads one cell, treating positions outside the content as blank.
+(export/fn at [(row Row) (column i32/T)] T
+  (option/value-or (array/maybe-get (get row cells) column) (variant _ Blank)))
+
+; Returns the largest prefix that fits without leaving a partial wide glyph.
+(export/fn clip [(row Row) (columns i32/T)] Row
+  (if (>= columns (width row)) row
+    (let end (if (<= columns 0) 0 (match (at row columns) ((Trail) (- columns 1)) (_ columns)))
+      (new Row (array/init end (lambda [i] (array/get (get row cells) i)))))))
+
+; Appends a second row to a prefix on the same line.
+(export/fn join [(prefix Row) (suffix Row)] Row
+  (match (array/concat (array/literal _ (get prefix cells) (get suffix cells)))
+    ((Some items) (new Row items))
+    (_ (trap))))
+
+; A literal escape has a separate cell for each ASCII character.
+(fn escape [(out (vector/T T)) (s text/T) (index i32/T) (style Style)] unit/T
+  (if (= index (text/code-unit-length s)) ()
+    (do
+      (vector/push out (variant _ Lead (text/slice-code-units s index (+ index 1)) 1 style))
+      (escape out s (+ index 1) style))))
+
+(fn put [(out (vector/T T)) (g Glyph) (style Style)] unit/T
+  (let n (get g columns)
+    (if (> n 2) (escape out (get g value) 0 style)
+      (do
+        (vector/push out (variant _ Lead (get g value) n style))
+        (if (= n 2) (vector/push out (variant _ Trail)) ())))))
+
+(fn append [(out (vector/T T)) (source text/T) (offset i32/T) (left i32/T) (paint Style)] unit/T
+  (if (or (<= left 0) (= offset (text/code-unit-length source))) ()
+    (let g (read source offset)
+      (if (> (get g columns) left) ()
+        (do
+          (put out g paint)
+          (append out source (get g end) (- left (get g columns)) paint))))))
+
+; Clips a single line to complete display units and escapes all controls, including LF.
+(export/fn line [(source text/T) (columns i32/T) (style Style :default (variant _ Plain))] Row
+  (let out ((vector/create T))
+    (do (append out source 0 columns style) (new Row (array/of-vector out)))))
+
+(fn split [(source text/T) (offset i32/T) (columns i32/T) (paint (-> i32/T Style))
+  (out (vector/T T)) (rows (vector/T Row))] unit/T
+  (if (= offset (text/code-unit-length source)) (vector/push rows (new Row (array/of-vector out)))
+    (let/* [
+      (g (read source offset))
+      (code (get g code))
+      (end (get g end))
+      (crlf (and (= code 13) (< end (text/code-unit-length source)) (= (text/code-unit-at source end) 10)))
+      (style (apply paint (if crlf 10 code)))]
+      (if (or crlf (= code 10))
+        (do
+          (vector/push rows (new Row (array/of-vector out)))
+          (split source (if crlf (+ end 1) end) columns paint (vector/create) rows))
+        (let/* [
+          (fits (<= (get g columns) columns))
+          (n (if fits (get g columns) 1))
+          (target (if (> n (- columns (vector/length out)))
+            (do (vector/push rows (new Row (array/of-vector out))) ((vector/create T))) out))]
+          (do
+            (if fits (put target g style) (vector/push target (variant _ Lead "?" 1 style)))
+            (split source end columns paint target rows)))))))
+
+; Wraps at complete display units and breaks on LF and CRLF.
+; Calls paint once per source unit, treating CRLF as LF.
+; An oversized unit becomes a question mark in a nonempty viewport.
+(export/fn wrap [(source text/T) (columns i32/T) (paint (-> i32/T Style))] (array/T Row)
+  (if (<= columns 0) (array/literal Row)
+    (let out ((vector/create Row))
+      (do
+        (split source 0 columns paint (vector/create) out)
+        (array/of-vector out)))))

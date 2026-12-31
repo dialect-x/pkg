@@ -1,0 +1,98 @@
+(import ansi)
+(import cell)
+(import disclosure)
+(import frame)
+(import inspector)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(struct Counter [(mut calls i32/T)])
+
+(struct Data [(reads Counter) (name text/T)])
+
+(fn items [(n i32/T) (reads Counter) (name text/T :default "cell")] (inspector/Source Data)
+  (new inspector/Source "List" "Empty" n (new Data reads name)))
+
+(fn display [] (inspector/Renderer Data)
+  (new inspector/Renderer
+    (lambda [data index columns] (cell/line (text/format (get data name) index) columns))
+    (lambda [data index columns]
+      (let reads (get data reads)
+        (do
+          (set reads calls (+ (get reads calls) 1))
+          (array/init 20 (lambda [i] (cell/line (text/format (get data name) index "-" i) columns))))))))
+
+(fn show [(model (inspector/Model Data))] text/T
+  (get (ansi/render (inspector/view (display) model) false 65535) text))
+
+(fn move [(model (inspector/Model Data)) (event disclosure/Event)] (inspector/Model Data)
+  (inspector/update (display) (variant _ Navigate event) model))
+
+(test "a folded list is lazy and drawing twice leaves the model untouched"
+  (let/* [
+    (counter (new Counter 0))
+    (start (inspector/create (items 3 counter) 20 8))
+    (before (show start))
+    (end (move start (variant _ End)))
+    (opened (move end (variant _ Toggle)))]
+    (and (text/contains before "> + 1 cell0")
+      (text/contains (show end) "> + 3 cell2")
+      (text/contains (show opened) "cell2-0")
+      (text/= (show start) before)
+      (= (get counter calls) 1))))
+
+(test "scrolling and height changes reuse a detail but width and selection changes invalidate it"
+  (let/* [
+    (counter (new Counter 0))
+    (start (inspector/create (items 3 counter) 20 8))
+    (opened (move start (variant _ Toggle)))
+    (page (move opened (variant _ PageDown)))
+    (tall (inspector/update (display) (variant _ Resize 20 9) page))
+    (same (move tall (variant _ Refresh)))
+    (before (get counter calls))
+    (wide (inspector/update (display) (variant _ Resize 21 9) same))
+    (after (get counter calls))
+    (next (move wide (variant _ Down)))
+    (closed (move next (variant _ Toggle)))]
+    (and (= before 1) (= after 2) (= (get counter calls) 3)
+      (text/contains (show page) "cell0-4")
+      (text/contains (show next) "cell1-0")
+      (! (text/contains (show next) "cell0-4"))
+      (! (text/contains (show closed) "cell1-0")))))
+
+(test "replacing a source at the same size drops retained detail and stale targets"
+  (let/* [
+    (counter (new Counter 0))
+    (start (inspector/create (items 2 counter) 30 9))
+    (opened (move start (variant _ Pick 1)))
+    (other (inspector/replace (display) opened (items 2 counter :name "job") 0))
+    (removed (inspector/replace (display) other (items 1 counter :name "new") 1))
+    (empty (inspector/replace (display) removed (items 0 counter) 1))]
+    (and (text/contains (show opened) "cell1-0")
+      (! (text/contains (show other) "cell1"))
+      (text/contains (show other) "job1-0")
+      (text/contains (show removed) "new0-0")
+      (text/contains (show empty) "Empty")
+      (equal/same (frame/hit (inspector/view (display) empty) 2 1) (variant _ None)))))
+
+(test "a long list only builds the mounted labels and click positions are relative to the viewport"
+  (let/* [
+    (s (inspector/create (items 2147483647 (new Counter 0)) 40 6))
+    (last (move s (variant _ End)))
+    (surface (inspector/view (display) last))]
+    (and (text/contains (show last) "> + 2147483647 cell2147483646")
+      (equal/same (frame/hit surface 1 4) (variant _ Some 3))
+      (equal/same (frame/hit surface 1 5) (variant _ None))
+      (text/contains (show (move last (variant _ Pick 0))) "cell2147483643-0"))))
+
+(test "navigation bindings use the visible frame and leave unrelated input alone"
+  (let surface (inspector/view (display) (inspector/create (items 3 (new Counter 0)) 20 8))
+    (and
+      (match (inspector/control (variant _ Char 113) surface) ((Close) true) (_ false))
+      (match (inspector/control (variant _ Char 106) surface) ((Navigate (Down)) true) (_ false))
+      (match (inspector/control (variant _ Char 105) surface) ((Ignore) true) (_ false))
+      (match (inspector/control (variant _ Click 2 3) surface) ((Navigate (Pick 2)) true) (_ false))
+      (match (inspector/control (variant _ Click 20 3) surface) ((Navigate (Refresh)) true) (_ false))
+      (match (inspector/control (variant _ WheelUp 1 4) surface) ((Navigate (ScrollUp)) true) (_ false))
+      (match (inspector/control (variant _ WheelDown 20 4) surface) ((Navigate (Refresh)) true) (_ false)))))

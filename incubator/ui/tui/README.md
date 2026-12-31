@@ -1,0 +1,125 @@
+# Terminal frames and expandable lists
+
+Use [cell](cell.dx) to measure and style rows and [frame](frame.dx) to arrange them in a viewport.
+[ANSI](ansi.dx) produces a bounded string and the exact part of the frame that fits.
+The library performs no terminal I/O.
+A host owns raw mode, terminal modes, input, output and cleanup.
+
+For editable prompts, see the [line-oriented terminal helpers](../terminal).
+For programs that schedule commands or timers, see [Runtime](../../../stable/ui/runtime).
+
+## Build a frame
+
+Columns, rows and pointer coordinates start at zero.
+Unused cells on a targeted row belong to the same target.
+A double-width glyph has a lead cell followed by a continuation.
+The cursor can sit on a lead cell or a blank.
+A cursor outside the viewport or on a continuation is hidden.
+
+```dx
+(import ansi)
+(import cell)
+(import frame)
+(import std/array)
+(import std/text)
+
+(test "a byte limit removes the second row and its pointer target"
+  (let/* [
+    (rows (array/literal _
+      (frame/line (cell/line "a京" 3) :target 10)
+      (frame/line (cell/line "end" 3) :target 20)))
+    (surface (frame/create 3 2 rows))
+    (result (ansi/render surface false 4))
+    (shown (get result visible))]
+    (and (text/= (get result text) "a京")
+      (match (frame/hit shown 2 0) ((Some 10) true) (_ false))
+      (match (frame/hit shown 0 1) ((None) true) (_ false)))))
+```
+
+The byte budget includes UTF-8 text, LF separators and any style escapes.
+Only complete rows are emitted.
+The host accounts separately for cursor placement, clearing the viewport and any LF to CRLF conversion.
+Keep the visible frame for hit testing until the next draw.
+
+## Update a list
+
+[Inspector](inspector.dx) takes a source, two pure rendering functions and typed messages.
+The model stores selection and scroll state along with the wrapped detail for the open item.
+Passing renderers separately lets a Wasm host keep data in a global without storing callback fields.
+
+```dx
+(import ansi)
+(import cell)
+(import inspector)
+(import std/array)
+(import std/text)
+
+(test "open the second row without changing the original selection"
+  (let/* [
+    (names (array/literal _ "north" "south"))
+    (source (new inspector/Source "Stations" "Empty" (array/length names) names))
+    (render (new (inspector/Renderer (array/T text/T))
+      (lambda [data index width] (cell/line (array/get data index) width))
+      (lambda [data index width]
+        (array/literal _ (cell/line (text/format "Stop at " (array/get data index)) width)))))
+    (initial (inspector/create source 30 8))
+    (open (inspector/update render (variant _ Navigate (variant _ Pick 1)) initial))
+    (shown (ansi/render (inspector/view render open) false 4096))]
+    (and (= (get (inspector/selection initial) selected) 0)
+      (= (get (inspector/selection open) selected) 1)
+      (text/contains (get shown text) "Stop at south"))))
+```
+
+The source count must match the accessible indices of its data.
+Keep the data and renderers stable between updates.
+Use `replace` when changing data or rendering policy.
+It also accepts a count of rows dropped from the front.
+[Disclosure](disclosure.dx) exposes the selection reducer independently.
+
+Use `Resize` with the drawable width and height.
+Reserve the last column in hosts where autowrap could scroll the screen.
+The inspector uses at most 240 columns and 128 lines.
+Clicking a different row opens it and clicking the selected row toggles it.
+Use the arrow keys or `j` and `k` to move, Home and End to jump and Space or Enter to toggle.
+Page keys and the mouse wheel scroll an open detail.
+With the detail closed they move between items.
+
+## Decode reads
+
+[Input](input.dx) accepts arbitrary chunks of terminal bytes mapped one-to-one onto code units.
+This decoder handles navigation keys, printable ASCII and SGR button and wheel reports.
+It discards bracketed paste and skips terminal replies.
+It does not assemble UTF-8 text for editing.
+
+```dx
+(import input)
+(import std/array)
+
+(test "decode a split SGR click"
+  (let/* [
+    (part (input/feed (input/start) "\u001b[<0;4;"))
+    (rest (input/feed (get part next) "3M"))]
+    (and (= (array/length (get part events)) 0)
+      (match (get rest events)
+        ((:array (Click 3 2)) true)
+        (_ false)))))
+```
+
+On resize, call `input/resize` on the decoder and redraw before accepting a new pointer target.
+Pass each event and the visible frame to `inspector/control`.
+For `Navigate` apply the event to the model.
+For `Close` release input and restore terminal modes.
+For `Ignore` continue reading.
+Discard the decoder when returning focus to another application.
+Use bounded reads to limit the number of events in a batch.
+
+## Width policy
+
+The current policy supports printable Latin through Latin Extended-B and attached U+0300–U+036F marks.
+Other printable scalars receive a conservative two-column budget.
+Control and formatting characters in the supported ranges become visible escapes.
+An oversized display unit becomes a question mark in a nonempty wrapped row.
+Width can differ from a particular terminal for emoji sequences, combining scripts and ambiguous-width characters.
+Row targets cover whole rows and require no assumptions about individual glyph positions.
+
+From the collection root run `dx test --workspace . incubator/ui/tui` and `dx test --workspace . --markdown incubator/ui/tui`.
