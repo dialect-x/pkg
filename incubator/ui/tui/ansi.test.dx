@@ -1,0 +1,64 @@
+(import ansi)
+(import cell)
+(import frame)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(fn example [(body text/T) (columns i32/T :default 40) (height i32/T :default 5)
+  (target i32/T :default 0) (color bool/T :default false) (limit i32/T :default 1024)] ansi/Rendered
+  (let rows (array/literal _
+    (frame/line (cell/line "A long heading across the screen" columns))
+    (frame/line (cell/line body columns :style (variant _ Bold)) :target target)
+    (frame/line (cell/line "unchanged content" columns))
+    (frame/line (cell/line "end 🇨🇭" columns)))
+    (ansi/render (frame/create columns height rows) color limit)))
+
+(test "a forced repaint homes and clears even when the previous image was identical"
+  (let next (example "short")
+    (and (text/= (ansi/repaint next) (text/format "\u001b[H\u001b[2J" (get next text)))
+      (text/= (ansi/repaint next :previous next) ""))))
+
+(test "replacing a shorter row clears its tail and replays the last row for the cursor"
+  (let/* [
+    (first (example "longer text"))
+    (next (example "京"))]
+    (text/= (ansi/repaint next :previous first) "\u001b[2H\u001b[K京\u001b[4H\u001b[Kend 🇨🇭")))
+
+(test "an empty changed row still erases and a style change still draws"
+  (let first (example "before")
+    (and (text/= (ansi/repaint (example "") :previous first) "\u001b[2H\u001b[K\u001b[4H\u001b[Kend 🇨🇭")
+      (text/= (ansi/repaint (example "before" :color true) :previous first)
+        "\u001b[2H\u001b[K\u001b[1mbefore\u001b[0m\u001b[4H\u001b[Kend 🇨🇭"))))
+
+(test "different dimensions and clipped rows require a full refresh"
+  (let first (example "before")
+    (array/all (array/literal _ (example "same" :columns 42) (example "same" :height 7)
+      (example "after" :limit 41) (example "after" :limit 0))
+      (lambda [next] (text/= (ansi/repaint next :previous first) (ansi/repaint next))))))
+
+(test "pointer targets can change even if no text is written"
+  (let/* [
+    (first (example "same" :target 3))
+    (next (example "same" :target 9))]
+    (and (text/= (ansi/repaint next :previous first) "")
+      (equal/same (frame/hit (get next visible) 1 1) (variant _ Some 9)))))
+
+(test "a small screen uses the shorter full repaint"
+  (let/* [
+    (first (example "a" :columns 2 :height 3))
+    (next (example "b" :columns 2 :height 3))]
+    (text/= (ansi/repaint next :previous first) (ansi/repaint next))))
+
+(test "a changed cursor remains the host's responsibility even with identical rows"
+  (let/* [
+    (first (example "same"))
+    (p (new frame/Point 1 1))
+    (next (ansi/render (frame/focus (get first visible) p) false 1024))]
+    (and (text/= (ansi/repaint next :previous first) "")
+      (equal/same (frame/cursor (get next visible)) (variant _ Some p)))))
+
+(test "controls in the source cannot supply row commands"
+  (let next (example "\u001b[3H")
+    (text/= (ansi/repaint next :previous (example "safe"))
+      "\u001b[2H\u001b[K\\u001b[3H\u001b[4H\u001b[Kend 🇨🇭")))

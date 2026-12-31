@@ -2,7 +2,9 @@
 
 (import cell)
 (import frame)
+(import std/array)
 (import std/equal)
+(import std/option)
 (import std/text)
 (import std/utf8)
 
@@ -61,3 +63,43 @@
 ; The host owns terminal modes and cursor placement.
 (export/fn render [(surface frame/T) (color bool/T) (limit i32/T)] Rendered
   (lines surface color (i64/from-i32 limit) 0 (text/builder)))
+
+(fn full [(body text/T)] text/T
+  (text/format "\u001b[H\u001b[2J" body))
+
+(fn changed [(before (array/T text/T)) (after (array/T text/T)) (i i32/T) (out text/Builder)] text/T
+  (if (= i (array/length after)) (text/of-builder out)
+    (let line (array/get after i)
+      (do
+        ; Replay the last line even if unchanged.
+        ; The terminal's width policy determines the final cursor position.
+        (if (or (= (+ i 1) (array/length after)) (! (text/= line (array/get before i))))
+          (do
+            (text/append out (text/format "\u001b[" (+ i 1) "H\u001b[K"))
+            (text/append out line)) ())
+        (changed before after (+ i 1) out)))))
+
+; An update only omits complete rows and inserts ASCII.
+; A decrease in UTF-16 length guarantees at least that decrease in UTF-8 bytes.
+(fn changes [(previous text/T) (body text/T)] text/T
+  (if (text/= previous body) ""
+    (let/* [
+      (before (text/split previous "\n"))
+      (after (text/split body "\n"))]
+      (if (! (= (array/length before) (array/length after))) (full body)
+        (let patch (changed before after 0 (text/builder))
+          (if (< (text/code-unit-length patch) (+ 7 (text/code-unit-length body))) patch
+            (full body)))))))
+
+; Encodes a full-screen repaint or only the changed rows since the previous render.
+; Omitting the previous render forces a refresh.
+; Reserve seven bytes beyond the render budget for home and clear.
+; The host owns LF conversion, cursor placement and terminal modes.
+(export/fn repaint [(next Rendered) (previous (option/T Rendered) :optional)] text/T
+  (let surface (get next visible)
+    (match previous
+      ((Some old) :when (and (= (frame/columns surface) (frame/columns (get old visible)))
+        (= (frame/height surface) (frame/height (get old visible)))
+        (= (frame/length surface) (frame/length (get old visible))))
+        (changes (get old text) (get next text)))
+      (_ (full (get next text))))))

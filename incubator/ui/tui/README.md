@@ -41,6 +41,34 @@ Only complete rows are emitted.
 The host accounts separately for cursor placement, clearing the viewport and any LF to CRLF conversion.
 Keep the visible frame for hit testing until the next draw.
 
+## Repaint a full screen
+
+Use `ansi/repaint` when the application owns the entire screen.
+The first call homes the cursor and erases the screen before writing.
+For subsequent draws, pass the previous result of `ansi/render` only if the display still matches it.
+Omit it after a resize, external output or a failed write.
+
+```dx
+(import ansi)
+(import cell)
+(import frame)
+(import std/array)
+(import std/text)
+
+(test "an unchanged screen needs no writes until a refresh"
+  (let/* [
+    (rows (array/literal _ (frame/line (cell/line "North" 9))))
+    (display (ansi/render (frame/create 9 2 rows) false 128))]
+    (and (text/= (ansi/repaint display) "\u001b[H\u001b[2JNorth")
+      (text/= (ansi/repaint display :previous display) ""))))
+```
+
+A repaint writes at most seven bytes more than the rendered text, before LF conversion.
+It replaces whole rows, so a change can erase a longer label or a wide character safely.
+It redraws the last row to leave the cursor where a complete repaint would end.
+The host still positions any visible cursor and adopts the new pointer targets even when no text changed.
+Reserve a column when the terminal wraps at the right edge.
+
 ## Update a list
 
 [Inspector](inspector.dx) takes a source, two pure rendering functions and typed messages.
