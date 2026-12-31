@@ -1,6 +1,6 @@
 # Language Server Protocol
 
-Use `document` to maintain a versioned text buffer, `navigation` to group call sites and `diagnostic` to publish project errors.
+Use `document` to maintain a versioned text buffer, `edit` to prepare replacements, `navigation` to group call sites and `diagnostic` to publish project errors.
 These modules use [LSP positions](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#position) with zero-based lines and UTF-16 code units.
 They work with the [collection toolchain](../../../README.md#find-a-package) and need no editor or host imports.
 
@@ -30,6 +30,41 @@ Keep the old snapshot until the full notification succeeds.
       ((Ok next) (text/= (get (document/item next) text) "😀dog"))
       (_ false))))
 ```
+
+## Prepare a document edit
+
+Pass `edit/changes` a snapshot and an array of half-open UTF-16 spans to build a [TextDocumentEdit](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/types/textDocumentEdit.md).
+All spans refer to the same original text.
+The result keeps the input order even when edits arrive out of order.
+At one offset, list insertions in their desired order before any replacement or deletion.
+This follows the [LSP ordering rules](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/types/textEditArray.md).
+
+The document keeps its open version by default.
+For a closed document read from disk, pass `:open false` to send an explicit null version.
+Use the last field of `edit/Span` to name a change annotation or pass `(variant _ None)` to omit the field.
+Only send annotated edits when the client supports them and include each referenced annotation in the workspace edit.
+
+```dx
+(import document)
+(import edit)
+(import std/array)
+
+(test "rename both uses without shifting the second range"
+  (let/* [
+    (file (document/open (new document/Item "untitled:bill" "plain" 7 "cost + cost")))
+    (first (new edit/Span 0 4 "charge" (variant _ None)))
+    (second (new edit/Span 7 11 "charge" (variant _ None)))]
+    (match (edit/changes file (array/literal _ first second))
+      ((Ok {textDocument {version (Some 7)} edits (:array
+        {range {start {character 0} end {character 4}}}
+        {range {start {character 7} end {character 11}}})}) true)
+      (_ false))))
+```
+
+`InvalidRange` identifies a reversed range, an out-of-bounds offset or a split surrogate pair or CRLF.
+`Overlap` identifies a conflicting span after ordering by start.
+Both report the zero-based index in the caller's array.
+Prepare all documents successfully before sending the workspace edit.
 
 ## Report calls
 
