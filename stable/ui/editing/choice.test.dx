@@ -21,6 +21,12 @@
       (= (array/length (c/find rows "lightsky")) 0)
       (= (array/length (c/find rows "moon")) 0))))
 
+(test "outer Unicode whitespace leaves every rank and the empty query unchanged"
+  (let rows (array/prepend (pick 23 "Desk" "Office") (array/prepend (pick 0 "" "other") (items)))
+    (and
+      (equal/same (c/find rows "　light ") (array/literal _ 9 2 12 18 4 27))
+      (equal/same (c/find rows "　") (array/literal _ 23 0 18 27 12 9 4 2)))))
+
 (test "repeated queries leave presentation order intact"
   (let rows (items)
     (do (c/find rows "light")

@@ -68,7 +68,9 @@ Rebuild an entry when its title or context changes.
 `choices/find` returns the values of matching items.
 It checks each word against the title and context using the same rules as `terms`.
 An exact title ranks first, followed by a title prefix, a title containing all the words and finally a match that needs context.
-Exact and prefix comparisons trim the ends and fold case.
+Every comparison trims Unicode whitespace around the query and folds case.
+As in `terms/parse`, ASCII whitespace separates words inside the query.
+Exact and prefix comparisons also trim the ends of the title.
 Ties keep input order.
 A blank query returns all the values in their original order.
 
