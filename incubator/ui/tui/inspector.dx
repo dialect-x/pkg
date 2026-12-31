@@ -5,6 +5,7 @@
 (import frame)
 (import input)
 (import std/array)
+(import std/option)
 (import std/text)
 (import std/vector)
 
@@ -170,7 +171,9 @@
 
 ; Draws only the visible entries and the selected window of detail.
 ; A selectable row carries its index relative to the first visible entry.
-(export/fn (view A) [(renderer (Renderer A)) (model (Model A))] frame/T :effects []
+; Temporary title and footer text use the same inert rows without changing the model.
+(export/fn (view A) [(renderer (Renderer A)) (model (Model A))
+  (title (option/T text/T) :optional) (footer (option/T text/T) :optional)] frame/T :effects []
   (let/* [
     (source (get model source))
     (size (get model layout))
@@ -179,12 +182,13 @@
     (window (get size window))
     (state (get model selection))
     (capacity (disclosure/list-rows state window))
-    (out (vector/single (frame/line (cell/line (get source title) columns))))]
+    (out (vector/single (frame/line (cell/line (option/value-or title (get source title)) columns))))]
     (do
       (if (and (<= (get source count) 0) (> capacity 0))
         (vector/push out (frame/line (cell/line (get source empty) columns)))
         (entries renderer out source state (get state first) capacity columns))
       (details out (get model detail) (get state offset) (get window detail))
       (if (< (vector/length out) height)
-        (vector/push out (frame/line (cell/line (hint columns (get source count)) columns))) ())
+        (let help (match footer ((Some s) s) (_ (hint columns (get source count))))
+          (vector/push out (frame/line (cell/line help columns)))) ())
       (frame/create columns height (array/of-vector out)))))

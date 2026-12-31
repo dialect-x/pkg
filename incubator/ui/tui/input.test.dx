@@ -6,14 +6,16 @@
 (fn decode [(bytes text/T)] (array/T input/Event)
   (get (input/feed (input/start) bytes) events))
 
-(fn splits [(bytes text/T) (expected (array/T input/Event)) (index i32/T)] bool/T
+(fn splits [(bytes text/T) (expected (array/T input/Event)) (index i32/T)
+  (typing bool/T :default false)] bool/T
   (let n (text/code-unit-length bytes)
     (if (> index n) true
       (let/* [
-        (a (input/feed (input/start) (text/slice-code-units bytes 0 index)))
-        (b (input/feed (get a next) (text/slice-code-units bytes index n)))]
+        (read (if typing input/typed input/feed))
+        (a (apply read (input/start) (text/slice-code-units bytes 0 index)))
+        (b (apply read (get a next) (text/slice-code-units bytes index n)))]
         (match (array/concat (array/literal _ (get a events) (get b events)))
-          ((Some both) (and (equal/same both expected) (splits bytes expected (+ index 1))))
+          ((Some both) (and (equal/same both expected) (splits bytes expected (+ index 1) :typing typing)))
           (_ false))))))
 
 (test "keys, CRLF and zero-based SGR pointer positions survive every split"
@@ -61,3 +63,33 @@
     (and (= (array/length (get second events)) 0)
       (= (array/length (get third events)) 0)
       (equal/same (get last events) (array/literal input/Event (variant _ Click 1 2))))))
+
+(test "text input decodes complete scalars with the same navigation events at every split"
+  (let wire "e\u00cc\u0081\u00c3\u00a9\u00e4\u00ba\u00ac\u00f0\u009f\u0092\u00a1\u001b[A\r\n\u0008\u007f\u0015"
+    (and (splits wire
+      (array/literal input/Event
+        (variant _ Char 101) (variant _ Char 769) (variant _ Char 233)
+        (variant _ Char 20140) (variant _ Char 128161) (variant _ Up) (variant _ Enter)
+        (variant _ Char 8) (variant _ Char 127) (variant _ Char 21)) 0 :typing true)
+      (splits wire (array/literal input/Event (variant _ Char 101) (variant _ Up) (variant _ Enter)) 0))))
+
+(test "a malformed or truncated scalar cannot consume a later key or an escape sequence"
+  (splits (text/format "\u00e0\u0080\u00af\u00ed\u00a0\u0080\u00f4\u0090\u0080\u0080"
+    "\u00e2\u00c3\u00a9\u00c2\u009b\u00f0\u009fx\u00c2\u001b[B\u00e2\u0003\u00f0\u0004")
+    (array/literal input/Event (variant _ Char 233) (variant _ Char 120) (variant _ Down)
+      (variant _ Interrupt) (variant _ Eof)) 0 :typing true))
+
+(test "typed text still discards paste, string payloads and terminal replies"
+  (splits (text/format "\u001b[200~a\u00c3\u00a9\u0007\u0003\r\u001b[201~"
+    "\u001b]0;\u00c3\u00a9\u0007\u001b[1;2R\u001b[<0;4;3M\u00c3\u00a9")
+    (array/literal input/Event (variant _ Click 3 2) (variant _ Char 233)) 0 :typing true))
+
+(test "an incomplete scalar survives a resize but does not change navigation-only decoding"
+  (let/* [
+    (first (input/typed (input/start) "\u00f0\u009f"))
+    (state (input/resize (get first next)))
+    (last (input/typed state "\u0092\u00a1"))
+    (plain (input/feed state "\u0092\u00a1q"))]
+    (and (= (array/length (get first events)) 0)
+      (equal/same (get last events) (array/literal input/Event (variant _ Char 128161)))
+      (equal/same (get plain events) (array/literal input/Event (variant _ Char 113))))))

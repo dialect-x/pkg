@@ -128,3 +128,29 @@
       (equal/same (frame/hit (inspector/view (display) full) 0 3) (variant _ Some 2))
       (text/= (show opened) "List\n> - 1 cell0\ncell0-0\ncell0-1")
       (text/= (show (move opened (variant _ Toggle))) (show short)))))
+
+(test "a temporary title and footer preserve selection, targets and cached rows"
+  (let/* [
+    (counter (new Counter 0))
+    (list (inspector/create (items 3 counter) 24 6))
+    (open (move list (variant _ Toggle)))
+    (original (show open))
+    (frame (inspector/view (display) open :title "Find: cafe\u0301" :footer "Enter to jump"))
+    (text (get (ansi/render frame false 200) text))]
+    (and (text/starts-with text "Find: cafe\u0301\n> - 1 cell0")
+      (text/ends-with text "cell0-2\nEnter to jump")
+      (equal/same (frame/hit frame 0 0) (variant _ None))
+      (equal/same (frame/hit frame 0 1) (variant _ Some 0))
+      (equal/same (frame/hit frame 0 5) (variant _ None))
+      (text/= (show open) original)
+      (= (get counter calls) 1))))
+
+(test "alternative labels cannot draw outside their row or displace a list item"
+  (let/* [
+    (model (inspector/create (items 3 (new Counter 0)) 12 3))
+    (surface (inspector/view (display) model :title "\u001b[0m name" :footer "miss"))
+    (result (get (ansi/render surface false 200) text))]
+    (and (text/starts-with result "\\u001b[0m na")
+      (! (text/contains result "\u001b"))
+      (! (text/contains result "miss"))
+      (equal/same (frame/hit surface 1 2) (variant _ Some 1)))))
