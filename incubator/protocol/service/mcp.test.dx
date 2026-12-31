@@ -65,3 +65,58 @@
       "{\"jsonrpc\":\"2.0\",\"method\":\"resources/list\",\"params\":{},\"id\":4}")
       ((Ok (Some reply)) (text/contains reply "\"code\":-32601"))
       (_ false))))
+
+(fn init [] text/T
+  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"clientInfo\":{\"name\":\"tester\",\"version\":\"1\"},\"capabilities\":{}}}")
+
+(fn ready [] text/T
+  "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+
+(fn invoke [] text/T
+  "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/call\",\"params\":{\"name\":\"greet\",\"arguments\":{\"name\":\"Bo\"}}}")
+
+(fn exchange [(state mcp/Session) (calls (array/T i32/T)) (message text/T)] text/T
+  (match (mcp/handle (greet-catalog)
+    (lambda [method params]
+      (do
+        (array/set calls 0 (+ 1 (array/get calls 0)))
+        (greet method params)))
+    "greeter" "1" message :session state)
+    ((Ok (Some reply)) reply)
+    ((Ok (None)) "")
+    ((Err _) "encoding failed")))
+
+(test "each MCP session enables tools only after its own complete handshake"
+  (let/* [
+    (state (mcp/session))
+    (calls (array/literal _ 0))]
+    (and
+      (text/= (exchange state calls (ready)) "")
+      (text/contains (exchange state calls (invoke)) "\"id\":\"a\",\"error\":{\"code\":-32002")
+      (text/contains (exchange state calls (init)) "\"serverInfo\"")
+      (text/contains (exchange state calls (invoke)) "\"code\":-32002")
+      (text/contains (exchange state calls (init)) "\"code\":-32600")
+      (= (array/get calls 0) 0)
+      (text/= (exchange state calls (ready)) "")
+      (text/contains (exchange state calls (invoke)) "\"text\":\"Bo\"")
+      (text/contains (exchange state calls (init)) "\"code\":-32600")
+      (text/contains (exchange (mcp/session) calls (invoke)) "\"code\":-32002")
+      (= (array/get calls 0) 1))))
+
+(test "failed MCP initialization allows a retry and only a valid notification completes it"
+  (let/* [
+    (state (mcp/session))
+    (calls (array/literal _ 0))]
+    (and
+      (text/contains (exchange state calls "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}") "\"result\":{}")
+      (text/contains (exchange state calls "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\"}") "\"code\":-32602")
+      (text/= (exchange state calls (ready)) "")
+      (text/contains (exchange state calls (invoke)) "\"code\":-32002")
+      (text/contains (exchange state calls (init)) "\"serverInfo\"")
+      (text/= (exchange state calls "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":[]}") "")
+      (text/contains (exchange state calls "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"notifications/initialized\"}") "\"error\"")
+      (text/contains (exchange state calls (invoke)) "\"code\":-32002")
+      (= (array/get calls 0) 0)
+      (text/= (exchange state calls (ready)) "")
+      (text/contains (exchange state calls (invoke)) "\"text\":\"Bo\"")
+      (= (array/get calls 0) 1))))

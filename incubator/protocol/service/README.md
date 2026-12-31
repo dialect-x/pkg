@@ -143,7 +143,11 @@ A missing method returns 404 and a handler failure returns 500.
 
 `mcp/handle` answers `initialize`, `tools/list` and `tools/call`.
 It uses the [2025-11-25 tool contract](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) and accepts one JSON-RPC message at a time.
-The caller manages session state and initialization order.
+Create `(mcp/session)` once per connection and pass it as `:session` to enforce the [initialization sequence](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
+The server accepts pings during startup.
+It rejects tool requests with error code `-32002` until a successful `initialize` response and a `notifications/initialized` notification.
+A failed initialization can be retried.
+Omit `:session` if the caller already manages the handshake.
 Each method becomes one tool.
 An unknown tool or malformed call returns a protocol error.
 A known tool with invalid arguments returns a result with `isError` set to true.
@@ -178,6 +182,13 @@ The transport owns masking, frame decoding and closure.
   (match (json/field params "name")
     ((Some (String who)) (variant _ Ok (variant json/T String who)))
     (_ (raise (variant _ Failed "name")))))
+
+(test "a new MCP connection waits for initialization"
+  (let state (mcp/session)
+    (match (mcp/handle (built) greet "greeter" "1"
+      "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":1}" :session state)
+      ((Ok (Some reply)) (text/contains reply "\"code\":-32002"))
+      (_ false))))
 
 (test "MCP lists greet as a tool"
   (match (mcp/handle (built) greet "greeter" "1"
