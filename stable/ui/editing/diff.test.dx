@@ -38,6 +38,61 @@
       ((:array {before {start 900 end 1286} after {start 900 end 902} removed 193 added 1}) true)
       (_ false))))
 
+(test "one longest pairing can use context to tell copies apart"
+  (and (diff/unambiguous "a\nb\na\n" "a\nb\n")
+    (diff/unambiguous "b\na\n" "a\nb\na\n")
+    (diff/unambiguous "a\nb\nc\n" "b\nc\na\n")
+    (diff/unambiguous "a\nb\nc\n" "x\ny\nc\n")
+    (diff/unambiguous "🌊\r\n\n🌊\r\n" "\n🌊\r\n")
+    (diff/unambiguous "🌊\n🌊" "🌊")
+    (diff/unambiguous "" "\n")
+    (! (diff/unambiguous "a\nb\n" "b\na\n"))
+    (! (diff/unambiguous "a\na\n" "a\n"))
+    (! (diff/unambiguous "🌊\r\n" "🌊\r\n🌊\r\n"))
+    (! (diff/unambiguous "a\nb\n" "b\na\nb\nb\n"))
+    (! (diff/unambiguous "a\na\n" "a\na"))))
+
+(test "equal ends can move into the changed middle even in a long file"
+  (let/* [
+    (pad (text/join (array/repeat "; tail\n" 1024) ""))
+    (original (text/format pad "a\nb\na\n" pad))
+    (short (text/format pad "a\nb\n" pad))
+    (left (text/format pad "a\na\nb\n" pad))
+    (right (text/format pad "a\nb\nb\n" pad))]
+    (and (diff/unambiguous original short) (diff/unambiguous short original)
+      (! (diff/unambiguous left short)) (! (diff/unambiguous short right))
+      (! (diff/unambiguous pad (text/format pad "; tail\n")))
+      (diff/unambiguous (text/format pad "a\n1\na\n2\nb\n" pad)
+        (text/format pad "a\n1\nb\n2\nb\n" pad)))))
+
+(test "distant deletions can have one embedding or several"
+  (let/* [
+    (gap (text/join (array/repeat "middle\n" 512) ""))
+    (short (text/format "L\nstart\n" gap "end\nR\n"))
+    (long (text/format "L\nstart\nL\n" gap "R\nend\nR\n"))
+    (first (text/format "L\nL\nstart\n" gap "R\nend\nR\n"))
+    (last (text/format "L\nstart\nL\n" gap "end\nR\nR\n"))]
+    (and (diff/unambiguous short long) (diff/unambiguous long short)
+      (! (diff/unambiguous first short)) (! (diff/unambiguous short last)))))
+
+(test "a deletion and a distant insertion can still have one longest pairing"
+  (let/* [
+    (gap (text/join (array/repeat "🍊\r\n" 1024) ""))
+    (before (text/format "A\n1\nA\n2\n" gap "3\nB\n4\n"))
+    (after (text/format "A\n1\n2\n" gap "3\nB\n4\nB\n"))
+    (left (text/format "A\nA\n1\n2\n" gap "3\nB\n4\n"))
+    (right (text/format "A\n1\n2\n" gap "3\nB\nB\n4\n"))]
+    (and (diff/unambiguous before after) (diff/unambiguous after before)
+      (! (diff/unambiguous left after)) (! (diff/unambiguous before right)))))
+
+(test "accept a unique rotation at the search limit but require review beyond it"
+  (let/* [
+    (middle (text/join (array/repeat "middle\n" 1023) ""))
+    (block (text/join (array/repeat "top\n" 17) ""))
+    (more (text/format block "top\n"))]
+    (and (diff/unambiguous (text/format block middle) (text/format middle block))
+      (! (diff/unambiguous (text/format more middle) (text/format middle more))))))
+
 (test "combining line edits preserves exact Unicode and needs a strict gap"
   (let/* [
     (base "left\n🍂\nright")
