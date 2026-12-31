@@ -143,6 +143,22 @@
         (and (i64/= (get previous index) (int 1)) (= (array/length entries) 2)))
       (_ false))))
 
+(test "the first probe respects a window smaller than a batch"
+  (let/* [
+    (stored ((storage/create text/T text/T) (founders 3) "initial"))
+    (node (ok (node/create (new node/Settings {id 1 seed 7 batch 8 window 1}) stored)))
+    (waiting (hear (wait node 20) 2 1 (variant _ PreVoteReply true)))
+    (leader (hear waiting 2 1 (variant _ VoteReply true)))
+    (pending (get (ok (node/propose leader "before the first probe")) second))
+    (after (hear (flushed pending) 2 1 (variant _ Accepted (int 1))))
+    (sent-to-two (lambda [(state Node)] (array/filter-map (sent state) (lambda [message]
+      (match message
+        ({to 2 body (Append _ entries _)} (variant _ Some entries))
+        (_ (variant _ None)))))))]
+    (and
+      (match (sent-to-two pending) ((:array (:array {payload (Blank)})) true) (_ false))
+      (match (sent-to-two after) ((:array (:array {payload (Command "before the first probe")})) true) (_ false)))))
+
 (test "unacknowledged entries stop at the window and a heartbeat reply finds a loss"
   (let/* [
     (leader (flushed (hear (flushed (elect 3 0 (array/literal _))) 2 1 (variant _ Accepted (int 1)))))
@@ -168,6 +184,25 @@
       (= (reads (hear (flushed reading) 2 1 (variant _ HeartbeatReply (int 0)))) 0)
       (is-follower alone) (i64/= (node/term alone) (int 1))
       (match (get (get (node/take alone) first) cancelled) ((:array id) (i64/= id key)) (_ false)))))
+
+(test "a read during a joint membership waits for both majorities in its own round"
+  (let/* [
+    (leader (flushed (hear (flushed (elect 3 0 (array/literal _))) 2 1 (variant _ Accepted (int 1)))))
+    (changing (flushed (get (ok (node/reconfigure leader (array/literal _ 3 4 5))) second)))
+    ([key reading] (ok (node/read changing)))
+    (sent (flushed reading))
+    (ack (lambda [(state Node) (who i32/T) (round i32/T)]
+      (hear state who 1 (variant _ HeartbeatReply (int round)))))
+    (old (ack sent 2 1))
+    (incoming (ack (ack sent 4 1) 5 1))
+    (ready (lambda [(state Node)] (get (get (node/take state) first) reads)))]
+    (and (membership/is-joint (node/members changing))
+      (= (array/length (ready old)) 0)
+      (= (array/length (ready incoming)) 0)
+      (= (array/length (ready (ack (ack old 4 0) 5 0))) 0)
+      (match (ready (ack incoming 2 1))
+        ((:array {id found :index}) (and (i64/= key found) (i64/= index (int 1))))
+        (_ false)))))
 
 (test "a transfer waits for a complete log and blocks proposals"
   (let/* [

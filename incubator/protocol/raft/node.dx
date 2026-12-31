@@ -564,7 +564,7 @@
     (previous (before next))
     (commit (commit-index state))
     (unsent (i64/- (last-index state) previous))
-    (batch (int (get settings batch)))
+    (batch (int (order/min (get settings batch) (get settings window))))
     (append (lambda [(count i64/T)]
       (send state key (variant _ Append
         (new log/Position previous (option/value-or (log/maybe-term log previous) (int 0)))

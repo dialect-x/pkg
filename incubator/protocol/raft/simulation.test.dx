@@ -28,7 +28,7 @@
 (struct World [(hosts (tree/T i32/T Host)) (network (array/T Message)) (random random/T)
   (loss i32/T) (sides i32/T) (next i32/T)
   (leaders (tree/T i64/T i32/T)) (digests (tree/T i64/T i64/T))
-  (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (failure text/T)])
+  (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (transfers i32/T) (failure text/T)])
 
 (fn int [(n i32/T)] i64/T (i64/from-i32 n))
 
@@ -58,7 +58,7 @@
       (tree/put hosts id
         (boot id seed (storage/create (if (<= id 3) founders (membership/empty)) (int 0)))))))]
     (new World hosts (array/literal _) (random/seed seed) 10 0 1
-      (tree/empty) (tree/put (tree/empty) (int 0) (int 0)) (int 0) 0 0 0 "")))
+      (tree/empty) (tree/put (tree/empty) (int 0) (int 0)) (int 0) 0 0 0 0 "")))
 
 ; Every host must reach the same digest at the same index.
 (fn observe [(world World) (index i64/T) (digest i64/T)] World
@@ -186,6 +186,18 @@
       ((Ok [_ node]) (maybe-settle (with (update next id node) {changes (+ (get next changes) 1)}) id))
       ((Err _) next))))
 
+; Pick one of the four other nodes independently of the sender.
+(fn contact [(world World) (id i32/T) (transfer bool/T)] World
+  (let/* [
+    ([offset next] (draw world 4))
+    (target (+ 1 (i32/% (+ id offset) 5)))
+    (node (get (host next id) node))]
+    (if transfer
+      (match (node/transfer node target)
+        ((Ok moving) (maybe-settle (with (update next id moving) {transfers (+ (get next transfers) 1)}) id))
+        ((Err _) next))
+      (update next id (node/report-unreachable node target)))))
+
 (fn act [(world World)] World
   (let/* [
     ([choice next] (draw world 1000))
@@ -202,9 +214,7 @@
                   (if (< choice 960) (read next id)
                     (if (< choice 975) (compact next id)
                       (if (< choice 990) (reconfigure next id)
-                        (match (node/transfer (get host node) (+ (i32/% other 4) 1))
-                          ((Ok node) (maybe-settle (update next id node) id))
-                          ((Err _) (update next id (node/report-unreachable (get host node) (- 6 id)))))))))))))))))
+                        (contact next id (< choice 995))))))))))))))
 
 (fn repeat [(world World) (count i32/T) (step (-> World World))] World
   (if (or (= count 0) (! (text/= (get world failure) ""))) world
@@ -244,18 +254,20 @@
         ((None) "no leader emerged")
         ((Some id)
           (let/* [
-            (done (repeat (settle (propose world id) id) 10 calm))
+            (proposed (propose world id))
+            (done (repeat (settle proposed id) 10 calm))
             (node (get (host done id) node))]
-            (if (! (text/= (get done failure) "")) (get done failure)
-              (if (! (i64/= (node/last-index node) (node/commit-index node))) "the final command did not commit"
-                (if (array/all (membership/replicas (node/members node)) (lambda [peer]
-                  (i64/= (get (host done peer) applied) (node/last-index node))))
-                  "" "a replica stayed behind")))))))))
+            (if (= (get proposed next) (get world next)) "the recovered leader refused a new command"
+              (if (! (text/= (get done failure) "")) (get done failure)
+                (if (! (i64/= (node/last-index node) (node/commit-index node))) "the final command did not commit"
+                  (if (array/all (membership/replicas (node/members node)) (lambda [peer]
+                    (i64/= (get (host done peer) applied) (node/last-index node))))
+                    "" "a replica stayed behind"))))))))))
 
-(struct Totals [(failure text/T) (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (terms i32/T)])
+(struct Totals [(failure text/T) (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (transfers i32/T) (terms i32/T)])
 
 (fn explore [(seeds i32/T) (steps i32/T)] Totals
-  (iter/fold (iter/range 0 seeds) (new Totals "" (int 0) 0 0 0 0) (lambda [totals seed]
+  (iter/fold (iter/range 0 seeds) (new Totals "" (int 0) 0 0 0 0 0) (lambda [totals seed]
     (if (! (text/= (get totals failure) "")) totals
       (let/* [
         (world (repeat (create seed) steps act))
@@ -263,7 +275,10 @@
         (new Totals (if (text/= failure "") "" (text/format seed ": " failure))
           (i64/+ (get totals committed) (get world committed)) (+ (get totals served) (get world served))
           (+ (get totals installed) (get world installed)) (+ (get totals changes) (get world changes))
+          (+ (get totals transfers) (get world transfers))
           (+ (get totals terms) (tree/size (get world leaders)))))))))
 
 (test "a faulty network never breaks agreement and a healed one makes progress"
-  (text/= (get (explore 30 4000) failure) ""))
+  (let totals (explore 30 4000)
+    (and (text/= (get totals failure) "") (> (get totals transfers) 0)
+      (> (get totals changes) 0) (> (get totals installed) 0) (> (get totals served) 0))))
