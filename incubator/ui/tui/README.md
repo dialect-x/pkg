@@ -116,16 +116,20 @@ Use bounded reads to limit the number of events in a batch.
 ## Width policy
 
 Advance through a string with `cell/read`, starting at UTF-16 offset zero and passing the returned `end` to the next call.
-The reader uses `std/grapheme` for cluster boundaries. A terminal's cursor advance can differ between modes even for the same cluster.
-For example, a flag occupies four columns in the default mode of libghostty-vt 1.1 and two when grapheme mode is enabled. Reserve four to avoid crossing the right margin in either mode.
+The reader uses `std/grapheme` for cluster boundaries.
+A terminal's cursor advance can differ between modes even for the same cluster.
+For example, a flag occupies four columns in the default mode of libghostty-vt 1.1 and two when grapheme mode is enabled.
+Reserve four to avoid crossing the right margin in either mode.
 The same budget applies to an emoji with a skin tone.
 
-Printable Latin through Extended-B takes one column. Other printable scalars use a conservative two-column budget.
+Printable Latin through Extended-B takes one column.
+Other printable scalars use a conservative two-column budget.
 Common combining blocks and variation selectors stay attached to their base.
 A keycap or emoji presentation selector can widen a one-column base to two.
 A leading control, a space or an isolated mark is handled separately.
 Control and formatting characters in the supported ranges become visible escapes, including joiners inside emoji sequences.
-A clip omits a display unit that cannot fit. Wrapping replaces an oversized unit with one question mark in a nonempty viewport.
+A clip omits a display unit that cannot fit.
+Wrapping replaces an oversized unit with one question mark in a nonempty viewport.
 The estimate can leave spare cells for combining scripts, emoji and ambiguous-width characters.
 
 Row targets cover whole rows and require no assumptions about individual glyph positions.

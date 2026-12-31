@@ -131,6 +131,16 @@
       (= (get flag columns) 4)
       (= (get flag end) 38))))
 
+(test "window growth keeps supplementary selectors on their original base"
+  (iter/all (iter/range 0 257) (lambda [n]
+    (let/* [
+      (unit (text/format "x" (text/repeat "\u0301" n) "\udb40\udd00\u0308"))
+      (s (text/format "@" unit "💻"))
+      (g (cell/read s 1))]
+      (and (= (get g end) (+ n 5)) (text/= (get g value) unit)
+        (= (get g columns) 1)
+        (text/= (get (cell/read s (get g end)) value) "💻"))))))
+
 (test "repeated flags and a lone regional indicator have separate cuts"
   (let s "x🇨🇭🇯🇵🇩"
     (and (text/= (ansi/row (cell/line s 4) false) "x")

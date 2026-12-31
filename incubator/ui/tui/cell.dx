@@ -13,7 +13,8 @@
 (export/enum Style (Plain) (Bold) (Dim) (Green) (Cyan) :derive [equal/Eq])
 
 ; Represents a blank, a lead glyph or its continuation.
-; A lead reserves one or more cells. Every additional cell is a trail.
+; A lead reserves one or more cells.
+; Every additional cell is a trail.
 ; Blank describes unused space beyond the content of a row.
 (export/enum T (Lead text/T i32/T Style) (Trail) (Blank) :derive [equal/Eq])
 
@@ -54,8 +55,8 @@
 
 (fn modifier [(code i32/T)] bool/T (and (>= code 127995) (<= code 127999)))
 
-; Escape formats in place. Keep the whole cluster atomic, even if a terminal
-; shows both regional indicators or the emoji and its modifier separately.
+; Escape formatting characters in place.
+; Keep the cluster together even if the terminal displays its regional indicators or emoji modifiers separately.
 (fn measure [(s text/T) (start i32/T) (code i32/T) (at i32/T) (limit i32/T) (width i32/T)
   (out text/Builder)] Glyph
   (if (= at limit)
@@ -77,8 +78,8 @@
           (+ width 2))
           (measure s start code end limit n out))))))
 
-; Read only enough of the suffix to see the next break. Growing the
-; window geometrically keeps long runs of combining marks linear.
+; Read only enough of the suffix to see the next break.
+; Doubling the window keeps long runs of combining marks linear.
 (fn cluster-end [(s text/T) (at i32/T) (size i32/T)] i32/T
   (let/* [
     (left (- (text/code-unit-length s) at))
@@ -94,8 +95,8 @@
       (cluster-end s at (if (> size (i32/>>> left 1)) left (* size 2))))))
 
 ; Reads one safe display unit starting at a valid UTF-16 offset.
-; Start at zero and advance by the returned end. Space and leading controls
-; stand alone so that following marks cannot decorate their rendered text.
+; Start at zero and advance by the returned end.
+; Spaces and leading controls stand alone so following marks cannot decorate their rendered text.
 (export/fn read [(source text/T) (at i32/T)] Glyph
   (let/* [
     (code (scalar source at))
