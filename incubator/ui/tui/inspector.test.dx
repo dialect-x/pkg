@@ -154,3 +154,47 @@
       (! (text/contains result "\u001b"))
       (! (text/contains result "miss"))
       (equal/same (frame/hit surface 1 2) (variant _ Some 1)))))
+
+(fn range-is [(m (inspector/Model Data)) (first i32/T) (end i32/T) (total i32/T)] bool/T
+  (let r (inspector/detail-range m)
+    (and (= first (get r first)) (= end (get r end)) (= total (get r total)))))
+
+(test "direct scroll clamps to complete pages and reuses the loaded detail"
+  (let/* [
+    (counter (new Counter 0))
+    (start (inspector/create (items 3 counter) 20 8))
+    (list (move start (variant _ End)))
+    (closed (inspector/scroll-to list 7))
+    (opened (move closed (variant _ Toggle)))
+    (middle (inspector/scroll-to opened 7))
+    (last (inspector/scroll-to middle 2147483647))
+    (back (inspector/scroll-to last -10))]
+    (and (range-is closed 0 0 0)
+      (text/= (show list) (show closed))
+      (= (get (inspector/selection closed) offset) 0)
+      (range-is opened 0 4 20)
+      (range-is middle 7 11 20)
+      (range-is last 16 20 20)
+      (range-is back 0 4 20)
+      (= (get (inspector/selection middle) selected) 2)
+      (text/contains (show last) "cell2-19")
+      (! (text/contains (show last) "cell2-15"))
+      (text/= (show back) (show opened))
+      (= (get counter calls) 1))))
+
+(test "reflow and content changes recompute the visible range"
+  (let/* [
+    (counter (new Counter 0))
+    (opened (move (inspector/create (items 1 counter) 20 8) (variant _ Toggle)))
+    (end (inspector/scroll-to opened 19))
+    (tall (inspector/update (display) (variant _ Resize 20 40) end))
+    (short (inspector/update (display) (variant _ Resize 20 1) end))
+    (hidden (inspector/scroll-to short 5))
+    (other (inspector/replace (display) end (items 0 counter) 0))]
+    (and (range-is opened 0 5 20)
+      (range-is end 15 20 20)
+      (range-is tall 0 20 20)
+      (range-is hidden 0 0 20)
+      (range-is other 0 0 0)
+      (range-is (move end (variant _ Toggle)) 0 0 0)
+      (= (get counter calls) 1))))
