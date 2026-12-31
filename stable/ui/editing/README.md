@@ -7,8 +7,9 @@ Build a folded row once with `terms/row`, parse each query with `terms/parse` an
 Parsing keeps the first occurrence of each case-folded word.
 The words can occur in any order.
 Each word must fit inside one field.
+[Choice](choice.dx) ranks named items and returns their original values.
 [Diff](diff.dx) compares two versions, locates conflicts and merges concurrent edits against a common base.
-All four modules use only the dX standard library.
+These modules use only the dX standard library.
 
 Use `prose/grapheme-preview` to keep combining marks, flags and joined emoji together.
 Both preview functions collapse ASCII whitespace and fit the result into a UTF-16 budget including the ellipsis.
@@ -56,6 +57,40 @@ In this example each word can match either the title or the description.
     (and (terms/matches note (terms/parse "STRASSE  Tea"))
       (! (terms/matches note (terms/parse "teastrasse"))))))
 ```
+
+## Search a list of choices
+
+Build a `choices/choice` for each available item in display order.
+Pass the value to return, its title and an array of context strings such as a description or a group name.
+The index captures the searchable text when you build it.
+Rebuild an entry when its title or context changes.
+
+`choices/find` returns the values of matching items.
+It checks each word against the title and context using the same rules as `terms`.
+An exact title ranks first, followed by a title prefix, a title containing all the words and finally a match that needs context.
+Every comparison trims Unicode whitespace around the query and folds case.
+As in `terms/parse`, ASCII whitespace separates words inside the query.
+Exact and prefix comparisons also trim the ends of the title.
+Ties keep input order.
+A blank query returns all the values in their original order.
+
+```dx
+(import choice :as choices)
+(import std/array)
+(import std/equal)
+
+(test "rank the name before a description and keep the original value"
+  (let items (array/literal _
+    (choices/choice 8 "Inspect" (array/literal _ "Show test results"))
+    (choices/choice 3 "Test all" (array/literal _ "Check every file"))
+    (choices/choice 5 "Test" (array/literal _ "Check one file")))
+    (and (equal/same (choices/find items "test") (array/literal _ 5 3 8))
+      (equal/same (choices/find items "results show") (array/literal _ 8))
+      (equal/same (choices/find items "") (array/literal _ 8 3 5)))))
+```
+
+The caller controls which items to include and what to do with a selection.
+For example, a command picker can insert the selected text into an editable field and wait for confirmation.
 
 ## Compare two versions
 

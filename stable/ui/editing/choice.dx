@@ -1,0 +1,39 @@
+(import terms)
+(import std/array)
+(import std/order)
+(import std/text)
+(import std/unicode)
+
+; Stores an indexed title and context alongside the original value.
+(export/struct/opaque (Choice A) [(value A) (title text/T) (fields terms/Row)])
+
+; Indexes a title and zero or more context fields for repeated queries.
+(export/fn (choice A) [(value A) (title text/T) (context (array/T text/T))] (Choice A) :effects []
+  (new Choice value (unicode/fold-case (text/trim title))
+    (terms/row (+ 1 (array/length context))
+      (lambda [i] (if (= i 0) title (array/get context (- i 1)))))))
+
+(struct (Match A) [(value A) (rank i32/T)])
+
+(fn (rank A) [(item (Choice A)) (query text/T) (words (array/T text/T))] i32/T
+  (let title (get item title)
+    (match ()
+      (_ :when (text/= title query) 1)
+      (_ :when (text/starts-with title query) 2)
+      (_ :when (array/all words (lambda [word] (text/contains title word))) 3)
+      (_ :when (terms/matches (get item fields) words) 4)
+      (_ 0))))
+
+; Returns values ranked by exact title, prefix, other title matches and matches requiring context.
+; Ties and empty queries keep input order.
+(export/fn (find A) [(items (array/T (Choice A))) (input text/T)] (array/T A) :effects []
+  (let/* [
+    (trimmed (text/trim input))
+    (words (terms/parse trimmed))]
+    (if (= (array/length words) 0) (array/map items (lambda [item] (get item value)))
+      (let/* [
+        (query (unicode/fold-case trimmed))
+        (ranked (array/map items (lambda [item] (new Match (get item value) (rank item query words)))))
+        (hits (array/filter ranked (lambda [item] (> (get item rank) 0))))]
+        (array/map (array/sorted-with hits (lambda [a b] (order/compare (get a rank) (get b rank))))
+          (lambda [item] (get item value)))))))
