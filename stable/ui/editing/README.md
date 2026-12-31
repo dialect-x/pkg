@@ -158,7 +158,26 @@ The texts alone cannot tell you which copy the first author meant to delete.
     (_ false)))
 ```
 
-Compare the merged text with both inputs before saving it when the identity of a repeated line matters.
+If both edits differ from each other and from the base, check `diff/unambiguous` on each side before relying on a pairing.
+It returns true only for a unique longest pairing of equal lines by position.
+A line includes its final LF when present.
+
+```dx
+(import diff)
+
+(test "a separator identifies which copy disappeared"
+  (and (! (diff/unambiguous "A\nA\nA\n" "A\nA\n"))
+    (diff/unambiguous "A\n1\nA\n2\nA\n" "A\n1\nA\n2\n")))
+```
+
+The check ignores lines found in just one input.
+It recognizes a unique subsequence in one pass.
+It also checks up to 192 × 192 pairs in the remaining region, keeping one row of results.
+For a larger region it searches near the diagonal and requires a pairing long enough to exclude alternatives outside the search.
+A false result can indicate an actual tie or a comparison beyond this limit.
+In either case review the changes before saving a combined edit.
+A unique pairing alone does not establish that the edits agree.
+Use `diff/merge` to check for conflicts.
 
 ### Resolve a disputed block
 

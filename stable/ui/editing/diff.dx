@@ -1,7 +1,9 @@
 (import prose)
 (import patience)
 (import std/array)
+(import std/equal)
 (import std/iter)
+(import std/map)
 (import std/option)
 (import std/text)
 (import std/vector)
@@ -100,12 +102,106 @@
     (array/init (if (< end 0) 0 end) (lambda [i]
       (let line (array/get parts i) (if (< i last) (text/format line "\n") line))))))
 
+(fn shared-lines [(lines (array/T text/T)) (other (array/T text/T))] (array/T text/T)
+  (let seen ((map/create text/T bool/T))
+    (do
+      (iter/for-each (iter/range 0 (array/length other)) (lambda [i]
+        (map/put seen (array/get other i) true)))
+      (array/filter lines (lambda [line] (map/contains seen line))))))
+
+; For equal lines a longest pairing can use this pair.
+; Skipping either line at no cost gives a second choice.
+; On a mismatch tied skips agree only when both are unique and the diagonal keeps that length.
+(struct Score [(length i32/T) (unique bool/T)])
+
+(fn score [(same bool/T) (above Score) (left Score) (diagonal Score)] Score
+  (let/* [
+    (x (get above length))
+    (y (get left length))
+    (d (get diagonal length))]
+    (match true
+      (_ :when same (new Score (+ d 1) (and (get diagonal unique) (<= x d) (<= y d))))
+      (_ :when (> x y) above)
+      (_ :when (< x y) left)
+      (_ (new Score x (and (= d x) (get above unique) (get left unique)))))))
+
+(fn columns [(line text/T) (b (array/T text/T)) (row (array/T Score)) (j i32/T) (last i32/T)
+  (left Score) (diagonal Score)] unit/T
+  (if (> j last) ()
+    (let/* [
+      (above (array/get row j))
+      (cell (score (text/= line (array/get b (- j 1))) above left diagonal))]
+      (do
+        (array/set row j cell)
+        (columns line b row (+ j 1) last cell above)))))
+
+; Retain one row within k places of the diagonal.
+; Every alignment dropping at most k lines from either side lies entirely in that band.
+; If the best result falls short, a better one might be outside it.
+(fn only-alignment [(a (array/T text/T)) (b (array/T text/T)) (k i32/T)] bool/T :effects []
+  (let/* [
+    (m (array/length a))
+    (n (array/length b))
+    (empty (new Score 0 true))
+    (row (array/repeat empty (+ n 1)))]
+    (do
+      (iter/for-each (iter/range 1 (+ m 1)) (lambda [i]
+        (let/* [
+          (first (if (> i k) (- i k) 1))
+          (last (if (< (+ i k) n) (+ i k) n))]
+          (columns (array/get a (- i 1)) b row first last empty (array/get row (- first 1))))))
+      (let best (array/get row n)
+        (and (get best unique) (<= (- m (get best length)) k) (<= (- n (get best length)) k))))))
+
 (fn common [(a (array/T text/T)) (b (array/T text/T)) (i i32/T) (j i32/T) (step i32/T) (limit i32/T) (n i32/T)] i32/T
   (if (or (= n limit) (! (text/= (array/get a i) (array/get b j)))) n
     (common a b (+ i step) (+ j step) step limit (+ n 1))))
 
 (fn segment [(lines (array/T text/T)) (first i32/T) (end i32/T)] (array/T text/T)
   (option/value-or (array/slice lines first end) (array/literal _)))
+
+; A unique embedding has to use each earliest possible match.
+; A skipped copy of the previous match gives a second embedding.
+; The last match shifted in any alternative must fit before the next greedy match or at the end.
+(fn unique-subsequence [(short (array/T text/T)) (long (array/T text/T)) (i i32/T) (j i32/T)] bool/T
+  (match true
+    (_ :when (= j (array/length long)) (= i (array/length short)))
+    (_ :when (and (< i (array/length short)) (text/= (array/get short i) (array/get long j)))
+      (unique-subsequence short long (+ i 1) (+ j 1)))
+    (_ :when (and (> i 0) (text/= (array/get short (- i 1)) (array/get long j))) false)
+    (_ (unique-subsequence short long i (+ j 1)))))
+
+; Keep the last equal prefix line and the first equal suffix line.
+; Any longest pairing can use the earlier and later equal pairs without moving these two positions.
+; If both retained pairs are forced, order forces the rest of each equal run too.
+(fn unique-middle [(x (array/T text/T)) (y (array/T text/T))] bool/T :effects []
+  (let/* [
+    (m (array/length x))
+    (n (array/length y))
+    (limit (if (< m n) m n))
+    (head (common x y 0 0 1 limit 0))
+    (tail (common x y (- m 1) (- n 1) -1 (- limit head) 0))
+    (start (if (> head 0) (- head 1) 0))
+    (trim (if (> tail 0) (- tail 1) 0))
+    (large (- (- (if (> m n) m n) start) trim))
+    ; Spend at most 192 * 192 comparisons on the unresolved region.
+    (k (if (<= large 192) large (i32// (- (i32// 36864 large) 1) 2)))]
+    (match true
+      (_ :when (and (< m n) (unique-subsequence x y 0 0)) true)
+      (_ :when (and (> m n) (unique-subsequence y x 0 0)) true)
+      (_ :when (or (< k 1) (> (- m n) k) (> (- n m) k)) false)
+      (_ (only-alignment (segment x start (- m trim)) (segment y start (- n trim)) k)))))
+
+; Checks for a unique longest pairing of equal lines by position.
+; A false result can also mean the changes exceed the bounded search around the diagonal.
+(export/fn unambiguous [(before text/T) (after text/T)] bool/T :effects []
+  (if (text/= before after) true
+    (let/* [
+      (a (split before))
+      (b (split after))
+      (x (shared-lines a b))
+      (y (shared-lines b a))]
+      (or (equal/same x y) (unique-middle x y)))))
 
 ; Review can split a large changed middle at unique, ordered matches.
 ; Recover equal runs inside each gap.
