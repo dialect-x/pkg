@@ -10,7 +10,9 @@ The caller owns the transport, permissions, timeouts and retry policy.
 ## Declare a method
 
 A method has a name, a summary and named parameters.
-Each parameter is text, an integer, a boolean or an unchecked JSON value.
+Each parameter is text, a signed 32-bit integer, a boolean or an unchecked JSON value.
+Each argument name may occur only once.
+Use simple names such as `greet` or `lookup-city` that also work as CLI options, URL segments and MCP tool names.
 `catalog/create` rejects empty or duplicate names.
 
 ```dx
@@ -33,7 +35,9 @@ Each parameter is text, an integer, a boolean or an unchecked JSON value.
 ## Dispatch JSON-RPC
 
 Named parameters become a JSON object.
-A missing or null parameter list is an empty object.
+Omitting `params` supplies an empty object.
+JSON-RPC rejects an explicit `null` parameter list.
+Direct calls to `call/invoke` accept `null` for an empty object.
 Positional parameters are rejected.
 Unknown methods return `-32601`.
 Invalid arguments return `-32602`.
@@ -73,7 +77,10 @@ Invalid arguments return `-32602`.
 `cli/parse` treats an empty argument list or `--help` as catalog help.
 `METHOD --help` describes one method.
 Named options become the same JSON object that JSON-RPC uses.
-A boolean flag without a value is true.
+Write `--name Ada` or `--name=Ada` for a text option.
+Use `--name=` for an empty string.
+A bare boolean flag is true and `--loud=false` supplies an explicit false.
+Use `cli/run` to check required fields and reject repeated names before dispatch.
 
 ```dx
 (import catalog)
@@ -101,6 +108,8 @@ A boolean flag without a value is true.
 `GET /METHOD` reads named query fields.
 `POST /METHOD` reads a JSON object body.
 The adapter returns a status, content type and body without opening a socket.
+A malformed query or body returns status 400.
+A missing method returns 404 and a handler failure returns 500.
 
 ```dx
 (import call)
@@ -133,7 +142,14 @@ The adapter returns a status, content type and body without opening a socket.
 ## Dispatch MCP and WebSocket messages
 
 `mcp/handle` answers `initialize`, `tools/list` and `tools/call`.
-Each catalog method becomes one tool.
+It uses the [2025-11-25 tool contract](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) and accepts one JSON-RPC message at a time.
+The caller manages session state and initialization order.
+Each method becomes one tool.
+An unknown tool or malformed call returns a protocol error.
+A known tool with invalid arguments returns a result with `isError` set to true.
+An object result includes both `structuredContent` and JSON text.
+Strings return as plain text and other values return as JSON text.
+
 `ws/handle` treats one text message as JSON-RPC.
 
 ```dx
@@ -178,9 +194,9 @@ Each catalog method becomes one tool.
 With [the collection toolchain](../../../README.md#find-a-package), run the tests and examples from the repository root.
 
 ```sh
-dx test incubator/protocol/service
-dx test incubator/protocol/service/README.md
+dx test --workspace . incubator/protocol/service
+dx test --workspace . --markdown incubator/protocol/service
 ```
 
 Use the [Git pin example](../../../README.md#try-a-package) with the directory `incubator/protocol/service`.
-If the dependency is named `protocol`, import `protocol/catalog`, `protocol/call`, `protocol/rpc`, `protocol/cli`, `protocol/http`, `protocol/mcp` or `protocol/ws`.
+If the dependency is named `protocol`, import `protocol/catalog`, `protocol/call`, `protocol/rpc`, `protocol/cli`, `protocol/http`, `protocol/tool`, `protocol/mcp` or `protocol/ws`.

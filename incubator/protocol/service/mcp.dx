@@ -3,14 +3,16 @@
 
 (import call)
 (import catalog)
-(import peer/tool)
+(import peer/handshake)
+(import peer/revision)
+(import peer/tool :as exchange)
 (import std/array)
 (import std/json)
 (import std/jsonrpc)
 (import std/option)
 (import std/result)
 (import std/text)
-(import tools)
+(import tool)
 
 (fn empty-object [] json/T
   (variant json/T Object (array/literal _)))
@@ -22,46 +24,65 @@
     ((Some (Positional _))
       (raise (new jsonrpc/Error {code -32602 message "Expected named parameters"})))))
 
-(fn initialize-result [(name text/T) (version text/T)] json/T
-  (variant json/T Object (array/literal _
-    (new json/Member "protocolVersion" (variant json/T String "2025-11-25"))
-    (new json/Member "capabilities" (variant json/T Object (array/literal _
-      (new json/Member "tools" (empty-object)))))
-    (new json/Member "serverInfo" (variant json/T Object (array/literal _
-      (new json/Member "name" (variant json/T String name))
-      (new json/Member "version" (variant json/T String version))))))))
+(fn invalid [(message text/T)] jsonrpc/Error
+  (new jsonrpc/Error {code -32602 :message}))
 
-(fn list-result [(service catalog/Catalog)] (result/T json/T jsonrpc/Error)
-  (variant _ Ok (json/of (tools/list service))))
+(fn initialize-result [(params json/T) (name text/T) (version text/T)] (result/T json/T jsonrpc/Error)
+  (match ((json/decode (handshake/Initialize handshake/Capabilities)) params)
+    ((Err _) (raise (invalid "Invalid initialize parameters")))
+    ((Ok _)
+      (let caps (variant json/T Object (array/literal _ (new json/Member "tools" (empty-object))))
+        (variant _ Ok (json/of (new (handshake/InitializeResult json/T)
+          (revision/legacy) caps (new handshake/Info name version))))))))
 
 (fn call-result [(service catalog/Catalog) (handler call/Handler) (params json/T)]
   (result/T json/T jsonrpc/Error)
-  (match ((json/decode tool/Call) params)
-    ((Err _) (raise (new jsonrpc/Error {code -32602 message "Invalid tool call"})))
-    ((Ok request)
-      (match (tools/result (tools/invoke service handler request))
-        ((Ok payload) (variant _ Ok payload))
-        ((Err _) (raise (new jsonrpc/Error {code -32603 message "cannot encode tool result"})))))))
+  (let request (try/result ((json/decode exchange/Call) params) :map-error (lambda [_] (invalid "Invalid tool call")))
+    (do
+      (match (get request arguments)
+        ((None) ())
+        ((Some (Object _)) ())
+        (_ (raise (invalid "Expected an arguments object"))))
+      (let outcome (tool/invoke service handler request)
+        (match outcome
+          ((Err (Unknown name)) (raise (invalid (text/format "Unknown tool: " name))))
+          (_
+            (result/map-error (tool/result outcome)
+              (lambda [_] (new jsonrpc/Error {code -32603 message "Cannot encode tool result"})))))))))
 
 (fn dispatch [(service catalog/Catalog) (handler call/Handler)
   (name text/T) (version text/T) (request jsonrpc/Request)]
   (result/T json/T jsonrpc/Error)
   (let params (try/result (named (get request params)))
     (match (get request method)
-      ("initialize" (variant _ Ok (initialize-result name version)))
-      ("notifications/initialized" (variant _ Ok (empty-object)))
+      ("initialize" (initialize-result params name version))
       ("ping" (variant _ Ok (empty-object)))
-      ("tools/list" (list-result service))
+      ("tools/list" (variant _ Ok (json/of (tool/list service))))
       ("tools/call" (call-result service handler params))
       (_ (raise (new jsonrpc/Error {code -32601
         message (text/format "Method not found: " (get request method))}))))))
 
-; Handles one MCP JSON-RPC document or batch.
-; `initialize` advertises tools for the 2025-11-25 revision.
-; `tools/list` and `tools/call` use the service catalog.
-; Notifications omit a reply.
+(fn respond [(id jsonrpc/Id) (outcome (result/T json/T jsonrpc/Error))]
+  (result/T (option/T text/T) json/WriteError)
+  (variant _ Ok (variant _ Some (try/result (jsonrpc/write-response (new jsonrpc/Response id outcome))))))
+
+(fn rejected [(code i32/T) (message text/T)] (result/T (option/T text/T) json/WriteError)
+  (respond (variant _ Null) (variant _ Err (new jsonrpc/Error {:code :message}))))
+
+; Handles one MCP JSON-RPC message for the 2025-11-25 revision.
+; The transport owns the session and the order of initialization.
+; Notifications have no reply and never invoke tools.
 ; @returns Encoded JSON or no reply for a notification.
 (export/fn handle [(service catalog/Catalog) (handler call/Handler)
   (name text/T) (version text/T) (message text/T)]
   (result/T (option/T text/T) json/WriteError)
-  (jsonrpc/handle message (lambda [request] (dispatch service handler name version request))))
+  (match (json/read message)
+    ((Err _) (rejected -32700 "Parse error"))
+    ((Ok value)
+      (match (jsonrpc/read-request value)
+        ((Err _) (rejected -32600 "Invalid Request"))
+        ((Ok request)
+          (match (get request id)
+            ((None) (variant _ Ok (variant _ None)))
+            ((Some (Null)) (rejected -32600 "Invalid Request"))
+            ((Some id) (respond id (dispatch service handler name version request)))))))))

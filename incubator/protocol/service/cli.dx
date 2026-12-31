@@ -1,12 +1,12 @@
 ; @module
 ; Parses command-line arguments against a service catalog.
 
+(import argument)
 (import call)
 (import catalog)
 (import std/array)
 (import std/json)
 (import std/option)
-(import std/pair)
 (import std/result)
 (import std/text)
 (import std/vector)
@@ -40,61 +40,27 @@
       ((Some token) (or (text/= token "-h") (text/= token "--help")))
       ((None) true))))
 
-(fn coerce [(param catalog/Param) (raw text/T)] (result/T json/T text/T)
-  (match (get param kind)
-    ((Text) (variant _ Ok (variant json/T String raw)))
-    ((Boolean)
-      (if (or (text/= raw "true") (text/= raw "false"))
-        (variant _ Ok (variant json/T Bool (text/= raw "true")))
-        (raise (text/format (get param name) " must be true or false"))))
-    ((Integer)
-      (match (text/parse-i32 raw)
-        ((Some n) (variant _ Ok (json/of n)))
-        ((None) (raise (text/format (get param name) " must be an integer")))))
-    ((Json)
-      (result/map-error (json/read raw) (lambda [_] (text/format (get param name) " must be JSON"))))))
-
-(fn split-option [(token text/T)] (option/T (pair/T text/T text/T))
-  (if (text/starts-with token "--")
-    (let body (text/slice-code-units token 2 (text/code-unit-length token))
-      (match (text/split-once body "=")
-        ((Some parts) (variant _ Some parts))
-        ((None) (variant _ Some (pair/make body "")))))
-    (variant _ None)))
-
 (fn read-args [(method catalog/Method) (args (array/T text/T)) (at i32/T) (out (vector/T json/Member))]
   (result/T json/T text/T)
   (if (= at (array/length args))
     (variant _ Ok (variant json/T Object (array/of-vector out)))
     (let token (array/get args at)
-      (match (split-option token)
-        ((None) (raise (text/format "unexpected argument " token)))
-        ((Some parts)
-          (let/* [
-            (name (get parts first))
-            (inline (get parts second))
-            (param (try/option (catalog/find-param method name)
-              :error (text/format "unknown option --" name)))]
-            (match (get param kind)
-              ((Boolean)
-                (if (text/= inline "")
-                  (do
-                    (vector/push out (new json/Member name (variant json/T Bool true)))
-                    (read-args method args (+ at 1) out))
-                  (do
-                    (vector/push out (new json/Member name (try/result (coerce param inline))))
-                    (read-args method args (+ at 1) out))))
-              (_
-                (if (! (text/= inline ""))
-                  (do
-                    (vector/push out (new json/Member name (try/result (coerce param inline))))
-                    (read-args method args (+ at 1) out))
-                  (match (array/maybe-get args (+ at 1))
-                    ((None) (raise (text/format "missing value for --" name)))
-                    ((Some raw)
-                      (do
-                        (vector/push out (new json/Member name (try/result (coerce param raw))))
-                        (read-args method args (+ at 2) out)))))))))))))
+      (if (! (text/starts-with token "--")) (raise (text/format "unexpected argument " token))
+        (let/* [
+          (body (text/slice-code-units token 2 (text/code-unit-length token)))
+          (parts (text/split-once body "="))
+          (name (match parts ((Some pair) (get pair first)) (_ body)))
+          (param (try/option (catalog/find-param method name) :error (text/format "unknown option --" name)))
+          (flag (match (get param kind) ((Boolean) true) (_ false)))
+          (raw (match parts
+            ((Some pair) (get pair second))
+            ((None)
+              (if flag "true"
+                (try/option (array/maybe-get args (+ at 1)) :error (text/format "missing value for --" name))))))
+          (value (try/result (argument/parse param raw)))]
+          (do
+            (vector/push out (new json/Member name value))
+            (read-args method args (+ at (if (or flag (option/is-some parts)) 1 2)) out)))))))
 
 ; Parses arguments after the program name.
 ; An empty list or `--help` describes the catalog.
@@ -110,9 +76,8 @@
             ((Some token) (or (text/= token "-h") (text/= token "--help")))
             ((None) false))
             (variant _ Ok (variant _ Help (method-help method)))
-            (let rest (option/value-or (array/slice args 1 (array/length args)) (array/literal _))
-              (variant _ Ok (variant _ Invoke name
-                (try/result (read-args method rest 0 ((vector/create json/Member)))))))))))))
+            (variant _ Ok (variant _ Invoke name
+              (try/result (read-args method args 1 ((vector/create json/Member))))))))))))
 
 ; Parses arguments and invokes the selected method.
 ; Help returns a JSON string so a caller can print it.

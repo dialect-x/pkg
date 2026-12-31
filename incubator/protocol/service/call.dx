@@ -6,6 +6,7 @@
 (import std/json)
 (import std/option)
 (import std/result)
+(import std/set)
 (import std/text)
 
 ; Reports a missing method, a rejected argument or a handler failure.
@@ -41,7 +42,7 @@
     ((Boolean) "boolean")
     ((Json) "JSON")))
 
-(fn check-param [(method catalog/Method) (param catalog/Param) (params json/T)] (result/T unit/T Error)
+(fn check-param [(param catalog/Param) (params json/T)] (result/T unit/T Error)
   (match (json/field params (get param name))
     ((None)
       (if (get param required)
@@ -52,24 +53,30 @@
         (raise (variant _ Invalid
           (text/format (get param name) " must be " (kind-label (get param kind)))))))))
 
-(fn check-known [(method catalog/Method) (member json/Member)] (result/T unit/T Error)
-  (match (catalog/find-param method (get member key))
-    ((Some _) (variant _ Ok ()))
-    ((None) (raise (variant _ Invalid (text/format "unknown field " (get member key)))))))
+(fn check-fields [(method catalog/Method) (members (array/T json/Member))] (result/T unit/T Error)
+  (let seen ((set/create text/T))
+    (array/try-for-each members
+      (lambda [member]
+        (let key (get member key)
+          (match (catalog/find-param method key)
+            ((None) (raise (variant _ Invalid (text/format "unknown field " key))))
+            ((Some _)
+              (if (set/insert seen key) (variant _ Ok ())
+                (raise (variant _ Invalid (text/format "duplicate field " key)))))))))))
 
 (fn check-params [(method catalog/Method) (params json/T)] (result/T json/T Error)
   (let object (try/result (object-params params))
-    (do
-      (try/result (array/try-for-each (get method params)
-        (lambda [param] (check-param method param object))))
-      (match object
-        ((Object members)
-          (do
-            (try/result (array/try-for-each members (lambda [member] (check-known method member))))
-            (variant _ Ok object)))
-        (_ (raise (variant _ Invalid "Expected named parameters")))))))
+    (match object
+      ((Object members)
+        (do
+          (try/result (check-fields method members))
+          (try/result (array/try-for-each (get method params)
+            (lambda [param] (check-param param object))))
+          (variant _ Ok object)))
+      (_ (raise (variant _ Invalid "Expected named parameters"))))))
 
 ; Looks up a method, checks its named arguments and calls the handler.
+; Each named argument may appear only once.
 ; Absent or null parameters become an empty object.
 ; @returns The handler result or a typed service error.
 (export/fn invoke [(catalog catalog/Catalog) (handler Handler) (name text/T) (params json/T)]

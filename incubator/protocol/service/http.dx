@@ -1,6 +1,7 @@
 ; @module
 ; Maps HTTP method, path, query and body onto a service catalog.
 
+(import argument)
 (import call)
 (import catalog)
 (import std/array)
@@ -36,17 +37,8 @@
 
 (fn query-value [(param catalog/Param) (raw text/T)] (result/T json/T text/T)
   (match (get param kind)
-    ((Text) (variant _ Ok (variant json/T String raw)))
-    ((Boolean)
-      (if (or (text/= raw "true") (text/= raw "false") (text/= raw ""))
-        (variant _ Ok (variant json/T Bool (or (text/= raw "true") (text/= raw ""))))
-        (raise (text/format (get param name) " must be true or false"))))
-    ((Integer)
-      (match (text/parse-i32 raw)
-        ((Some n) (variant _ Ok (json/of n)))
-        ((None) (raise (text/format (get param name) " must be an integer")))))
-    ((Json)
-      (result/map-error (json/read raw) (lambda [_] (text/format (get param name) " must be JSON"))))))
+    ((Boolean) (argument/parse param (if (text/= raw "") "true" raw)))
+    (_ (argument/parse param raw))))
 
 (fn query-params [(method catalog/Method) (query text/T)] (result/T json/T text/T)
   (let fields (try/result (url/read-query query) :map-error (lambda [_] "invalid query"))
@@ -73,6 +65,7 @@
 ; `GET /` lists methods.
 ; `GET /METHOD` reads named query fields.
 ; `POST /METHOD` reads a JSON object body.
+; Bad arguments return a 400 reply and encoding failures return an error.
 ; Each WebSocket JSON-RPC text message should use `rpc/handle` instead.
 (export/fn route [(service catalog/Catalog) (handler call/Handler)
   (verb text/T) (path text/T) (query (option/T text/T)) (body text/T)]
@@ -83,14 +76,11 @@
       (match (catalog/find service name)
         ((None) (variant _ Ok (text-reply 404 (text/format "unknown method " name))))
         ((Some method)
-          (if (text/= verb "GET")
-            (let params (try/result (query-params method (option/value-or query "")))
-              (match (call/invoke service handler name params)
-                ((Ok value) (json-reply 200 value))
-                ((Err error) (variant _ Ok (fail-reply error)))))
-            (if (text/= verb "POST")
-              (let params (try/result (body-params body))
+          (if (! (or (text/= verb "GET") (text/= verb "POST")))
+            (variant _ Ok (text-reply 405 "method not allowed"))
+            (match (if (text/= verb "GET") (query-params method (option/value-or query "")) (body-params body))
+              ((Err message) (variant _ Ok (text-reply 400 message)))
+              ((Ok params)
                 (match (call/invoke service handler name params)
                   ((Ok value) (json-reply 200 value))
-                  ((Err error) (variant _ Ok (fail-reply error)))))
-              (variant _ Ok (text-reply 405 "method not allowed")))))))))
+                  ((Err error) (variant _ Ok (fail-reply error))))))))))))

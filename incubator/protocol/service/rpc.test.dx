@@ -43,3 +43,10 @@
       "{\"jsonrpc\":\"2.0\",\"method\":\"greet\",\"params\":[\"Ada\"],\"id\":3}")
       ((Ok (Some reply)) (text/contains reply "\"code\":-32602"))
       (_ false))))
+
+(test "a duplicate decoded parameter cannot shadow a typed value"
+  (match (rpc/handle (greet-catalog) greet
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"greet\",\"params\":{\"name\":\"Ada\",\"n\\u0061me\":1}}")
+    ((Ok (Some reply))
+      (and (text/contains reply "\"code\":-32602") (text/contains reply "duplicate field name")))
+    (_ false)))

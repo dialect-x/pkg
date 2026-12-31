@@ -42,3 +42,25 @@
     (match (cli/parse (greet-catalog) (array/literal _ "missing"))
       ((Err "unknown method missing") true)
       (_ false))))
+
+(test "an empty inline value cannot consume a following flag"
+  (match (cli/run (greet-catalog) greet (array/literal _ "greet" "--name=" "--loud"))
+    ((Ok (String "")) true)
+    (_ false)))
+
+(test "boolean flags accept explicit false and reject empty values"
+  (and
+    (match (cli/parse (greet-catalog) (array/literal _ "greet" "--name=a=b" "--loud=false"))
+      ((Ok (Invoke _ args))
+        (and
+          (match (json/field args "loud") ((Some (Bool false)) true) (_ false))
+          (match (json/field args "name") ((Some (String "a=b")) true) (_ false))))
+      (_ false))
+    (match (cli/parse (greet-catalog) (array/literal _ "greet" "--loud="))
+      ((Err "loud must be true or false") true)
+      (_ false))))
+
+(test "a repeated option is not a second value for a scalar"
+  (match (cli/run (greet-catalog) greet (array/literal _ "greet" "--name=Ada" "--name=Jo"))
+    ((Err "duplicate field name") true)
+    (_ false)))

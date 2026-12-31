@@ -40,3 +40,15 @@
     (match (http/route (greet-catalog) greet "GET" "/missing" (variant _ None) "")
       ((Ok reply) (= (get reply status) 404))
       (_ false))))
+
+(fn bad-request [(verb text/T) (query text/T) (body text/T)] bool/T
+  (match (http/route (greet-catalog) greet verb "/greet" (variant _ Some query) body)
+    ((Ok reply) (= (get reply status) 400))
+    (_ false)))
+
+(test "invalid query fields and malformed bodies have the same HTTP status as invalid arguments"
+  (and
+    (bad-request "GET" "missing=x" "")
+    (bad-request "GET" "name=Ada&name=Jo" "")
+    (bad-request "POST" "" "{")
+    (bad-request "POST" "" "{\"name\":false}")))

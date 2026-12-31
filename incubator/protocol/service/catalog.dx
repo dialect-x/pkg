@@ -7,6 +7,7 @@
 (import std/array)
 (import std/option)
 (import std/result)
+(import std/set)
 (import std/text)
 
 ; Selects the JSON type accepted by one named parameter.
@@ -39,35 +40,29 @@
 (fn same-param [(left Param) (right text/T)] bool/T
   (text/= (get left name) right))
 
-(fn prefix [(items (array/T Method)) (end i32/T)] (array/T Method)
-  (option/value-or (array/slice items 0 end) (array/literal _)))
+(fn check-params [(method text/T) (params (array/T Param))] (result/T unit/T BuildError)
+  (let seen ((set/create text/T))
+    (array/try-for-each params
+      (lambda [param]
+        (let name (get param name)
+          (if (empty-name name) (raise (variant _ EmptyParam method))
+            (if (set/insert seen name) (variant _ Ok ())
+              (raise (variant _ DuplicateParam method name)))))))))
 
-(fn param-prefix [(items (array/T Param)) (end i32/T)] (array/T Param)
-  (option/value-or (array/slice items 0 end) (array/literal _)))
-
-(fn check-params [(method text/T) (params (array/T Param)) (at i32/T)] (result/T unit/T BuildError)
-  (if (= at (array/length params)) (variant _ Ok ())
-    (let param (array/get params at)
-      (if (empty-name (get param name)) (raise (variant _ EmptyParam method))
-        (if (option/is-some (array/find (param-prefix params at) (lambda [earlier] (same-param earlier (get param name)))))
-          (raise (variant _ DuplicateParam method (get param name)))
-          (check-params method params (+ at 1)))))))
-
-(fn check-methods [(methods (array/T Method)) (at i32/T)] (result/T unit/T BuildError)
-  (if (= at (array/length methods)) (variant _ Ok ())
-    (let method (array/get methods at)
-      (if (empty-name (get method name)) (raise (variant _ EmptyMethod))
-        (do
-          (try/result (check-params (get method name) (get method params) 0))
-          (if (option/is-some (array/find (prefix methods at) (lambda [earlier] (same-method earlier (get method name)))))
-            (raise (variant _ DuplicateMethod (get method name)))
-            (check-methods methods (+ at 1))))))))
+(fn check-methods [(methods (array/T Method))] (result/T unit/T BuildError)
+  (let seen ((set/create text/T))
+    (array/try-for-each methods
+      (lambda [method]
+        (let name (get method name)
+          (if (empty-name name) (raise (variant _ EmptyMethod))
+            (if (set/insert seen name) (check-params name (get method params))
+              (raise (variant _ DuplicateMethod name)))))))))
 
 ; Builds a catalog after rejecting empty or duplicate names.
 ; @returns The catalog or the first structural problem in declaration order.
 (export/fn create [(methods (array/T Method))] (result/T Catalog BuildError)
   (do
-    (try/result (check-methods methods 0))
+    (try/result (check-methods methods))
     (variant _ Ok (new Catalog methods))))
 
 ; Finds a method by its exact name.
