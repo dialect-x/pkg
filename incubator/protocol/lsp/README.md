@@ -1,6 +1,6 @@
 # Language Server Protocol
 
-Use `document` to maintain a versioned text buffer and `navigation` to group call sites.
+Use `document` to maintain a versioned text buffer, `navigation` to group call sites and `diagnostic` to publish project errors.
 These modules use [LSP positions](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#position) with zero-based lines and UTF-16 code units.
 They work with the [collection toolchain](../../../README.md#find-a-package) and need no editor or host imports.
 
@@ -38,3 +38,35 @@ For incoming calls, send `navigation/incoming` a `navigation/Site` for each call
 For outgoing calls, give `navigation/outgoing` the callee and the same range in the caller.
 Both preserve encounter order and group by URI and the start of the declaration’s name.
 Use `json/of` for the response body and `std/jsonrpc` for the envelope.
+
+## Publish project diagnostics
+
+Two checks can report the same error in a shared module.
+Keep a `diagnostic/Finding` for each check with its entry identifier, the target URI and the diagnostic.
+Call `diagnostic/group` to prepare one `textDocument/publishDiagnostics` notification per target.
+It preserves first-seen order and merges diagnostics with identical compact JSON at the same URI.
+
+When inputs change, pass the original findings and the affected entry identifiers to `diagnostic/withdraw`.
+Send only the returned reports and discard the removed entries from your saved findings.
+An empty diagnostics array clears the last error for a document.
+An empty array of reports leaves the editor unchanged.
+
+```dx
+(import diagnostic)
+(import document)
+(import std/array)
+
+(test "keep a shared error while another caller still reports it"
+  (let/* [
+    (span (new document/Range (new document/Position 0 2) (new document/Position 0 6)))
+    (error (diagnostic/create span "Unknown name"))
+    (items (array/literal _
+      (new diagnostic/Finding "cart" "file:///price.dx" error)
+      (new diagnostic/Finding "order" "file:///price.dx" error)))]
+    (and
+      (match (diagnostic/group items) ((Ok (:array {diagnostics (:array _)})) true) (_ false))
+      (match (diagnostic/withdraw items (array/literal _ "cart")) ((Ok (:array)) true) (_ false))
+      (match (diagnostic/withdraw items (array/literal _ "cart" "order"))
+        ((Ok (:array {uri "file:///price.dx" diagnostics (:array)})) true)
+        (_ false)))))
+```
