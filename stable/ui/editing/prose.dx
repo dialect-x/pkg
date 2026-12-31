@@ -65,6 +65,9 @@
 ; Marks a half-open range in one text using UTF-16 code units.
 (export/struct Range [(start i32/T) (end i32/T)])
 
+; Records a range whose active end is the start when backward is true.
+(export/struct Selection [(range Range) (backward bool/T)])
+
 (fn boundary [(s text/T) (at i32/T)] bool/T
   (or (= at (text/code-unit-length s)) (option/is-some (text/scalar-at s at))))
 
@@ -74,6 +77,19 @@
 (export/fn valid [(s text/T) (r Range)] bool/T :effects []
   (and (>= (get r start) 0) (<= (get r start) (get r end)) (<= (get r end) (text/code-unit-length s))
     (boundary s (get r start)) (boundary s (get r end))))
+
+; Describes one replacement in the old text and a selection in the result.
+(export/struct Patch [(range Range) (insert text/T) (selection Selection)])
+
+; Checks both ranges and applies one patch to the supplied source.
+; Rejects carriage returns and null characters in the inserted text.
+(export/fn patched [(source text/T) (patch Patch)] (option/T text/T) :effects []
+  (let r (get patch range)
+    (if (or (! (valid source r)) (text/contains (get patch insert) "\r")
+      (text/contains (get patch insert) "\u0000")) (variant _ None)
+      (let next (text/format (text/slice-code-units source 0 (get r start)) (get patch insert)
+        (text/slice-code-units source (get r end) (text/code-unit-length source)))
+        (if (valid next (get (get patch selection) range)) (variant _ Some next) (variant _ None))))))
 
 (fn prefix [(a text/T) (b text/T) (at i32/T)] i32/T
   (if (and (< at (text/code-unit-length a)) (< at (text/code-unit-length b))

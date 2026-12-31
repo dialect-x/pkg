@@ -1,0 +1,236 @@
+(import diff)
+(import prose)
+(import std/array)
+(import std/text)
+
+(fn restore [(a text/T) (b text/T) (changes (array/T diff/Hunk)) (i i32/T)] text/T
+  (if (< i 0) a
+    (let/* [
+      (row (array/get changes i))
+      (x (get row before))
+      (y (get row after))
+      (edit (text/slice-code-units b (get y start) (get y end)))]
+      (if (and (prose/valid a x) (prose/valid b y) (or (> (get row added) 0) (> (get row removed) 0)))
+        (restore (text/format (text/slice-code-units a 0 (get x start))
+          edit (text/slice-code-units a (get x end) (text/code-unit-length a))) b changes (- i 1))
+        "invalid"))))
+
+(test "splicing the changed lines reconstructs both texts with Unicode and terminal LF"
+  (let words (array/literal _ "" "🌊" "🌊\n" "\n" "\n\n" "a\nb\na" "b\na\nb" "\n🌊\n\nx\n" "a\n\nb\nc\n" "a\r\nb\r\n")
+    (array/all words (lambda [a]
+      (array/all words (lambda [b]
+        (let changes (diff/compare a b)
+          (and (if (text/= a b) (= (array/length changes) 0) (> (array/length changes) 0))
+            (text/= (restore a b changes (- (array/length changes) 1)) b)))))))))
+
+(test "a moved line gives one deletion and one insertion around the kept lines"
+  (match (diff/compare "a\nb\nc\n" "b\nc\na\n")
+    ((:array {before {start 0 end 2} after {start 0 end 0} removed 1 added 0}
+      {before {start 6 end 6} after {start 4 end 6} removed 0 added 1}) true)
+    (_ false)))
+
+(test "bounded alignment leaves a long common prefix and suffix untouched"
+  (let/* [
+    (common (text/join (array/repeat "🍊\n" 300) ""))
+    (x (text/format common (text/join (array/repeat "X\n" 193) "") common))
+    (y (text/format common "Y\n" common))]
+    (match (diff/compare x y)
+      ((:array {before {start 900 end 1286} after {start 900 end 902} removed 193 added 1}) true)
+      (_ false))))
+
+(test "combining line edits preserves exact Unicode and needs a strict gap"
+  (let/* [
+    (base "left\n🍂\nright")
+    (local "a\n🍂\nright")
+    (remote "left\n🍂\nb\n")
+    (result "a\n🍂\nb\n")]
+    (and
+      (match (diff/merge base local remote) ((Some text) (text/= text result)) (_ false))
+      (match (diff/merge base remote local) ((Some text) (text/= text result)) (_ false))
+      (match (diff/merge base local "x\n🍂\nright") ((None) true) (_ false))
+      (match (diff/merge base local "left\nz\nright") ((None) true) (_ false)))))
+
+(test "parallel insertions, repeated changes and deletions at EOF"
+  (and
+    (match (diff/merge "a\nb\nc" "a\nx\nb\nc" "a\ny\nb\nc") ((None) true) (_ false))
+    (match (diff/merge "a\nb\nc" "x\na\nb\nc" "x\na\nb\n") ((Some "x\na\nb\n") true) (_ false))
+    (match (diff/merge "line\n" "a\nline\n" "line\nb") ((Some "a\nline\nb") true) (_ false))
+    (match (diff/merge "" "a" "a") ((Some "a") true) (_ false))
+    (match (diff/merge "" "a" "a\n") ((None) true) (_ false))))
+
+(test "neighboring line replacements can be reviewed together while touching insertions and deletions stay apart"
+  (let base "a\n🍂\nend"
+    (and
+      (match (diff/merge base "A\n🍂\nend" "a\nB\nend" :adjacent true) ((Some "A\nB\nend") true) (_ false))
+      (match (diff/merge base "a\n🍊\nend" "a\n🍂\nZ" :adjacent true) ((Some "a\n🍊\nZ") true) (_ false))
+      (match (diff/merge base "A\n🍂\nend" "a\nX\n🍂\nend" :adjacent true) ((None) true) (_ false))
+      (match (diff/merge base "🍂\nend" "a\nX\nend" :adjacent true) ((None) true) (_ false))
+      (match (diff/merge base "A\n🍂\nend" "a\nX\nY\nend" :adjacent true) ((None) true) (_ false))
+      (match (diff/merge base "A\n🍂\nend" "X\n🍂\nend" :adjacent true) ((None) true) (_ false)))))
+
+(test "large reviews separate distant changes despite inserted lines and repeated gaps"
+  (let/* [
+    (middle (text/join (array/init 700 (lambda [i] (text/format "addr " i "\n\n"))) ""))
+    (a (text/format "head\n" middle "end\n"))
+    (b (text/format "first\nsecond\n" middle "tail\n"))
+    (parts (diff/compare a b :review true))]
+    (and
+      (= (array/length (diff/compare a b)) 1)
+      (match parts ((:array {removed 1 added 2} {removed 1 added 1}) true) (_ false))
+      (text/= (restore a b parts 1) b))))
+
+(test "large repeated blocks preserve aligned equal lines and never invent an offset"
+  (let/* [
+    (blank (text/join (array/repeat "\n" 300) ""))
+    (a (text/format "x\n" blank "y"))
+    (b (text/format "z\n" blank "q"))
+    (c (text/format "z\n\n" blank "q"))
+    (same (diff/compare a b :review true))
+    (other (diff/compare a c :review true))]
+    (and
+      (= (array/length same) 2) (text/= (restore a b same 1) b)
+      (= (array/length other) 1) (text/= (restore a c other 0) c))))
+
+(test "focusing narrows the line block to changed scalars, including a zero width insertion point"
+  (let/* [
+    (a "ok\n1🌄z\n.\nxy\n")
+    (b "ok\n1🌅z\n.\nx🌊y\n")
+    (h (diff/compare a b))]
+    (and
+      (match (diff/focus a b h 0) ((Some {index 0 before {start 4 end 6} after {start 4 end 6}}) true) (_ false))
+      (match (diff/focus a b h 1) ((Some {index 1 before {start 11 end 11} after {start 11 end 13}}) true) (_ false))
+      (match (diff/focus a b h 2) ((None) true) (_ false))
+      (match (diff/focus a b h -1) ((None) true) (_ false)))))
+
+(fn revert [(before text/T) (after text/T) (index i32/T)] text/T
+  (match (diff/focus before after (diff/compare before after :review true) index)
+    ((Some focus)
+      (match (diff/restore before after focus)
+        ((Some patch) (match (prose/patched after patch) ((Some out) out) (_ "patch")))
+        (_ "range")))
+    (_ "focus")))
+
+(test "restore only one block at its working offset, including insertions and deleted final lines"
+  (let/* [
+    (base "left\nb\nold 🌄\nd\nright")
+    (changed "left\nnew\nb\nold 🌅\nd\n")]
+    (and
+      (text/= (revert base changed 0) "left\nb\nold 🌅\nd\n")
+      (text/= (revert base changed 1) "left\nnew\nb\nold 🌄\nd\n")
+      (text/= (revert base changed 2) "left\nnew\nb\nold 🌅\nd\nright")
+      (text/= (revert "" "new\n" 0) "")
+      (text/= (revert "end" "end\n" 0) "end")
+      (text/= (revert "abc\n" "abc" 0) "abc\n"))))
+
+(test "restoring one block preserves scalar boundaries even with shared surrogate halves"
+  (let words (array/literal _ "" "🌅" "🌅x" "y🌄" "🍊x🌅" "🌅x🍊" "🌅xx🌅" "a🌅" "🌀" "🐀" "🌀a" "𐌀a" "a\n")
+    (array/all words (lambda [a]
+      (array/all words (lambda [b]
+        (or (text/= a b) (text/= (revert a b 0) a))))))))
+
+(fn part [(s text/T) (range prose/Range)] text/T
+  (text/slice-code-units s (get range start) (get range end)))
+
+(test "report complete conflicts in all three coordinate spaces after an unrelated insertion"
+  (let/* [
+    (base "one\nx\nold\nmid\nlast\n")
+    (left "; 💡\none\nx\nA\nmid\n")
+    (right "one\nx\n🌿\nmid\n🧭\n")
+    (blocks (diff/conflicts base left right))]
+    (and (= (array/length blocks) 2)
+      (let/* [
+        (a (array/get blocks 0))
+        (b (array/get blocks 1))]
+        (and (text/= (part base (get a base)) "old\n")
+          (text/= (part left (get a left)) "A\n")
+          (text/= (part right (get a right)) "🌿\n")
+          (text/= (part base (get b base)) "last\n")
+          (= (get (get b left) start) (text/code-unit-length left))
+          (= (get (get b left) end) (text/code-unit-length left))
+          (text/= (part right (get b right)) "🧭\n"))))))
+
+(test "a chain of neighboring replacements is one choice unless adjacency is allowed"
+  (let/* [
+    (base "a\nb\nc\nd\ne\n")
+    (left "A\nb\nC\nd\nE\n")
+    (right "a\nB\nc\nD\ne\n")
+    (blocks (diff/conflicts base left right))]
+    (and (= (array/length blocks) 1)
+      (match (array/get blocks 0)
+        ({base {start 0 end 10} left {start 0 end 10} right {start 0 end 10}} true)
+        (_ false))
+      (= (array/length (diff/conflicts base left right :adjacent true)) 0))))
+
+(test "a deletion spanning two edits and a boundary insertion each require one decision"
+  (let/* [
+    (base "a\nb\nc\nd\ne\n")
+    (left "a\ne\n")
+    (right "a\nB\nc\nD\ne\n")
+    (blocks (diff/conflicts base left right :adjacent true))
+    (end (diff/conflicts "a\n" "a\nx" "a\ny" :adjacent true))]
+    (and (= (array/length blocks) 1)
+      (match (array/get blocks 0)
+        ({base {start 2 end 8} left {start 2 end 2} right {start 2 end 8}} true)
+        (_ false))
+      (= (array/length end) 1)
+      (match (array/get end 0)
+        ({base {start 2 end 2} left {start 2 end 3} right {start 2 end 3}} true)
+        (_ false)))))
+
+(fn agrees [(base text/T) (left text/T) (right text/T) (adjacent bool/T)] bool/T
+  (let/* [
+    (blocks (diff/conflicts base left right :adjacent adjacent))
+    (other (diff/conflicts base right left :adjacent adjacent))
+    (n (array/length blocks))]
+    (and (= n (array/length other))
+      (match (diff/merge base left right :adjacent adjacent) ((Some _) (= n 0)) (_ (> n 0)))
+      (array/all (array/init n (lambda [i] i)) (lambda [i]
+        (let/* [
+          (a (array/get blocks i))
+          (b (array/get other i))]
+          (and (prose/valid base (get a base)) (prose/valid left (get a left)) (prose/valid right (get a right))
+            (= (get (get a base) start) (get (get b base) start)) (= (get (get a base) end) (get (get b base) end))
+            (= (get (get a left) start) (get (get b right) start)) (= (get (get a left) end) (get (get b right) end))
+            (or (= i 0) (< (get (get (array/get blocks (- i 1)) base) end) (get (get a base) start))))))))))
+
+(test "conflicts are ordered, symmetric and agree with merge for repeated lines and both adjacency policies"
+  (let texts (array/literal _ "" "x" "x\n" "a\nx" "x\nx\n" "a\n" "🌙\nx\n" "a\nb\nc" "a\nx\nc" "x\nb\nx")
+    (array/all texts (lambda [base]
+      (array/all texts (lambda [left]
+        (array/all texts (lambda [right]
+          (and (agrees base left right true) (agrees base left right false))))))))))
+
+(test "choose one version per disputed line without losing independent changes"
+  (let/* [
+    (base "head\none\n-\ntwo\nend\n")
+    (left "🐝\nhead\nL1\n-\nL2\nend\n")
+    (right "head\nR1\n-\nR2\nend\n🌻\n")
+    (l (variant diff/Choice Left))
+    (r (variant diff/Choice Right))]
+    (and
+      (match (diff/merge base left right :choices (array/literal _ l r))
+        ((Some "🐝\nhead\nL1\n-\nR2\nend\n🌻\n") true) (_ false))
+      (match (diff/merge base left right :choices (array/literal _ r l))
+        ((Some "🐝\nhead\nR1\n-\nL2\nend\n🌻\n") true) (_ false))
+      (match (diff/merge base left right :choices (array/literal _ r)) ((None) true) (_ false))
+      (match (diff/merge base left right :choices (array/literal _ l r l)) ((None) true) (_ false))
+      (match (diff/merge base base right :choices (array/literal _ r)) ((None) true) (_ false))
+      (match (diff/merge base left left :choices (array/literal _ l)) ((None) true) (_ false)))))
+
+(test "select deletion, insertion or a touching chain as a whole"
+  (let/* [
+    (l (array/literal diff/Choice (variant _ Left)))
+    (r (array/literal diff/Choice (variant _ Right)))
+    (base "a\nb\nc\nd\ne\n")
+    (short "a\ne\n")
+    (long "a\nB\nc\nD\ne\n")]
+    (and
+      (match (diff/merge base short long :adjacent true :choices l)
+        ((Some s) (text/= s short)) (_ false))
+      (match (diff/merge base short long :adjacent true :choices r)
+        ((Some s) (text/= s long)) (_ false))
+      (match (diff/merge "" "my line" "theirs\n" :choices r) ((Some "theirs\n") true) (_ false))
+      (match (diff/merge "a\n" "a\nx" "a\ny" :choices l) ((Some "a\nx") true) (_ false))
+      (match (diff/merge "a\nb\n" "A\nb\n" "a\nB\n" :choices r)
+        ((Some "a\nB\n") true) (_ false))
+      (match (diff/merge "a\nb\n" "A\nb\n" "a\nB\n" :adjacent true :choices r) ((None) true) (_ false)))))

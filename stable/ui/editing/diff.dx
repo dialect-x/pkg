@@ -1,0 +1,320 @@
+(import prose)
+(import patience)
+(import std/array)
+(import std/iter)
+(import std/option)
+(import std/text)
+(import std/vector)
+
+; Describes a line replacement with half-open UTF-16 ranges and line counts.
+; An empty range marks an insertion or deletion. Lines include the final LF if present.
+(export/struct Hunk [(before prose/Range) (after prose/Range) (removed i32/T) (added i32/T)])
+
+; Locates the differing text inside one line change without splitting a scalar.
+; Either range can be empty, even when both lines contain text.
+(export/struct Focus [(index i32/T) (before prose/Range) (after prose/Range)])
+
+(fn inside [(a text/T) (b text/T) (span prose/Range)] prose/Range
+  (match (prose/changes a b)
+    ((Some r) (new prose/Range (+ (get span start) (get r start)) (+ (get span start) (get r end))))
+    (_ span)))
+
+; Trims the common edges from a change at the given zero-based index.
+; Supply the array from comparing these exact two texts.
+(export/fn focus [(before text/T) (after text/T) (hunks (array/T Hunk)) (index i32/T)] (option/T Focus) :effects []
+  (option/map (array/maybe-get hunks index) (lambda [part]
+    (let/* [
+      (x (get part before))
+      (y (get part after))
+      (a (text/slice-code-units before (get x start) (get x end)))
+      (b (text/slice-code-units after (get y start) (get y end)))]
+      (new Focus index (inside b a x) (inside a b y))))))
+
+; Produces a patch for the second input that restores the focused text from the first.
+; The resulting selection excludes common edges.
+; Callers must check that the compared versions are current.
+(export/fn restore [(before text/T) (after text/T) (change Focus)] (option/T prose/Patch) :effects []
+  (let/* [
+    (old (get change before))
+    (now (get change after))
+    (at (get now start))]
+    (if (and (prose/valid before old) (prose/valid after now))
+      (let/* [
+        (value (text/slice-code-units before (get old start) (get old end)))
+        (end (+ at (text/code-unit-length value)))]
+        (variant _ Some (new prose/Patch now value (new prose/Selection (new prose/Range at end) false))))
+      (variant _ None))))
+
+; Longest common subsequence of small blocks. On a tie, remove the
+; earlier left line first so repeated lines have a stable alignment.
+(fn fill-cols [(a (array/T text/T)) (b (array/T text/T)) (t (array/T i32/T)) (i i32/T) (j i32/T) (w i32/T)] unit/T
+  (if (< j 0)
+    ()
+    (do
+      (array/set t (+ (* i w) j)
+        (if (text/= (array/get a i) (array/get b j))
+          (+ 1 (array/get t (+ (* (+ i 1) w) (+ j 1))))
+          (let/* [
+            (x (array/get t (+ (* (+ i 1) w) j)))
+            (y (array/get t (+ (* i w) (+ j 1))))]
+            (if (< x y) y x))))
+      (fill-cols a b t i (- j 1) w))))
+
+(fn fill-rows [(a (array/T text/T)) (b (array/T text/T)) (t (array/T i32/T)) (i i32/T) (w i32/T)] unit/T
+  (if (< i 0)
+    ()
+    (do
+      (fill-cols a b t i (- w 2) w)
+      (fill-rows a b t (- i 1) w))))
+
+(fn trace [(a (array/T text/T)) (b (array/T text/T)) (t (array/T i32/T)) (out (array/T i32/T)) (i i32/T) (j i32/T) (w i32/T)] unit/T
+  (if (or (= i (array/length a)) (= j (array/length b)))
+    ()
+    (if (text/= (array/get a i) (array/get b j))
+      (do
+        (array/set out i j)
+        (trace a b t out (+ i 1) (+ j 1) w))
+      (if (< (array/get t (+ (* (+ i 1) w) j))
+        (array/get t (+ (* i w) (+ j 1))))
+        (trace a b t out i (+ j 1) w)
+        (trace a b t out (+ i 1) j w)))))
+
+(fn anchors [(a (array/T text/T)) (b (array/T text/T))] (array/T i32/T) :effects []
+  (let/* [
+    (m (array/length a))
+    (n (array/length b))
+    (w (+ n 1))
+    (t (array/repeat 0 (* (+ m 1) w)))
+    (out (array/repeat -1 m))]
+    (do
+      (fill-rows a b t (- m 1) w)
+      (trace a b t out 0 0 w)
+      out)))
+
+(fn split [(s text/T)] (array/T text/T)
+  (let/* [
+    (parts (text/split s "\n"))
+    (last (- (array/length parts) 1))
+    (end (if (or (< last 0) (text/= (array/get parts last) "")) last (+ last 1)))]
+    (array/init (if (< end 0) 0 end) (lambda [i]
+      (let line (array/get parts i) (if (< i last) (text/format line "\n") line))))))
+
+(fn common [(a (array/T text/T)) (b (array/T text/T)) (i i32/T) (j i32/T) (step i32/T) (limit i32/T) (n i32/T)] i32/T
+  (if (or (= n limit) (! (text/= (array/get a i) (array/get b j)))) n
+    (common a b (+ i step) (+ j step) step limit (+ n 1))))
+
+(fn segment [(lines (array/T text/T)) (first i32/T) (end i32/T)] (array/T text/T)
+  (option/value-or (array/slice lines first end) (array/literal _)))
+
+; Review can split a large changed middle at unique, ordered matches.
+; Recover equal runs inside each gap. Limit the total cost of small
+; alignments even when there are thousands of such gaps.
+(fn gap [(a (array/T text/T)) (b (array/T text/T)) (out (array/T i32/T))
+  (lo i32/T) (hi i32/T) (start i32/T) (end i32/T) (budget i32/T)] i32/T
+  (let/* [
+    (m (- hi lo))
+    (n (- end start))
+    (max (if (< m n) m n))
+    (head (common a b lo start 1 max 0))
+    (tail (common a b (- hi 1) (- end 1) -1 (- max head) 0))
+    (count (+ head tail))
+    (x (- m count))
+    (y (- n count))
+    (small (and (> x 0) (> y 0) (<= x 192) (<= y 192) (<= (* x y) budget)))
+    (links (if small (anchors (segment a (+ lo head) (- hi tail)) (segment b (+ start head) (- end tail)))
+      (array/literal _)))]
+    (do
+      (iter/for-each (iter/range lo hi) (lambda [i]
+        (let j (+ start (- i lo))
+          (match i
+            (_ :when (< i (+ lo head)) (array/set out i j))
+            (_ :when (>= i (- hi tail)) (array/set out i (- end (- hi i))))
+            (_ :when small
+              (let at (array/get links (- i (+ lo head)))
+                (if (>= at 0) (array/set out i (+ (+ start head) at)) ())))
+            (_ :when (and (= m n) (text/= (array/get a i) (array/get b j))) (array/set out i j))
+            (_ ())))))
+      (if small (- budget (* x y)) budget))))
+
+(fn refine [(a (array/T text/T)) (b (array/T text/T)) (links (array/T i32/T))
+  (from i32/T) (start i32/T) (i i32/T) (budget i32/T)] unit/T
+  (let/* [
+    (last (= i (array/length a)))
+    (j (if last (array/length b) (array/get links i)))]
+    (if (< j 0) (refine a b links from start (+ i 1) budget)
+      (let left (if (or (= from i) (= start j)) budget (gap a b links from i start j budget))
+        (if last () (refine a b links (+ i 1) (+ j 1) (+ i 1) left))))))
+
+(fn large [(a (array/T text/T)) (b (array/T text/T))] (array/T i32/T)
+  (let links (patience/anchors a b)
+    (do (refine a b links 0 0 0 147456) links)))
+
+; Keep the conservative, single replacement fallback for three-way merges.
+(fn align [(a (array/T text/T)) (b (array/T text/T)) (review bool/T)] (array/T i32/T)
+  (let/* [
+    (m (array/length a))
+    (n (array/length b))
+    (limit (if (< m n) m n))
+    (start (common a b 0 0 1 limit 0))
+    (suffix (common a b (- m 1) (- n 1) -1 (- limit start) 0))
+    (end (- m suffix))
+    (stop (- n suffix))
+    (middle (match start
+      (_ :when (or (= start end) (= start stop)) (array/literal i32/T))
+      (_ :when (and (<= (- end start) 192) (<= (- stop start) 192))
+        (anchors (segment a start end) (segment b start stop)))
+      (_ :when review (large (segment a start end) (segment b start stop)))
+      (_ (array/literal _))))]
+    (array/init m (lambda [i]
+      (if (< i start) i
+        (if (>= i end) (+ stop (- i end))
+          (match (array/maybe-get middle (- i start))
+            ((Some j) :when (>= j 0) (+ start j))
+            (_ -1))))))))
+
+(fn advance [(lines (array/T text/T)) (at i32/T) (i i32/T) (end i32/T)] i32/T
+  (if (>= i end) at
+    (advance lines (+ at (text/code-unit-length (array/get lines i))) (+ i 1) end)))
+
+(fn collect [(a (array/T text/T)) (b (array/T text/T)) (links (array/T i32/T))
+  (out (vector/T Hunk)) (first i32/T) (second i32/T) (x i32/T) (y i32/T) (i i32/T)] unit/T
+  (let/* [
+    (last (= i (array/length a)))
+    (j (if last (array/length b) (array/get links i)))]
+    (if (< j 0) (collect a b links out first second x y (+ i 1))
+      (let/* [
+        (u (advance a x first i))
+        (v (advance b y second j))]
+        (do
+          (if (and (= i first) (= j second)) ()
+            (vector/push out (new Hunk (new prose/Range x u) (new prose/Range y v) (- i first) (- j second))))
+          (if last ()
+            (let width (text/code-unit-length (array/get a i))
+              (collect a b links out (+ i 1) (+ j 1) (+ u width) (+ v width) (+ i 1)))))))))
+
+; Returns disjoint line changes in source order.
+; Set review to refine large differences around unique lines.
+(export/fn compare [(before text/T) (after text/T) (review bool/T :default false)] (array/T Hunk) :effects []
+  (if (text/= before after) (array/literal _)
+    (let/* [
+      (a (split before))
+      (b (split after))
+      (out ((vector/create Hunk)))]
+      (do (collect a b (align a b review) out 0 0 0 0 0) (array/of-vector out)))))
+
+; Splices use coordinates in the common ancestor. compare leaves at least
+; one unchanged line between adjacent edits on a given side.
+(struct Edit [(start i32/T) (end i32/T) (insert text/T) (neighbor bool/T) (source prose/Range)])
+
+; Describes the half-open UTF-16 ranges of one disputed block in all three texts.
+; An empty side marks a boundary, including the end of the file.
+(export/struct Conflict [(base prose/Range) (left prose/Range) (right prose/Range)])
+(enum Piece (Change Edit) (Overlap Conflict))
+(struct Last [(left i32/T) (right i32/T)])
+
+(fn changes [(base text/T) (source text/T) (adjacent bool/T)] (array/T Edit)
+  (array/map (compare base source) (lambda [part]
+    (let/* [
+      (a (get part before))
+      (b (get part after))]
+      (new Edit (get a start) (get a end) (text/slice-code-units source (get b start) (get b end))
+        (and adjacent (> (get part removed) 0) (= (get part removed) (get part added))) b)))))
+
+(fn precedes [(a Edit) (b Edit)] bool/T
+  (or (< (get a end) (get b start))
+    (and (get a neighbor) (get b neighbor) (= (get a end) (get b start)))))
+
+; Edits on the same side are separated by an unchanged line. Only the
+; last edit on the other side can extend this connected block.
+(fn extend [(left (array/T Edit)) (right (array/T Edit)) (i i32/T) (j i32/T)] Last
+  (match true
+    (_ :when (and (< (+ i 1) (array/length left)) (! (precedes (array/get right j) (array/get left (+ i 1)))))
+      (extend left right (+ i 1) j))
+    (_ :when (and (< (+ j 1) (array/length right)) (! (precedes (array/get left i) (array/get right (+ j 1)))))
+      (extend left right i (+ j 1)))
+    (_ (new Last i j))))
+
+; Include unchanged lines covered by a longer edit from the other side.
+(fn cover [(span prose/Range) (first Edit) (last Edit)] prose/Range
+  (new prose/Range
+    (- (get (get first source) start) (- (get first start) (get span start)))
+    (+ (get (get last source) end) (- (get span end) (get last end)))))
+
+(fn disputed [(a Edit) (b Edit) (x Edit) (y Edit)] Piece
+  (let span (new prose/Range
+    (if (< (get a start) (get b start)) (get a start) (get b start))
+    (if (> (get x end) (get y end)) (get x end) (get y end)))
+    (variant _ Overlap (new Conflict span (cover span a x) (cover span b y)))))
+
+(fn weave [(left (array/T Edit)) (right (array/T Edit)) (i i32/T) (j i32/T) (out (vector/T Piece))] unit/T
+  (match true
+    (_ :when (= i (array/length left))
+      (if (= j (array/length right)) ()
+        (do (vector/push out (variant _ Change (array/get right j))) (weave left right i (+ j 1) out))))
+    (_ :when (= j (array/length right))
+      (do (vector/push out (variant _ Change (array/get left i))) (weave left right (+ i 1) j out)))
+    (_
+      (let/* [
+        (a (array/get left i))
+        (b (array/get right j))]
+        (match true
+          (_ :when (and (= (get a start) (get b start)) (= (get a end) (get b end)) (text/= (get a insert) (get b insert)))
+            (do (vector/push out (variant _ Change a)) (weave left right (+ i 1) (+ j 1) out)))
+          (_ :when (precedes a b)
+            (do (vector/push out (variant _ Change a)) (weave left right (+ i 1) j out)))
+          (_ :when (precedes b a)
+            (do (vector/push out (variant _ Change b)) (weave left right i (+ j 1) out)))
+          (_
+            (let last (extend left right i j)
+              (do (vector/push out (disputed a b (array/get left (get last left)) (array/get right (get last right))))
+                (weave left right (+ 1 (get last left)) (+ 1 (get last right)) out)))))))))
+
+(fn interleave [(base text/T) (left text/T) (right text/T) (adjacent bool/T)] (array/T Piece) :effects []
+  (let out ((vector/create Piece))
+    (do (weave (changes base left adjacent) (changes base right adjacent) 0 0 out)
+      (array/of-vector out))))
+
+; Returns disputed blocks in the order required by merge with the same adjacency policy.
+; A chain of overlapping changes requires one decision.
+(export/fn conflicts [(base text/T) (left text/T) (right text/T) (adjacent bool/T :default false)] (array/T Conflict) :effects []
+  (if (or (text/= left right) (text/= base left) (text/= base right)) (array/literal _)
+    (array/filter-map (interleave base left right adjacent) (lambda [piece]
+      (match piece ((Overlap block) (variant _ Some block)) (_ (variant _ None)))))))
+
+; Selects the complete left or right version of a disputed block.
+(export/enum Choice (Left) (Right))
+
+(fn portion [(text text/T) (range prose/Range)] text/T
+  (text/slice-code-units text (get range start) (get range end)))
+
+; Require exactly one decision per disputed block. Neither a missing
+; choice nor an extra one can silently produce a partial result.
+(fn reconstruct [(base text/T) (left text/T) (right text/T) (pieces (array/T Piece))
+  (choices (array/T Choice)) (i i32/T) (j i32/T) (start i32/T) (out text/Builder)] (option/T text/T)
+  (match (array/maybe-get pieces i)
+    ((Some (Change edit))
+      (do (text/append out (text/slice-code-units base start (get edit start)))
+        (text/append out (get edit insert))
+        (reconstruct base left right pieces choices (+ i 1) j (get edit end) out)))
+    ((Some (Overlap block))
+      (match (array/maybe-get choices j)
+        ((Some pick)
+          (do (text/append out (text/slice-code-units base start (get (get block base) start)))
+            (text/append out (match pick
+              ((Left) (portion left (get block left)))
+              ((Right) (portion right (get block right)))))
+            (reconstruct base left right pieces choices (+ i 1) (+ j 1) (get (get block base) end) out)))
+        (_ (variant _ None))))
+    ((None) :when (= j (array/length choices))
+      (do (text/append out (text/slice-code-units base start (text/code-unit-length base)))
+        (variant _ Some (text/of-builder out))))
+    (_ (variant _ None))))
+
+; Combines agreeing edits and edits separated by an unchanged line.
+; Adjacency permits neighboring replacements that preserve line counts.
+; Supply exactly one choice per conflict on these same inputs, in order.
+(export/fn merge [(base text/T) (left text/T) (right text/T) (adjacent bool/T :default false)
+  (choices (array/T Choice) :default (array/literal _))] (option/T text/T) :effects []
+  (if (or (text/= left right) (text/= base right) (text/= base left))
+    (if (= (array/length choices) 0) (variant _ Some (if (text/= base left) right left)) (variant _ None))
+    (reconstruct base left right (interleave base left right adjacent) choices 0 0 0 (text/builder))))
