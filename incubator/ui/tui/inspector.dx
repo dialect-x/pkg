@@ -1,6 +1,7 @@
 ; @module Model, messages and view for a read-only list with one detail pane.
 
 (import cell)
+(import components/listbox)
 (import disclosure)
 (import frame)
 (import input)
@@ -128,6 +129,27 @@
 
 ; Exposes the current selection and scroll offsets without returning item data.
 (export/fn (selection A) [(model (Model A))] disclosure/Model :effects [] (get model selection))
+
+; Describes a half-open interval of wrapped detail rows before transport clipping.
+; A closed detail has no retained rows.
+(export/struct Range [(first i32/T) (end i32/T) (total i32/T)])
+
+; Reports the rows laid out by view, independent of title and footer overrides.
+(export/fn (detail-range A) [(model (Model A))] Range :effects []
+  (let/* [
+    (count (array/length (get model detail)))
+    (capacity (get (get (get model layout) window) detail))
+    (rows (listbox/visible count 1 (get (get model selection) offset) capacity))]
+    (new Range (get rows first) (get rows end) count)))
+
+; Moves the first visible detail row, clamped to the last full page.
+; Leaves a closed list alone and never calls the detail renderer.
+(export/fn (scroll-to A) [(model (Model A)) (row i32/T)] (Model A) :effects []
+  (let state (get model selection)
+    (if (! (get state expanded)) model
+      (let next (disclosure/update (with state {offset row}) (variant _ Refresh)
+        (get (get model source) count) (get (get model layout) window) (array/length (get model detail)))
+        (with model {selection next})))))
 
 (fn (entry A) [(renderer (Renderer A)) (source (Source A)) (model disclosure/Model) (at i32/T) (columns i32/T)] frame/Line
   (let/* [

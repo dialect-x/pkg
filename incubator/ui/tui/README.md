@@ -117,6 +117,41 @@ Use the arrow keys or `j` and `k` to move, Home and End to jump and Space or Ent
 Page keys and the mouse wheel scroll an open detail.
 With the detail closed they move between items.
 
+## Show progress in a long detail
+
+Use `inspector/detail-range` for the wrapped rows in the current layout.
+The interval starts at `first` and excludes `end`.
+A closed detail reports zero for all three fields.
+With an open detail, the viewport can be too short to show a row even when `total` is positive.
+A byte limit on the final rendering can remove more rows.
+Use the visible frame returned by `ansi/render` for hit testing.
+
+Give `inspector/scroll-to` a zero-based wrapped row.
+It clamps the offset to the last full page, so passing `total` shows the end.
+Selection stays on the same item. Both calls reuse the wrapped rows.
+
+```dx
+(import cell)
+(import inspector)
+(import std/text)
+
+(test "jump to the last page and rewrap the open detail"
+  (let/* [
+    (source (new inspector/Source "List" "Empty" 1 "abcdef"))
+    (render (new (inspector/Renderer text/T)
+      (lambda [_ _ columns] (cell/line "A" columns))
+      (lambda [data _ columns] (cell/wrap data columns (lambda [_] (variant _ Plain))))))
+    (list (inspector/create source 2 5))
+    (open (inspector/update render (variant _ Navigate (variant _ Toggle)) list))
+    (first (inspector/detail-range open))
+    (last (inspector/scroll-to open (get first total)))
+    (bottom (inspector/detail-range last))
+    (wide (inspector/detail-range (inspector/update render (variant _ Resize 3 5) last)))]
+    (and (= (get first first) 0) (= (get first end) 2) (= (get first total) 3)
+      (= (get bottom first) 1) (= (get bottom end) 3)
+      (= (get wide first) 0) (= (get wide end) 2) (= (get wide total) 2))))
+```
+
 ## Decode reads
 
 [Input](input.dx) accepts arbitrary chunks of terminal bytes mapped one-to-one onto code units.
