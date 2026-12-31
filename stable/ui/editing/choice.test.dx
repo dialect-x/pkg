@@ -1,0 +1,64 @@
+(import choice :as c)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(fn pick [(id i32/T) (title text/T) (where text/T)] (c/Choice i32/T)
+  (c/choice id title (array/literal _ where)))
+
+(fn items [] (array/T (c/Choice i32/T))
+  (array/literal _ (pick 18 "Twilight" "Sky") (pick 27 "Beam" "Light")
+    (pick 12 "Lighthouse" "Shore") (pick 9 "Light" "Shore")
+    (pick 4 "Starlight" "Sky") (pick 2 "LIGHT" "Train")))
+
+(test "rank exact titles then prefixes then other titles then context"
+  (equal/same (c/find (items) "  LiGhT ") (array/literal _ 9 2 12 18 4 27)))
+
+(test "match several words in any order across fields without crossing a boundary"
+  (let rows (items)
+    (and (equal/same (c/find rows "LIGHT sky light") (array/literal _ 18 4))
+      (equal/same (c/find rows "train lig") (array/literal _ 2))
+      (= (array/length (c/find rows "lightsky")) 0)
+      (= (array/length (c/find rows "moon")) 0))))
+
+(test "repeated queries leave presentation order intact"
+  (let rows (items)
+    (do (c/find rows "light")
+      (and (equal/same (c/find rows " \t ") (array/literal _ 18 27 12 9 4 2))
+        (equal/same (c/find rows "sky") (array/literal _ 18 4))
+        (= (array/length (c/find (array/literal (c/Choice i32/T)) "")) 0)))))
+
+(test "return arbitrary payloads, fold case and snapshot the context on creation"
+  (let/* [
+    (context (array/literal _ "Straße" "港"))
+    (row (c/choice "first" "Lamp 🌟" context))
+    (rows (array/literal _ row (c/choice "last" "STRASSE" (array/literal text/T))))]
+    (do (array/set context 0 "Changed")
+      (and (text/= (text/join (c/find rows "strasse") ",") "last,first")
+        (text/= (text/join (c/find rows "🌟 港 Strasse") ",") "first")
+        (= (array/length (c/find rows "changed")) 0)))))
+
+(struct Item [(key i32/T) (draft text/T)])
+
+(test "return only the supplied records, including distinct payloads with equal names"
+  (let/* [
+    (first (new Item 3 "open glossary"))
+    (other (new Item 1 "open index"))
+    (a (c/choice first "Open" (array/literal _ "Read glossary" "Tools")))
+    (b (c/choice other "Open" (array/literal _ "Read index" "Tools")))
+    (rows (array/literal _ a b))]
+    (and (match (c/find rows "open")
+      ((:array x y) (and (ref/same x first) (ref/same y other)))
+      (_ false))
+      (match (c/find rows "tools GLOSS") ((:array x) (ref/same x first)) (_ false))
+      (= (array/length (c/find rows "arytools")) 0)
+      (= (array/length (c/find (array/literal _ a) "index")) 0))))
+
+(test "large ties preserve input order across all four ranks"
+  (let/* [
+    (names (array/literal _ "Lens" "New lens" "Renew" "New"))
+    (rows (array/init 512 (lambda [i]
+      (c/choice i (array/get names (i32/% i 4)) (array/literal _ "New")))))
+    (order (array/literal _ 3 1 2 0))]
+    (equal/same (c/find rows "new")
+      (array/init 512 (lambda [i] (+ (* (i32/% i 128) 4) (array/get order (i32// i 128))))))))
