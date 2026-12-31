@@ -2,7 +2,9 @@
 
 (import std/array)
 (import std/equal)
+(import std/grapheme)
 (import std/hex)
+(import std/iter)
 (import std/option)
 (import std/text)
 (import std/vector)
@@ -11,8 +13,7 @@
 (export/enum Style (Plain) (Bold) (Dim) (Green) (Cyan) :derive [equal/Eq])
 
 ; Represents a blank, a lead glyph or its continuation.
-; A lead occupies one or two cells.
-; A two-cell lead is followed by a trail.
+; A lead reserves one or more cells. Every additional cell is a trail.
 ; Blank describes unused space beyond the content of a row.
 (export/enum T (Lead text/T i32/T Style) (Trail) (Blank) :derive [equal/Eq])
 
@@ -38,25 +39,76 @@
       917505 (:range 917536 917631)) true)
     (_ false)))
 
-; Keep basic combining marks with their base across wrapping and preview cuts.
-; A mark without a visible base is rendered as an escape.
-(fn mark [(code i32/T)] bool/T (and (>= code 768) (<= code 879)))
+; The terminal can attach these marks to printable text without extra cells.
+; Escape them at a margin, after a control, or after a space.
+(fn mark [(code i32/T)] bool/T
+  (match code
+    ((:or (:range 768 879) (:range 6832 6911) (:range 7616 7679) (:range 8400 8447)
+      (:range 65024 65039) (:range 65056 65071) (:range 917760 917999)) true)
+    (_ false)))
 
-(fn after-marks [(source text/T) (at i32/T)] i32/T
-  (if (and (< at (text/code-unit-length source)) (mark (text/code-unit-at source at)))
-    (after-marks source (+ at 1)) at))
+(fn scalar [(source text/T) (at i32/T)] i32/T
+  (option/value-or (text/scalar-at source at) (text/code-unit-at source at)))
 
-; Reads one display unit at a valid UTF-16 offset.
-; Uses one column for printable Latin through Extended-B and budgets two for other scripts.
-; Start at zero and advance by the returned end offset.
+(fn after [(at i32/T) (code i32/T)] i32/T (if (> code 65535) (+ at 2) (+ at 1)))
+
+(fn modifier [(code i32/T)] bool/T (and (>= code 127995) (<= code 127999)))
+
+; Escape formats in place. Keep the whole cluster atomic, even if a terminal
+; shows both regional indicators or the emoji and its modifier separately.
+(fn measure [(s text/T) (start i32/T) (code i32/T) (at i32/T) (limit i32/T) (width i32/T)
+  (out text/Builder)] Glyph
+  (if (= at limit)
+    (let tail (text/slice-code-units s start at)
+      (new Glyph (if (= (text/builder-length out) 0) tail
+        (do (text/append out tail) (text/of-builder out))) width code at))
+    (let/* [
+      (c (scalar s at))
+      (end (after at c))]
+      (if (or (escaped-scalar c) (and (= at start) (or (mark c) (modifier c))))
+        (let literal (hex-units c)
+          (do
+            (text/append out (text/slice-code-units s start at))
+            (text/append out literal)
+            (measure s end code end limit (+ width (text/code-unit-length literal)) out)))
+        (let n (if (mark c)
+          ; A variation selector or keycap may widen a one-cell base.
+          (if (and (= width 1) (or (= c 65039) (= c 8419))) 2 width)
+          (+ width 2))
+          (measure s start code end limit n out))))))
+
+; Read only enough of the suffix to see the next break. Growing the
+; window geometrically keeps long runs of combining marks linear.
+(fn cluster-end [(s text/T) (at i32/T) (size i32/T)] i32/T
+  (let/* [
+    (left (- (text/code-unit-length s) at))
+    (end (if (>= size left) (text/code-unit-length s)
+      (let stop (+ at size)
+        (match (text/code-unit-at s stop)
+          ((:range 56320 57343) (+ stop 1))
+          (_ stop)))))
+    (cuts (grapheme/boundaries (text/slice-code-units s at end)))
+    (_ (iter/next cuts))
+    (stop (match (iter/next cuts) ((Some n) (+ at n)) (_ (trap))))]
+    (if (or (< stop end) (= end (text/code-unit-length s))) stop
+      (cluster-end s at (if (> size (i32/>>> left 1)) left (* size 2))))))
+
+; Reads one safe display unit starting at a valid UTF-16 offset.
+; Start at zero and advance by the returned end. Space and leading controls
+; stand alone so that following marks cannot decorate their rendered text.
 (export/fn read [(source text/T) (at i32/T)] Glyph
   (let/* [
-    (code (option/value-or (text/scalar-at source at) (text/code-unit-at source at)))
-    (end (+ at (if (> code 65535) 2 1)))]
-    (if (or (escaped-scalar code) (mark code))
+    (code (scalar source at))
+    (end (after at code))]
+    (if (or (escaped-scalar code) (mark code) (modifier code))
       (let value (hex-units code) (new Glyph value (text/code-unit-length value) code end))
-      (let stop (if (= code 32) end (after-marks source end))
-        (new Glyph (text/slice-code-units source at stop) (if (<= code 591) 1 2) code stop)))))
+      (let/* [
+        (width (if (<= code 591) 1 2))
+        (stop (if (or (= code 32) (= end (text/code-unit-length source))
+          (and (<= code 591) (< (text/code-unit-at source end) 128)))
+          end (cluster-end source at 8)))]
+        (if (= stop end) (new Glyph (text/slice-code-units source at end) width code end)
+          (measure source at code end stop width (text/builder)))))))
 
 ; Returns the occupied width in terminal cells.
 (export/fn width [(row Row)] i32/T (array/length (get row cells)))
@@ -65,10 +117,13 @@
 (export/fn at [(row Row) (column i32/T)] T
   (option/value-or (array/maybe-get (get row cells) column) (variant _ Blank)))
 
+(fn cut [(row Row) (end i32/T)] i32/T
+  (if (<= end 0) 0 (match (at row end) ((Trail) (cut row (- end 1))) (_ end))))
+
 ; Returns the largest prefix that fits without leaving a partial wide glyph.
 (export/fn clip [(row Row) (columns i32/T)] Row
   (if (>= columns (width row)) row
-    (let end (if (<= columns 0) 0 (match (at row columns) ((Trail) (- columns 1)) (_ columns)))
+    (let end (cut row columns)
       (new Row (array/init end (lambda [i] (array/get (get row cells) i)))))))
 
 ; Appends a second row to a prefix on the same line.
@@ -77,19 +132,14 @@
     ((Some items) (new Row items))
     (_ (trap))))
 
-; A literal escape has a separate cell for each ASCII character.
-(fn escape [(out (vector/T T)) (s text/T) (index i32/T) (style Style)] unit/T
-  (if (= index (text/code-unit-length s)) ()
-    (do
-      (vector/push out (variant _ Lead (text/slice-code-units s index (+ index 1)) 1 style))
-      (escape out s (+ index 1) style))))
+(fn trails [(out (vector/T T)) (n i32/T)] unit/T
+  (if (= n 0) () (do (vector/push out (variant _ Trail)) (trails out (- n 1)))))
 
 (fn put [(out (vector/T T)) (g Glyph) (style Style)] unit/T
   (let n (get g columns)
-    (if (> n 2) (escape out (get g value) 0 style)
-      (do
-        (vector/push out (variant _ Lead (get g value) n style))
-        (if (= n 2) (vector/push out (variant _ Trail)) ())))))
+    (do
+      (vector/push out (variant _ Lead (get g value) n style))
+      (trails out (- n 1)))))
 
 (fn append [(out (vector/T T)) (source text/T) (offset i32/T) (left i32/T) (paint Style)] unit/T
   (if (or (<= left 0) (= offset (text/code-unit-length source))) ()
