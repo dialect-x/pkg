@@ -1,0 +1,2 @@
+; Replicates a log through a transport-independent Raft state machine.
+(library "raft" (expose log membership message node storage))

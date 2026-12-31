@@ -1,0 +1,683 @@
+; @module
+; Runs one Raft node as a persistent value without I/O, clocks or threads.
+; Pass every event to the latest state, then call `take` and carry out its output.
+; Elections use a preliminary vote and leaders step down without a reachable majority.
+
+(import log)
+(import membership)
+(import message)
+(import storage)
+(import std/array)
+(import std/iter)
+(import std/list)
+(import std/option)
+(import std/order)
+(import std/pair)
+(import std/random)
+(import std/rb-tree :as tree)
+(import std/result)
+
+; Configures one node.
+; Give each node a different seed so their election timeouts differ.
+; An election starts after `election-ticks` to twice that many ticks without a leader.
+; `batch` limits the entries in a message and `window` the unacknowledged entries per follower.
+; `backlog` limits the uncommitted entries before `propose` reports `Full`.
+; `install-ticks` is the wait before an unacknowledged snapshot is sent again.
+(export/struct Settings [(id i32/T) (seed i32/T)
+  (election-ticks i32/T :default 10) (heartbeat-ticks i32/T :default 1)
+  (batch i32/T :default 64) (window i32/T :default 1024)
+  (backlog i32/T :default 65536) (install-ticks i32/T :default 100)])
+
+; Names the part a node plays in the current term.
+(export/enum Role (Follower) (PreCandidate) (Candidate) (Leader))
+
+; Explains why a request changed nothing.
+; `NotLeader` names the leader to ask instead if the node knows one.
+; `Busy` reports an unfinished membership change or a term without a committed entry.
+(export/enum Error (NotLeader (option/T i32/T)) (Transferring) (Full) (Busy)
+  (InvalidMembership) (InvalidTarget) (InvalidIndex))
+
+; Explains why a node could not start.
+(export/enum StartError (InvalidSettings) (InvalidStorage))
+
+; Confirms that a read on this leader saw every write completed before it began.
+; Answer it from application state that includes `index`.
+(export/struct Read [(id i64/T) (index i64/T)])
+
+; Lists the work for the host in the order it must happen.
+; Finish `save` durably before sending any message or applying any entry.
+; Replace the application state with `restore`, then apply `committed` in order.
+; Answer `reads` last and fail the requests in `cancelled`.
+(export/struct (Output Item Image) [
+  (save (option/T (storage/Save Item Image)))
+  (messages (array/T (message/T Item Image)))
+  (restore (option/T (log/Snapshot Image)))
+  (committed (array/T (log/Entry Item)))
+  (reads (array/T Read))
+  (cancelled (array/T i64/T))])
+
+; Probe sends one append and Paused waits for its answer.
+; Stream sends ahead of acknowledgements.
+; Installing counts the ticks before the snapshot is sent again.
+(enum Flow (Probe) (Paused) (Stream) (Installing i32/T))
+
+(struct Peer [(match i64/T) (next i64/T) (flow Flow) (active bool/T)
+  (told i64/T) (round i64/T) (nudge bool/T)])
+
+(struct Pending [(read Read) (round i64/T)])
+
+; Holds one node between events.
+; Keep only the latest value because replaying an older one can vote twice.
+(export/struct/opaque (T Item Image) [
+  (settings Settings) (random random/T)
+  (hard storage/HardState) (saved storage/HardState)
+  (log (log/T Item Image)) (dirty (option/T i64/T)) (fresh bool/T) (restore bool/T)
+  (delivered i64/T) (role Role) (leader (option/T i32/T))
+  (elapsed i32/T) (timeout i32/T) (beat i32/T)
+  (votes (tree/T i32/T bool/T)) (peers (tree/T i32/T Peer))
+  (start i64/T) (round i64/T) (transferee (option/T i32/T))
+  (next-read i64/T) (reads (list/T Pending)) (cancelled (list/T i64/T))
+  (outbox (list/T (message/T Item Image)))])
+
+(fn int [(n i32/T)] i64/T (i64/from-i32 n))
+
+(fn after [(index i64/T)] i64/T (i64/+ index (int 1)))
+
+(fn before [(index i64/T)] i64/T (i64/- index (int 1)))
+
+; Returns the ID of this node.
+(export/fn (id Item Image) [(state (T Item Image))] i32/T
+  (get (get state settings) id))
+
+; Returns the current term.
+(export/fn (term Item Image) [(state (T Item Image))] i64/T
+  (get (get state hard) term))
+
+; Returns the part this node plays in the current term.
+(export/fn (role Item Image) [(state (T Item Image))] Role
+  (get state role))
+
+; Returns the leader of the current term if this node has heard from it.
+(export/fn (leader Item Image) [(state (T Item Image))] (option/T i32/T)
+  (get state leader))
+
+; Returns the greatest index this node knows to be committed.
+(export/fn (commit-index Item Image) [(state (T Item Image))] i64/T
+  (get (get state hard) commit))
+
+; Returns the index of the final log entry, whether or not it is committed.
+(export/fn (last-index Item Image) [(state (T Item Image))] i64/T
+  (log/last-index (get state log)))
+
+; Returns the membership in force, whether or not it is committed.
+(export/fn (members Item Image) [(state (T Item Image))] membership/T
+  (get (log/latest-membership (get state log)) second))
+
+; Reports how much of the log a follower or learner has acknowledged to this leader.
+; Compare it with `last-index` before promoting a learner.
+; @returns None on other nodes and for an unknown ID.
+(export/fn (acknowledged Item Image) [(state (T Item Image)) (peer i32/T)] (option/T i64/T)
+  (option/map (tree/get (get state peers) peer) (lambda [entry] (get entry match))))
+
+(fn (is-leader Item Image) [(state (T Item Image))] bool/T
+  (match (get state role) ((Leader) true) (_ false)))
+
+(fn (commit-to Item Image) [(state (T Item Image)) (index i64/T)] (T Item Image)
+  (if (i64/<= index (commit-index state)) state
+    (with state {hard (with (get state hard) {commit index})})))
+
+(fn (dirty-from Item Image) [(state (T Item Image)) (index i64/T)] (T Item Image)
+  (with state {dirty (variant _ Some
+    (match (get state dirty) ((Some old) (order/min old index)) ((None) index)))}))
+
+(fn (send-at Item Image) [(state (T Item Image)) (term i64/T) (to i32/T) (body (message/Body Item Image))] (T Item Image)
+  (with state {outbox (list/prepend (new message/T (id state) to term body) (get state outbox))}))
+
+(fn (send Item Image) [(state (T Item Image)) (to i32/T) (body (message/Body Item Image))] (T Item Image)
+  (send-at state (term state) to body))
+
+; Each wait lasts at least one election timeout and less than two.
+(fn (rest Item Image) [(state (T Item Image))] (T Item Image)
+  (let base (get (get state settings) election-ticks)
+    (match (random/below (get state random) base)
+      ((Some [extra random]) (with state {elapsed 0 timeout (+ base extra) :random}))
+      ((None) (trap)))))
+
+(fn (cancel-reads Item Image) [(state (T Item Image))] (T Item Image)
+  (with state {
+    reads (list/empty)
+    cancelled (list/fold (get state reads) (get state cancelled) (lambda [ids pending]
+      (list/prepend (get (get pending read) id) ids)))}))
+
+(fn (follow Item Image) [(state (T Item Image)) (new-term i64/T) (leader (option/T i32/T))] (T Item Image)
+  (let hard (get state hard)
+    (rest (cancel-reads (with state {
+      hard (if (i64/= new-term (get hard term)) hard (with hard {term new-term vote (variant _ None)}))
+      role (variant _ Follower) :leader
+      votes (tree/empty) peers (tree/empty) transferee (variant _ None)})))))
+
+; A node outside an uncommitted membership may still be needed to commit that membership.
+(fn (promotable Item Image) [(state (T Item Image))] bool/T
+  (let/* [
+    (log (get state log))
+    ([index members] (log/latest-membership log))
+    (self (id state))]
+    (or (membership/is-voter members self)
+      (and (i64/> index (commit-index state))
+        (membership/is-voter (get (log/membership-at log (before index)) second) self)))))
+
+; Counts how far a majority has come, taking the value of this node from `own`.
+(fn (majority Item Image) [(state (T Item Image)) (own i64/T) (value (-> Peer i64/T))] i64/T
+  (let/* [
+    (self (id state))
+    (peers (get state peers))]
+    (membership/quorum (members state) (lambda [voter]
+      (if (= voter self) own
+        (match (tree/get peers voter) ((Some peer) (value peer)) ((None) (int 0))))))))
+
+(fn (put-peer Item Image) [(state (T Item Image)) (key i32/T) (peer Peer)] (T Item Image)
+  (with state {peers (tree/put (get state peers) key peer)}))
+
+; Tracks each other replica of the latest membership and forgets the rest.
+(fn (sync-peers Item Image) [(state (T Item Image))] (T Item Image)
+  (let/* [
+    (self (id state))
+    (old (get state peers))
+    (next (after (last-index state)))
+    (members (members state))
+    (peers (array/fold (membership/replicas members) ((tree/empty i32/T Peer)) (lambda [peers key]
+      (if (= key self) peers
+        (tree/put peers key (option/value-or (tree/get old key)
+          (new Peer (int 0) next (variant _ Probe) false (int 0) (int 0) false)))))))]
+    (with state {:peers transferee (match (get state transferee)
+      ((Some target) :when (membership/is-voter members target) (get state transferee))
+      (_ (variant _ None)))})))
+
+(fn (append-own Item Image) [(state (T Item Image)) (payload (log/Payload Item))] (T Item Image)
+  (let/* [
+    (index (after (last-index state)))
+    (next (dirty-from (with state {
+      log (log/append (get state log) (new log/Entry index (term state) payload))}) index))]
+    (advance (match payload ((Configure _) (sync-peers next)) (_ next)))))
+
+; Only an entry of the current term proves that the preceding entries are committed too.
+; Committing a joint membership starts the step that removes the outgoing voters.
+(fn (advance Item Image) [(state (T Item Image))] (T Item Image)
+  (let index (majority state (last-index state) (lambda [peer] (get peer match)))
+    (if (i64/<= index (commit-index state)) state
+      (match (log/maybe-term (get state log) index)
+        ((Some found) :when (i64/= found (term state))
+          (let/* [
+            (next (commit-to state index))
+            ([at members] (log/latest-membership (get next log)))]
+            (if (and (membership/is-joint members) (i64/<= at index))
+              (append-own next (variant _ Configure (membership/finish members)))
+              next)))
+        (_ state)))))
+
+(fn (lead Item Image) [(state (T Item Image))] (T Item Image)
+  (append-own
+    (sync-peers (rest (with state {
+      role (variant _ Leader) leader (variant _ Some (id state))
+      votes (tree/empty) peers (tree/empty) beat 0 round (int 0) start (after (last-index state))})))
+    (variant _ Blank)))
+
+; Asks every other voter for the same kind of vote.
+(fn (canvass Item Image) [(state (T Item Image)) (term i64/T) (body (message/Body Item Image))] (T Item Image)
+  (array/fold (membership/electorate (members state)) state (lambda [state voter]
+    (if (= voter (id state)) state (send-at state term voter body)))))
+
+(fn (campaign Item Image) [(state (T Item Image)) (transfer bool/T)] (T Item Image)
+  (let/* [
+    (self (id state))
+    (hard (with (get state hard) {term (after (term state)) vote (variant _ Some self)}))
+    (next (rest (with state {:hard role (variant _ Candidate) leader (variant _ None) votes (tree/empty)})))]
+    (count-vote (canvass next (get hard term)
+      (variant _ RequestVote (log/last-position (get state log)) transfer)) self true)))
+
+(fn (pre-campaign Item Image) [(state (T Item Image))] (T Item Image)
+  (let next (rest (with state {role (variant _ PreCandidate) leader (variant _ None) votes (tree/empty)}))
+    (count-vote (canvass next (after (term state))
+      (variant _ RequestPreVote (log/last-position (get state log)))) (id state) true)))
+
+(fn (count-vote Item Image) [(state (T Item Image)) (voter i32/T) (granted bool/T)] (T Item Image)
+  (let/* [
+    (votes (tree/put (get state votes) voter granted))
+    (next (with state {:votes}))
+    (tally (lambda [(yes i32/T) (no i32/T) (unknown i32/T)] (membership/quorum (members state) (lambda [voter]
+      (int (match (tree/get votes voter) ((Some true) yes) ((Some false) no) ((None) unknown)))))))]
+    (if (i64/= (tally 1 0 0) (int 1))
+      (match (get state role)
+        ((PreCandidate) (campaign next false))
+        ((Candidate) (lead next))
+        (_ next))
+      (if (i64/= (tally 1 0 1) (int 0)) (follow next (term next) (variant _ None))
+        next))))
+
+; A node that recently heard from a leader ignores elections.
+; This keeps a removed or partitioned node from disturbing a working cluster.
+(fn (is-leased Item Image) [(state (T Item Image))] bool/T
+  (and (option/is-some (get state leader))
+    (< (get state elapsed) (get (get state settings) election-ticks))))
+
+(fn (is-current Item Image) [(state (T Item Image)) (other log/Position)] bool/T
+  (let own (log/last-position (get state log))
+    (or (i64/> (get other term) (get own term))
+      (and (i64/= (get other term) (get own term)) (i64/>= (get other index) (get own index))))))
+
+(fn (can-vote Item Image) [(state (T Item Image)) (candidate i32/T)] bool/T
+  (match (get (get state hard) vote)
+    ((Some voted) (= voted candidate))
+    ((None) (option/is-none (get state leader)))))
+
+(fn (heard Item Image) [(state (T Item Image)) (from i32/T)] (T Item Image)
+  (match (get state role)
+    ((Follower) (with state {leader (variant _ Some from) elapsed 0}))
+    (_ (follow state (term state) (variant _ Some from)))))
+
+(fn (are-consecutive Item) [(previous log/Position) (entries (array/T (log/Entry Item))) (limit i64/T)] bool/T
+  (iter/all (iter/range 0 (array/length entries)) (lambda [i]
+    (let/* [
+      (entry (array/get entries i))
+      (floor (if (= i 0) (get previous term) (get (array/get entries (- i 1)) term)))]
+      (and (i64/= (get entry index) (i64/+ (get previous index) (int (+ i 1))))
+        (i64/>= (get entry term) floor)
+        (i64/<= (get entry term) limit))))))
+
+; Entries that already match stay in place because a delayed message can carry a shorter suffix.
+(fn (merge Item Image) [(state (T Item Image)) (entry (log/Entry Item))] (T Item Image)
+  (let/* [
+    (index (get entry index))
+    (log (get state log))]
+    (match (log/maybe-term log index)
+      ((Some found) :when (i64/= found (get entry term)) state)
+      (_ (dirty-from (with state {log (log/append (log/truncate log index) entry)}) index)))))
+
+(fn (accept-append Item Image) [(state (T Item Image)) (from i32/T) (previous log/Position)
+  (entries (array/T (log/Entry Item))) (commit i64/T)] (T Item Image)
+  (let index (get previous index)
+    (if (i64/< index (commit-index state)) (send state from (variant _ Accepted (commit-index state)))
+      (match (log/maybe-term (get state log) index)
+        ((Some found) :when (i64/= found (get previous term))
+          (let/* [
+            (last (i64/+ index (int (array/length entries))))
+            (next (array/fold entries state merge))]
+            (send (commit-to next (order/min commit last)) from (variant _ Accepted last))))
+        (_
+          (send state from (variant _ Rejected index
+            (log/hint (get state log) (order/min index (last-index state)) (get previous term)))))))))
+
+(fn (accept-snapshot Item Image) [(state (T Item Image)) (from i32/T) (snapshot (log/Snapshot Image))] (T Item Image)
+  (let/* [
+    (index (get snapshot index))
+    (next (if (i64/<= index (commit-index state)) state
+      (match (log/maybe-term (get state log) index)
+        ((Some found) :when (i64/= found (get snapshot term)) (commit-to state index))
+        (_ (commit-to (with state {
+          log (log/create snapshot) dirty (variant _ Some (after index))
+          fresh true restore true delivered index}) index)))))]
+    (send next from (variant _ Accepted (commit-index next)))))
+
+(fn (with-peer Item Image) [(state (T Item Image)) (from i32/T) (update (-> Peer (T Item Image)))] (T Item Image)
+  (if (! (is-leader state)) state
+    (match (tree/get (get state peers) from)
+      ((Some peer) (update (with peer {active true})))
+      ((None) state))))
+
+(fn (hand-over Item Image) [(state (T Item Image))] (T Item Image)
+  (match (get state transferee)
+    ((Some target)
+      (match (tree/get (get state peers) target)
+        ((Some peer) :when (i64/= (get peer match) (last-index state)) (send state target (variant _ TimeoutNow)))
+        (_ state)))
+    ((None) state)))
+
+(fn (on-accepted Item Image) [(state (T Item Image)) (from i32/T) (peer Peer) (index i64/T)] (T Item Image)
+  (let old (get peer match)
+    (if (or (i64/< index old) (i64/> index (last-index state))) (put-peer state from peer)
+      (let/* [
+        (moved (with peer {match index next (order/max (get peer next) (after index))}))
+        (stream (with moved {flow (variant Flow Stream) next (after index)}))
+        (retained (i64/>= index (get (log/snapshot (get state log)) index)))
+        (next (put-peer state from (match (get peer flow)
+          ((Stream) moved)
+          ((Installing _)
+            (if (i64/= index old) moved
+              (if retained stream (with stream {flow (variant Flow Probe)}))))
+          (_ stream))))]
+        (if (i64/= index old) next
+          (let done (advance next)
+            (match (get done transferee)
+              ((Some target) :when (= target from) (hand-over done))
+              (_ done))))))))
+
+; A rejection of anything but the outstanding probe is stale.
+(fn (on-rejected Item Image) [(state (T Item Image)) (from i32/T) (peer Peer)
+  (index i64/T) (hint log/Position)] (T Item Image)
+  (put-peer state from
+    (match (get peer flow)
+      ((Stream)
+        (if (i64/<= index (get peer match)) peer
+          (with peer {flow (variant _ Probe) next (after (get peer match))})))
+      ((Installing _) peer)
+      (_
+        (if (! (i64/= index (before (get peer next)))) peer
+          (let/* [
+            (suggested (order/min (get hint index) (before index)))
+            (shared (get (log/hint (get state log) suggested (get hint term)) index))]
+            (with peer {flow (variant _ Probe) next (after (order/max shared (get peer match)))})))))))
+
+(fn (on-heartbeat-reply Item Image) [(state (T Item Image)) (from i32/T) (peer Peer) (round i64/T)] (T Item Image)
+  (let acked (with peer {round (order/max round (get peer round))})
+    (put-peer state from
+      (match (get peer flow)
+        ((Paused) (with acked {flow (variant _ Probe)}))
+        ((Stream) (with acked {nudge (i64/< (get peer match) (before (get peer next)))}))
+        (_ acked)))))
+
+(fn (dispatch Item Image) [(state (T Item Image)) (message (message/T Item Image))] (T Item Image)
+  (let/* [
+    (from (get message from))
+    (asked (get message term))
+    (own (term state))]
+    (match (get message body)
+      ((RequestPreVote last)
+        (if (and (or (i64/> asked own) (can-vote state from)) (is-current state last))
+          (send-at state asked from (variant _ PreVoteReply true))
+          (send state from (variant _ PreVoteReply false))))
+      ((RequestVote last _)
+        (if (and (can-vote state from) (is-current state last))
+          (send (with state {elapsed 0 hard (with (get state hard) {vote (variant _ Some from)})})
+            from (variant _ VoteReply true))
+          (send state from (variant _ VoteReply false))))
+      ((PreVoteReply granted)
+        (match (get state role)
+          ((PreCandidate) :when (i64/= asked (if granted (after own) own)) (count-vote state from granted))
+          (_ state)))
+      ((VoteReply granted)
+        (match (get state role) ((Candidate) (count-vote state from granted)) (_ state)))
+      ((Append previous entries commit)
+        (if (or (is-leader state) (! (are-consecutive previous entries asked))) state
+          (accept-append (heard state from) from previous entries commit)))
+      ((Heartbeat commit round)
+        (if (is-leader state) state
+          (let next (heard state from)
+            (send (commit-to next (order/min commit (last-index next))) from (variant _ HeartbeatReply round)))))
+      ((Install snapshot)
+        (if (is-leader state) state (accept-snapshot (heard state from) from snapshot)))
+      ((Accepted index) (with-peer state from (lambda [peer] (on-accepted state from peer index))))
+      ((Rejected index hint) (with-peer state from (lambda [peer] (on-rejected state from peer index hint))))
+      ((HeartbeatReply round) (with-peer state from (lambda [peer] (on-heartbeat-reply state from peer round))))
+      ((TimeoutNow)
+        (match (get state role)
+          ((Follower) :when (promotable state) (campaign state true))
+          (_ state)))
+      ((Outdated) state))))
+
+(fn (step-newer Item Image) [(state (T Item Image)) (message (message/T Item Image))] (T Item Image)
+  (let/* [
+    (asked (get message term))
+    (unknown (lambda [] (dispatch (follow state asked (variant _ None)) message)))
+    (led (lambda [] (dispatch (follow state asked (variant _ Some (get message from))) message)))]
+    (match (get message body)
+      ((RequestPreVote _) (if (is-leased state) state (dispatch state message)))
+      ((RequestVote _ transfer) (if (and (! transfer) (is-leased state)) state (unknown)))
+      ((PreVoteReply true) (dispatch state message))
+      ((Append _ _ _) (led))
+      ((Heartbeat _ _) (led))
+      ((Install _) (led))
+      (_ (unknown)))))
+
+; An answer in the current term frees a sender whose own term fell behind.
+(fn (answer-older Item Image) [(state (T Item Image)) (message (message/T Item Image))] (T Item Image)
+  (let from (get message from)
+    (match (get message body)
+      ((RequestPreVote _) (send state from (variant _ PreVoteReply false)))
+      ((RequestVote _ _) (send state from (variant _ VoteReply false)))
+      ((Append _ _ _) (send state from (variant _ Outdated)))
+      ((Heartbeat _ _) (send state from (variant _ Outdated)))
+      ((Install _) (send state from (variant _ Outdated)))
+      (_ state))))
+
+; Processes one received message.
+; Ignores messages for another node and replies that no longer matter.
+(export/fn (step Item Image) [(state (T Item Image)) (message (message/T Item Image))] (T Item Image)
+  (let own (term state)
+    (if (or (!= (get message to) (id state)) (= (get message from) (id state))) state
+      (if (i64/< (get message term) own) (answer-older state message)
+        (if (i64/> (get message term) own) (step-newer state message)
+          (dispatch state message))))))
+
+(fn (heartbeat Item Image) [(state (T Item Image))] (T Item Image)
+  (array/fold (tree/entries (get state peers)) (with state {beat 0}) (lambda [state [key peer]]
+    (send state key (variant _ Heartbeat (order/min (get peer match) (commit-index state)) (get state round))))))
+
+(fn (age-installs Item Image) [(state (T Item Image))] (T Item Image)
+  (array/fold (tree/entries (get state peers)) state (lambda [state [key peer]]
+    (match (get peer flow)
+      ((Installing left)
+        (put-peer state key (with peer {flow
+          (if (<= left 1) (variant Flow Probe) (variant Flow Installing (- left 1)))})))
+      (_ state)))))
+
+; Starts a new observation period and gives up a transfer that took a whole period.
+(fn (check-majority Item Image) [(state (T Item Image))] (T Item Image)
+  (if (i64/= (majority state (int 1) (lambda [peer] (int (if (get peer active) 1 0)))) (int 0))
+    (follow state (term state) (variant _ None))
+    (array/fold (tree/entries (get state peers)) (with state {elapsed 0 transferee (variant _ None)})
+      (lambda [state [key peer]] (put-peer state key (with peer {active false}))))))
+
+; Advances the logical clock by one tick.
+; Call it at a steady interval, such as every 100 ms.
+(export/fn (tick Item Image) [(state (T Item Image))] (T Item Image)
+  (let/* [
+    (settings (get state settings))
+    (elapsed (+ (get state elapsed) 1))]
+    (if (is-leader state)
+      (let/* [
+        (aged (age-installs (with state {:elapsed beat (+ (get state beat) 1)})))
+        (next (if (>= elapsed (get settings election-ticks)) (check-majority aged) aged))]
+        (if (and (is-leader next) (>= (get next beat) (get settings heartbeat-ticks))) (heartbeat next) next))
+      (if (< elapsed (get state timeout)) (with state {:elapsed})
+        ; Holding the clock at the timeout keeps an idle learner from overflowing it.
+        (if (promotable state) (pre-campaign state) (with state {elapsed (get state timeout)}))))))
+
+(fn (check-leader Item Image) [(state (T Item Image))] (result/T unit/T Error)
+  (if (! (is-leader state)) (variant _ Err (variant _ NotLeader (get state leader)))
+    (if (option/is-some (get state transferee)) (variant _ Err (variant _ Transferring))
+      (variant _ Ok ()))))
+
+; Appends a command to the log of the leader.
+; @returns the position of the command and the next state.
+; The command took effect once `committed` delivers an entry with this index and term.
+; An entry with this index and another term means that the command was lost.
+(export/fn (propose Item Image) [(state (T Item Image)) (item Item)] (result/T (pair/T log/Position (T Item Image)) Error)
+  (let _ (try/result (check-leader state))
+    (if (i64/>= (i64/- (last-index state) (commit-index state)) (int (get (get state settings) backlog)))
+      (variant _ Err (variant _ Full))
+      (variant _ Ok (pair/make (new log/Position (after (last-index state)) (term state))
+        (append-own state (variant _ Command item)))))))
+
+; Starts replacing the voters and learners.
+; Replacing voters passes through a joint membership and finishes without another call.
+; A leader outside the new voters steps down after the change is committed.
+; Add a node as a learner first so that it can catch up before its vote counts.
+; @returns the position of the first configuration entry and the next state.
+(export/fn (reconfigure Item Image) [(state (T Item Image)) (voters (array/T i32/T))
+  (learners (array/T i32/T) :default (array/literal _))] (result/T (pair/T log/Position (T Item Image)) Error)
+  (let/* [
+    (_ (try/result (check-leader state)))
+    ([at current] (log/latest-membership (get state log)))]
+    (if (or (membership/is-joint current)
+      (or (i64/> at (commit-index state)) (i64/< (commit-index state) (get state start))))
+      (variant _ Err (variant _ Busy))
+      (match (membership/change current voters learners)
+        ((None) (variant _ Err (variant _ InvalidMembership)))
+        ((Some target)
+          (variant _ Ok (pair/make (new log/Position (after (last-index state)) (term state))
+            (append-own state (variant _ Configure target)))))))))
+
+; Requests a linearizable read without writing to the log.
+; @returns an ID that a later output confirms in `reads` or lists in `cancelled`.
+(export/fn (read Item Image) [(state (T Item Image))] (result/T (pair/T i64/T (T Item Image)) Error)
+  (if (! (is-leader state)) (variant _ Err (variant _ NotLeader (get state leader)))
+    (let/* [
+      (key (get state next-read))
+      ; The blank entry of this term marks the point where the commit index is known to be current.
+      (read (new Read key (order/max (commit-index state) (get state start))))]
+      (variant _ Ok (pair/make key (with state {
+        next-read (after key)
+        reads (list/prepend (new Pending read (after (get state round))) (get state reads))}))))))
+
+; Hands leadership to another voter once its log is complete.
+; Proposals fail with `Transferring` until then or until an election timeout passes.
+(export/fn (transfer Item Image) [(state (T Item Image)) (target i32/T)] (result/T (T Item Image) Error)
+  (let _ (try/result (check-leader state))
+    (if (or (= target (id state)) (! (membership/is-voter (members state) target)))
+      (variant _ Err (variant _ InvalidTarget))
+      (variant _ Ok (hand-over (with state {elapsed 0 transferee (variant _ Some target)}))))))
+
+; Reports that a message to a node was probably lost.
+; The leader stops sending ahead until the node answers a heartbeat.
+(export/fn (report-unreachable Item Image) [(state (T Item Image)) (peer i32/T)] (T Item Image)
+  (match (tree/get (get state peers) peer)
+    ((Some entry) (put-peer state peer (with entry {
+      flow (variant _ Paused) next (after (get entry match)) nudge false})))
+    ((None) state)))
+
+; Replaces the log through an applied index with an image of the application state at that index.
+; A follower that needs a dropped entry receives the image instead.
+; Pass the image of an earlier index to keep recent entries for slow followers.
+; @returns InvalidIndex for an index already compacted or not yet delivered in `committed`.
+(export/fn (compact Item Image) [(state (T Item Image)) (index i64/T) (image Image)] (result/T (T Item Image) Error)
+  (if (i64/> index (get state delivered)) (variant _ Err (variant _ InvalidIndex))
+    (match (log/compact (get state log) index image)
+      ((None) (variant _ Err (variant _ InvalidIndex)))
+      ((Some log) (variant _ Ok (with state {:log fresh true}))))))
+
+; Sends what the flow state of one peer allows and repeats while its window has room.
+(fn (replicate Item Image) [(state (T Item Image)) (key i32/T) (peer Peer)] (T Item Image)
+  (let/* [
+    (settings (get state settings))
+    (log (get state log))
+    (next (get peer next))
+    (previous (before next))
+    (commit (commit-index state))
+    (unsent (i64/- (last-index state) previous))
+    (batch (int (order/min (get settings batch) (get settings window))))
+    (append (lambda [(count i64/T)]
+      (send state key (variant _ Append
+        (new log/Position previous (option/value-or (log/maybe-term log previous) (int 0)))
+        (log/entries-range log next (i64/+ next count)) commit))))
+    (install (lambda []
+      (if (! (get peer active)) state
+        (put-peer (send state key (variant _ Install (log/snapshot log))) key
+          (with peer {flow (variant _ Installing (get settings install-ticks)) nudge false})))))
+    (retained (i64/>= previous (get (log/snapshot log) index)))]
+    (match (get peer flow)
+      ((Paused) state)
+      ((Installing _) state)
+      ((Probe)
+        (if (! retained) (install)
+          (put-peer (append (order/min unsent batch)) key (with peer {flow (variant _ Paused) told commit nudge false}))))
+      ((Stream)
+        (if (! retained) (install)
+          (let/* [
+            (room (i64/- (int (get settings window)) (i64/- previous (get peer match))))
+            (count (order/max (int 0) (order/min unsent (order/min room batch))))
+            (sent (with peer {next (i64/+ next count) told commit nudge false}))]
+            (if (i64/> count (int 0)) (replicate (append count) key sent)
+              (if (or (get peer nudge) (i64/< (get peer told) commit)) (put-peer (append (int 0)) key sent)
+                (put-peer state key peer)))))))))
+
+; Reads waiting for a new round share a single exchange of heartbeats.
+(fn (open-round Item Image) [(state (T Item Image))] (T Item Image)
+  (match (list/head (get state reads))
+    ((Some pending) :when (i64/> (get pending round) (get state round))
+      (heartbeat (with state {round (get pending round)})))
+    (_ state)))
+
+(fn (flush Item Image) [(state (T Item Image))] (T Item Image)
+  (if (! (is-leader state)) state
+    (let opened (open-round state)
+      (array/fold (tree/entries (get opened peers)) opened (lambda [state [key peer]] (replicate state key peer))))))
+
+(fn (retire Item Image) [(state (T Item Image))] (T Item Image)
+  (let [at members] (log/latest-membership (get state log))
+    (if (and (is-leader state) (and (i64/<= at (commit-index state)) (! (membership/is-voter members (id state)))))
+      (follow state (term state) (variant _ None))
+      state)))
+
+(fn is-same [(a storage/HardState) (b storage/HardState)] bool/T
+  (and (i64/= (get a term) (get b term)) (i64/= (get a commit) (get b commit))
+    (match (pair/make (get a vote) (get b vote))
+      ([(None) (None)] true)
+      ([(Some x) (Some y)] (= x y))
+      (_ false))))
+
+(fn (unsaved Item Image) [(state (T Item Image))] (option/T (storage/Save Item Image))
+  (let/* [
+    (hard (get state hard))
+    (log (get state log))
+    (changed (! (is-same hard (get state saved))))]
+    (if (! (or changed (or (get state fresh) (option/is-some (get state dirty))))) (variant _ None)
+      (variant _ Some (new storage/Save
+        (if changed (variant _ Some hard) (variant _ None))
+        (if (get state fresh) (variant _ Some (log/snapshot log)) (variant _ None))
+        (option/map (get state dirty) (lambda [start]
+          (new storage/Suffix start (log/entries-range log start (after (log/last-index log)))))))))))
+
+; Collects the work since the previous call and prepares messages for the followers.
+; Carry out each output completely before starting the next one.
+; Events may arrive in the meantime, and several events can share one output.
+(export/fn (take Item Image) [(state (T Item Image))] (pair/T (Output Item Image) (T Item Image))
+  (let/* [
+    (sent (flush state))
+    (commit (commit-index sent))
+    (round (if (is-leader sent) (majority sent (get sent round) (lambda [peer] (get peer round))) (int -1)))
+    ([ready waiting] (list/partition (get sent reads) (lambda [pending]
+      (and (i64/<= (get pending round) round) (i64/<= (get (get pending read) index) commit)))))
+    (next (retire (with sent {reads waiting})))
+    (log (get next log))
+    (output (new Output (unsaved next)
+      (array/of-list (list/reverse (get next outbox)))
+      (if (get next restore) (variant _ Some (log/snapshot log)) (variant _ None))
+      (log/entries-range log (after (get next delivered)) (after commit))
+      (array/of-list (list/reverse (list/map ready (lambda [pending] (get pending read)))))
+      (array/of-list (list/reverse (get next cancelled)))))]
+    (pair/make output (with next {
+      saved (get next hard) dirty (variant _ None) fresh false restore false
+      delivered commit cancelled (list/empty) outbox (list/empty)}))))
+
+(fn is-usable [(settings Settings)] bool/T
+  (let {:election-ticks :heartbeat-ticks :batch :window :backlog :install-ticks} settings
+    (and (> heartbeat-ticks 0) (> election-ticks heartbeat-ticks) (<= election-ticks 1000000000)
+      (> batch 0) (> window 0) (> backlog 0) (> install-ticks 0))))
+
+; Starts a node from its durable state.
+; The first output restores the stored snapshot and then delivers the stored committed entries.
+; @param applied Skips both through this index if the application state is durable itself.
+; @returns an error for unusable settings or a log that `storage/record` could not have produced.
+(export/fn (create Item Image) [(settings Settings) (stored (storage/T Item Image)) (applied (option/T i64/T) :optional)]
+  (result/T (T Item Image) StartError)
+  (let/* [
+    ({:hard :snapshot :entries} stored)
+    (base (get snapshot index))
+    (delivered (option/value-or applied base))
+    (commit (order/max (get hard commit) delivered))
+    (known (with hard {:commit}))]
+    (if (! (is-usable settings)) (variant _ Err (variant _ InvalidSettings))
+      (if (! (and (are-consecutive (new log/Position base (get snapshot term)) entries (get hard term))
+        (i64/<= (get snapshot term) (get hard term))
+        (i64/>= delivered base) (i64/>= (get hard commit) base)
+        (i64/<= commit (i64/+ base (int (array/length entries))))))
+        (variant _ Err (variant _ InvalidStorage))
+        (let state (new (T Item Image) {
+          :settings hard known saved hard :delivered
+          random (random/of-i64 (i64/+ (i64/<< (int (get settings id)) (int 32)) (int (get settings seed))))
+          log (array/fold entries (log/create snapshot) log/append)
+          dirty (variant _ None) fresh false restore (option/is-none applied)
+          role (variant _ Follower) leader (variant _ None) elapsed 0 timeout 0 beat 0
+          votes (tree/empty) peers (tree/empty) start (int 0) round (int 0) transferee (variant _ None)
+          next-read (int 0) reads (list/empty) cancelled (list/empty) outbox (list/empty)})
+          (variant _ Ok (rest state)))))))

@@ -1,0 +1,39 @@
+(import membership :as m)
+(import std/array)
+(import std/equal)
+(import std/option)
+
+(fn members [(voters (array/T i32/T)) (learners (array/T i32/T))] m/T
+  (match (m/create voters learners) ((Some value) value) (_ (trap))))
+
+(fn reached [(members m/T)] i64/T
+  (m/quorum members (lambda [id] (i64/from-i32 (* id 10)))))
+
+(test "a majority is the middle voter or the lower middle of an even set"
+  (and
+    (i64/= (reached (members (array/literal _ 1) (array/literal _))) (i64/from-i32 10))
+    (i64/= (reached (members (array/literal _ 1 2) (array/literal _))) (i64/from-i32 10))
+    (i64/= (reached (members (array/literal _ 3 1 2) (array/literal _ 9))) (i64/from-i32 20))
+    (i64/= (reached (members (array/literal _ 4 3 2 1) (array/literal _))) (i64/from-i32 20))
+    (i64/= (reached (members (array/literal _ 1 2 3 4 5) (array/literal _))) (i64/from-i32 30))))
+
+(test "a joint membership needs both majorities and finishes on the target"
+  (let/* [
+    (old (members (array/literal _ 1 2 3) (array/literal _ 4)))
+    (joint (match (m/change old (array/literal _ 5 4 3) (array/literal _ 1)) ((Some value) value) (_ (trap))))
+    (done (m/finish joint))]
+    (and (m/is-joint joint) (! (m/is-joint done))
+      (i64/= (reached joint) (i64/from-i32 20))
+      (i64/= (reached done) (i64/from-i32 40))
+      (m/is-voter joint 1) (! (m/is-voter done 1))
+      (equal/same (m/electorate joint) (array/literal _ 1 2 3 4 5))
+      (equal/same (m/replicas done) (array/literal _ 1 3 4 5))
+      (option/is-none (m/change joint (array/literal _ 1) (array/literal _))))))
+
+(test "learners change in one step and invalid targets are refused"
+  (let old (members (array/literal _ 1 2) (array/literal _))
+    (and
+      (match (m/change old (array/literal _ 2 1) (array/literal _ 3)) ((Some next) (! (m/is-joint next))) (_ false))
+      (option/is-none (m/create (array/literal _)))
+      (option/is-none (m/create (array/literal _ 1 1)))
+      (option/is-none (m/create (array/literal _ 1 2) (array/literal _ 2))))))

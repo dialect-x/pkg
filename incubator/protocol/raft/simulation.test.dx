@@ -1,0 +1,284 @@
+; Runs a cluster over a network that loses, repeats, delays and reorders messages.
+; Each host saves before sending, and a crash discards everything except the saved state.
+
+(import log)
+(import membership)
+(import message)
+(import node)
+(import storage)
+(import std/array)
+(import std/iter)
+(import std/option)
+(import std/order)
+(import std/pair)
+(import std/random)
+(import std/rb-tree :as tree)
+(import std/result)
+(import std/text)
+
+(type/alias Node (node/T i32/T i64/T))
+(type/alias Message (message/T i32/T i64/T))
+
+; The application folds every entry into a digest that identifies the whole history.
+(struct Host [(node Node) (stored (storage/T i32/T i64/T)) (up bool/T)
+  (applied i64/T) (digest i64/T) (reads (tree/T i64/T i64/T))])
+
+; Tracks the hosts, the network and every fact that must stay true.
+; Hosts with different bits in `sides` cannot reach each other.
+(struct World [(hosts (tree/T i32/T Host)) (network (array/T Message)) (random random/T)
+  (loss i32/T) (sides i32/T) (next i32/T)
+  (leaders (tree/T i64/T i32/T)) (digests (tree/T i64/T i64/T))
+  (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (transfers i32/T) (failure text/T)])
+
+(fn int [(n i32/T)] i64/T (i64/from-i32 n))
+
+(fn host [(world World) (id i32/T)] Host
+  (match (tree/get (get world hosts) id) ((Some found) found) (_ (trap))))
+
+(fn put-host [(world World) (id i32/T) (host Host)] World
+  (with world {hosts (tree/put (get world hosts) id host)}))
+
+(fn fail [(world World) (reason text/T)] World
+  (if (text/= (get world failure) "") (with world {failure reason}) world))
+
+(fn draw [(world World) (bound i32/T)] (pair/T i32/T World)
+  (match (random/below (get world random) bound)
+    ((Some [n random]) (pair/make n (with world {:random})))
+    (_ (trap))))
+
+(fn boot [(id i32/T) (seed i32/T) (stored (storage/T i32/T i64/T))] Host
+  (match (node/create (new node/Settings {:id :seed election-ticks 6 batch 3 window 5 install-ticks 20}) stored)
+    ((Ok node) (new Host node stored true (int 0) (int 0) (tree/empty)))
+    ((Err _) (trap))))
+
+(fn create [(seed i32/T)] World
+  (let/* [
+    (founders (match (membership/create (array/literal _ 1 2 3)) ((Some members) members) (_ (trap))))
+    (hosts (iter/fold (iter/range 1 6) ((tree/empty i32/T Host)) (lambda [hosts id]
+      (tree/put hosts id
+        (boot id seed (storage/create (if (<= id 3) founders (membership/empty)) (int 0)))))))]
+    (new World hosts (array/literal _) (random/seed seed) 10 0 1
+      (tree/empty) (tree/put (tree/empty) (int 0) (int 0)) (int 0) 0 0 0 0 "")))
+
+; Every host must reach the same digest at the same index.
+(fn observe [(world World) (index i64/T) (digest i64/T)] World
+  (match (tree/get (get world digests) index)
+    ((Some known) (if (i64/= known digest) world (fail world "histories differ")))
+    ((None) (with world {digests (tree/put (get world digests) index digest)
+      committed (order/max index (get world committed))}))))
+
+(fn apply-entry [(id i32/T)] (-> World (log/Entry i32/T) World)
+  (lambda [(world World) (entry (log/Entry i32/T))]
+    (let/* [
+      (host (host world id))
+      (index (get entry index))
+      (value (match (get entry payload) ((Command item) (int item)) ((Blank) (int -1)) ((Configure _) (int -2))))
+      (digest (i64/+ (i64/* (get host digest) (i64/literal "1099511628211"))
+        (i64/+ value (i64/* (get entry term) (int 65537)))))]
+      (if (! (i64/= index (i64/+ (get host applied) (int 1)))) (fail world "an entry was skipped or repeated")
+        (observe (put-host world id (with host {applied index :digest})) index digest)))))
+
+(fn check-leader [(world World) (id i32/T)] World
+  (let/* [
+    (node (get (host world id) node))
+    (term (node/term node))]
+    (match (node/role node)
+      ((Leader)
+        (match (tree/get (get world leaders) term)
+          ((Some other) (if (= other id) world (fail world "two leaders share a term")))
+          ((None) (with world {leaders (tree/put (get world leaders) term id)}))))
+      (_ world))))
+
+(fn serve [(id i32/T)] (-> World node/Read World)
+  (lambda [(world World) (read node/Read)]
+    (let/* [
+      (host (host world id))
+      (needed (match (tree/get (get host reads) (get read id)) ((Some index) index) (_ (trap))))]
+      (if (or (i64/< (get read index) needed) (i64/< (get host applied) (get read index)))
+        (fail world "a read missed an earlier write")
+        (with world {served (+ (get world served) 1)})))))
+
+; Carries out one output in the documented order.
+(fn settle [(world World) (id i32/T)] World
+  (let/* [
+    (checked (check-leader world id))
+    (host (host checked id))
+    ([output node] (node/take (get host node)))
+    (stored (match (get output save) ((Some save) (storage/record (get host stored) save)) (_ (get host stored))))
+    (saved (with (put-host checked id (with host {:node :stored}))
+      {network (array/of-iter (iter/chain (iter/of-array (get checked network)) (iter/of-array (get output messages))))}))
+    (restored (match (get output restore)
+      ((Some {:index :image})
+        (let next (put-host saved id (with (host-of saved id) {applied index digest image}))
+          (observe (if (i64/> index (int 0)) (with next {installed (+ (get next installed) 1)}) next) index image)))
+      ((None) saved)))
+    (applied (array/fold (get output committed) restored (apply-entry id)))]
+    (array/fold (get output reads) applied (serve id))))
+
+(fn host-of [(world World) (id i32/T)] Host (host world id))
+
+(fn update [(world World) (id i32/T) (node Node)] World
+  (put-host world id (with (host world id) {:node})))
+
+(fn is-cut [(world World) (a i32/T) (b i32/T)] bool/T
+  (!= (i32/& (i32/>> (get world sides) a) 1) (i32/& (i32/>> (get world sides) b) 1)))
+
+(fn receive [(world World) (message Message)] World
+  (let/* [
+    (to (get message to))
+    (host (host world to))]
+    (if (or (! (get host up)) (is-cut world (get message from) to)) world
+      (update world to (node/step (get host node) message)))))
+
+(fn deliver [(world World)] World
+  (let network (get world network)
+    (if (= (array/length network) 0) world
+      (let/* [
+        ([at a] (draw world (array/length network)))
+        ([luck b] (draw a 100))
+        (message (array/get network at))
+        (rest (if (>= luck 95) network (array/filter-indexed network (lambda [i _] (!= i at)))))
+        (next (with b {network rest}))]
+        (if (< luck (get world loss)) next
+          (let after (receive next message)
+            (maybe-settle after (get message to))))))))
+
+; Leaving some outputs for later combines several events in one write.
+(fn maybe-settle [(world World) (id i32/T)] World
+  (let [luck next] (draw world 4)
+    (if (and (> luck 0) (get (host next id) up)) (settle next id) next)))
+
+(fn restart [(world World) (id i32/T)] World
+  (let/* [
+    (host (host world id))
+    ([seed next] (draw world 1000000))]
+    (if (get host up) (put-host next id (with host {up false}))
+      (settle (put-host next id (boot id seed (get host stored))) id))))
+
+(fn propose [(world World) (id i32/T)] World
+  (match (node/propose (get (host world id) node) (get world next))
+    ((Ok [_ node]) (maybe-settle (with (update world id node) {next (+ (get world next) 1)}) id))
+    ((Err _) world)))
+
+(fn read [(world World) (id i32/T)] World
+  (let host (host world id)
+    (match (node/read (get host node))
+      ((Ok [key node])
+        (maybe-settle (put-host world id (with host {:node
+          reads (tree/put (get host reads) key (get world committed))})) id))
+      ((Err _) world))))
+
+(fn compact [(world World) (id i32/T)] World
+  (let host (host world id)
+    (match (node/compact (get host node) (get host applied) (get host digest))
+      ((Ok node) (settle (update world id node) id))
+      ((Err _) world))))
+
+(fn pick [(mask i32/T) (value i32/T)] (array/T i32/T)
+  (array/of-iter (iter/filter (iter/range 1 6) (lambda [id] (= (i32/& (i32/>> mask id) 1) value)))))
+
+(fn reconfigure [(world World) (id i32/T)] World
+  (let/* [
+    ([mask next] (draw world 64))
+    ([learn next] (draw next 2))]
+    (match (node/reconfigure (get (host next id) node) (pick mask 1)
+      (if (= learn 0) (pick mask 0) (array/literal _)))
+      ((Ok [_ node]) (maybe-settle (with (update next id node) {changes (+ (get next changes) 1)}) id))
+      ((Err _) next))))
+
+; Pick one of the four other nodes independently of the sender.
+(fn contact [(world World) (id i32/T) (transfer bool/T)] World
+  (let/* [
+    ([offset next] (draw world 4))
+    (target (+ 1 (i32/% (+ id offset) 5)))
+    (node (get (host next id) node))]
+    (if transfer
+      (match (node/transfer node target)
+        ((Ok moving) (maybe-settle (with (update next id moving) {transfers (+ (get next transfers) 1)}) id))
+        ((Err _) next))
+      (update next id (node/report-unreachable node target)))))
+
+(fn act [(world World)] World
+  (let/* [
+    ([choice next] (draw world 1000))
+    ([other next] (draw next 5))
+    (id (+ other 1))
+    (host (host next id))]
+    (if (< choice 600) (deliver next)
+      (if (< choice 605) (restart next id)
+        (if (< choice 610) (let [sides next] (draw next 64) (with next {:sides}))
+          (if (< choice 625) (with next {sides 0})
+            (if (! (get host up)) (if (< choice 700) (restart next id) next)
+              (if (< choice 800) (maybe-settle (update next id (node/tick (get host node))) id)
+                (if (< choice 900) (propose next id)
+                  (if (< choice 960) (read next id)
+                    (if (< choice 975) (compact next id)
+                      (if (< choice 990) (reconfigure next id)
+                        (contact next id (< choice 995))))))))))))))
+
+(fn repeat [(world World) (count i32/T) (step (-> World World))] World
+  (if (or (= count 0) (! (text/= (get world failure) ""))) world
+    (repeat (step world) (- count 1) step)))
+
+(fn drain [(world World) (count i32/T)] World
+  (if (or (= count 0) (= (array/length (get world network)) 0)) world
+    (let/* [
+      (message (array/get (get world network) 0))
+      (rest (with world {network (array/filter-indexed (get world network) (lambda [i _] (> i 0)))}))]
+      (drain (settle (receive rest message) (get message to)) (- count 1)))))
+
+; Ticks every host once and lets the network fall silent.
+(fn calm [(world World)] World
+  (iter/fold (iter/range 1 6) world (lambda [world id]
+    (drain (settle (update world id (node/tick (get (host world id) node))) id) 5000))))
+
+(fn heal [(world World)] World
+  (iter/fold (iter/range 1 6) (with world {sides 0 loss 0}) (lambda [world id]
+    (if (get (host world id) up) world (restart world id)))))
+
+(fn maybe-leader [(world World)] (option/T i32/T)
+  (iter/find (iter/range 1 6) (lambda [id]
+    (let/* [
+      (node (get (host world id) node))
+      (term (node/term node))]
+      (match (node/role node)
+        ((Leader) (iter/all (iter/range 1 6) (lambda [other]
+          (i64/<= (node/term (get (host world other) node)) term))))
+        (_ false))))))
+
+; After the faults stop, one leader must finish a new command on every replica.
+(fn recovers [(world World)] text/T
+  (let world (repeat (heal world) 100 calm)
+    (if (! (text/= (get world failure) "")) (get world failure)
+      (match (maybe-leader world)
+        ((None) "no leader emerged")
+        ((Some id)
+          (let/* [
+            (proposed (propose world id))
+            (done (repeat (settle proposed id) 10 calm))
+            (node (get (host done id) node))]
+            (if (= (get proposed next) (get world next)) "the recovered leader refused a new command"
+              (if (! (text/= (get done failure) "")) (get done failure)
+                (if (! (i64/= (node/last-index node) (node/commit-index node))) "the final command did not commit"
+                  (if (array/all (membership/replicas (node/members node)) (lambda [peer]
+                    (i64/= (get (host done peer) applied) (node/last-index node))))
+                    "" "a replica stayed behind"))))))))))
+
+(struct Totals [(failure text/T) (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (transfers i32/T) (terms i32/T)])
+
+(fn explore [(seeds i32/T) (steps i32/T)] Totals
+  (iter/fold (iter/range 0 seeds) (new Totals "" (int 0) 0 0 0 0 0) (lambda [totals seed]
+    (if (! (text/= (get totals failure) "")) totals
+      (let/* [
+        (world (repeat (create seed) steps act))
+        (failure (if (text/= (get world failure) "") (recovers world) (get world failure)))]
+        (new Totals (if (text/= failure "") "" (text/format seed ": " failure))
+          (i64/+ (get totals committed) (get world committed)) (+ (get totals served) (get world served))
+          (+ (get totals installed) (get world installed)) (+ (get totals changes) (get world changes))
+          (+ (get totals transfers) (get world transfers))
+          (+ (get totals terms) (tree/size (get world leaders)))))))))
+
+(test "a faulty network never breaks agreement and a healed one makes progress"
+  (let totals (explore 30 4000)
+    (and (text/= (get totals failure) "") (> (get totals transfers) 0)
+      (> (get totals changes) 0) (> (get totals installed) 0) (> (get totals served) 0))))

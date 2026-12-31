@@ -1,0 +1,73 @@
+; @module
+; Describes the voters and learners of a cluster and decides majorities.
+; A joint membership needs a majority of both the incoming and the outgoing voters.
+
+(import std/array)
+(import std/equal)
+(import std/iter)
+(import std/option)
+(import std/order)
+
+; Lists node IDs in ascending order.
+; `outgoing` is empty except while voters are being replaced.
+; Decode trusted messages with `new` and build other values with `create`.
+(export/struct T [(voters (array/T i32/T)) (outgoing (array/T i32/T)) (learners (array/T i32/T))])
+
+; Describes a node that waits for a leader to contact it.
+; Give this membership to a node before adding it to an existing cluster.
+(export/fn empty [] T
+  (new T (array/literal _) (array/literal _) (array/literal _)))
+
+; Sorts the IDs of a new cluster.
+; @returns None without voters or when an ID occurs twice.
+(export/fn create [(voters (array/T i32/T)) (learners (array/T i32/T) :default (array/literal _))] (option/T T)
+  (let ids (array/sorted (array/of-iter (iter/chain (iter/of-array voters) (iter/of-array learners))))
+    (if (or (= (array/length voters) 0)
+      (iter/any (iter/range 1 (array/length ids)) (lambda [i] (= (array/get ids i) (array/get ids (- i 1))))))
+      (variant _ None)
+      (variant _ Some (new T (array/sorted voters) (array/literal _) (array/sorted learners))))))
+
+; Reports whether two sets of voters currently decide together.
+(export/fn is-joint [(members T)] bool/T
+  (> (array/length (get members outgoing)) 0))
+
+(fn has [(ids (array/T i32/T)) (id i32/T)] bool/T
+  (array/any ids (lambda [other] (= other id))))
+
+; Reports whether a node takes part in either majority.
+(export/fn is-voter [(members T) (id i32/T)] bool/T
+  (or (has (get members voters) id) (has (get members outgoing) id)))
+
+; Lists each voter of either set once in ascending order.
+(export/fn electorate [(members T)] (array/T i32/T)
+  (array/sorted (array/of-iter (iter/distinct
+    (iter/chain (iter/of-array (get members voters)) (iter/of-array (get members outgoing)))))))
+
+; Lists each node that receives the log once in ascending order.
+(export/fn replicas [(members T)] (array/T i32/T)
+  (array/sorted (array/of-iter (iter/distinct
+    (iter/chain (iter/of-array (electorate members)) (iter/of-array (get members learners)))))))
+
+; Plans the first step towards a target membership.
+; Different voters produce a joint membership and a change of learners takes effect directly.
+; @returns None during another change or for an invalid target.
+(export/fn change [(current T) (voters (array/T i32/T)) (learners (array/T i32/T))] (option/T T)
+  (if (is-joint current) (variant _ None)
+    (let target (try/option (create voters learners))
+      (variant _ Some
+        (if (equal/same (get target voters) (get current voters)) target
+          (with target {outgoing (get current voters)}))))))
+
+; Drops the outgoing voters.
+(export/fn finish [(members T)] T
+  (with members {outgoing (array/literal _)}))
+
+(fn agreed [(ids (array/T i32/T)) (value (-> i32/T i64/T))] i64/T
+  (let n (array/length ids)
+    (if (= n 0) (i64/literal "9223372036854775807")
+      (array/get (array/sorted (array/map ids value)) (- (- n 1) (i32// n 2))))))
+
+; Finds the greatest value reached by a majority of every voting set.
+; @param value Supplies the progress of one voter.
+(export/fn quorum [(members T) (value (-> i32/T i64/T))] i64/T
+  (order/min (agreed (get members voters) value) (agreed (get members outgoing) value)))
