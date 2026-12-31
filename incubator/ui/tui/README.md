@@ -110,6 +110,8 @@ The inspector uses at most 240 columns and 128 lines.
 The footer shows only complete keyboard hints that fit the width.
 Below five lines it uses spare space after the list and detail.
 An empty list shows only the exit binding.
+Use `:title` and `:footer` on `inspector/view` for a temporary prompt or alternate bindings.
+These plain labels stay on inert rows and do not replace the source, selection or cached detail.
 Clicking a different row opens it and clicking the selected row toggles it.
 Use the arrow keys or `j` and `k` to move, Home and End to jump and Space or Enter to toggle.
 Page keys and the mouse wheel scroll an open detail.
@@ -118,9 +120,26 @@ With the detail closed they move between items.
 ## Decode reads
 
 [Input](input.dx) accepts arbitrary chunks of terminal bytes mapped one-to-one onto code units.
-This decoder handles navigation keys, printable ASCII and SGR button and wheel reports.
-It discards bracketed paste and skips terminal replies.
-It does not assemble UTF-8 text for editing.
+`input/feed` handles navigation keys, printable ASCII and SGR button and wheel reports.
+Use `input/typed` when the application also accepts text.
+It assembles UTF-8 across reads and reports each code point as `Char`.
+Unbound ASCII controls such as Backspace and DEL also produce `Char`.
+Handle those bindings before inserting text.
+Malformed encodings and C1 controls produce no text.
+Both decoders discard bracketed paste and skip terminal replies.
+Keep the returned decoder between reads, use `input/resize` on resize and start fresh when focus changes.
+
+```dx
+(import input)
+
+(test "a character can straddle two terminal reads"
+  (let/* [
+    (first (input/typed (input/start) "\u00c3"))
+    (last (input/typed (get first next) "\u00a9\r"))]
+    (match (get last events)
+      ((:array (Char 233) (Enter)) true)
+      (_ false))))
+```
 
 ```dx
 (import input)

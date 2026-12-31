@@ -1,12 +1,14 @@
-; @module Incremental input for a read-only terminal view.
+; @module Incremental navigation and text input for terminal views.
 
 (import std/array)
+(import std/byte-array)
 (import std/equal)
 (import std/text)
+(import std/utf8)
 (import std/vector)
 
 ; Represents one decoded input event.
-; Char carries a printable ASCII byte.
+; Char carries a printable ASCII byte from feed or a Unicode scalar from typed.
 ; Pointer coordinates start at zero.
 (export/enum Event (Char i32/T) (Enter) (Interrupt) (Eof)
   (Up) (Down) (Home) (End) (PageUp) (PageDown)
@@ -14,7 +16,7 @@
   :derive [equal/Eq])
 
 (enum Mode (Idle) (AfterCR) (Escape bool/T) (Csi text/T bool/T) (Discard) (Keypad)
-  (String bool/T bool/T) (Legacy i32/T) (Paste i32/T))
+  (String bool/T bool/T) (Legacy i32/T) (Paste i32/T) (Scalar text/T i32/T))
 
 ; Retains bounded state for unfinished control sequences.
 (export/struct/opaque Decoder [(mode Mode)])
@@ -87,14 +89,32 @@
     (if (= at 5) (variant _ Idle) (variant _ Paste (+ at 1)))
     (variant _ Paste (if (= code 27) 1 0))))
 
-(fn idle [(out (vector/T Event)) (code i32/T)] Mode
+; Retain at most three bytes across reads.
+; Leave validation of the whole sequence to the standard decoder.
+(fn continuation [(out (vector/T Event)) (prefix text/T) (left i32/T) (byte text/T)] Mode
+  (let value (text/format prefix byte)
+    (if (> left 1) (variant _ Scalar value (- left 1))
+      (let data (byte-array/of-array
+        (array/init (text/code-unit-length value) (lambda [i] (text/code-unit-at value i))))
+        (match (utf8/decode data)
+          ((Ok s) (match (text/scalar-at s 0)
+            ((Some code) :when (>= code 160) (emit out (variant _ Char code)))
+            (_ (variant _ Idle))))
+          (_ (variant _ Idle)))))))
+
+(fn idle [(out (vector/T Event)) (code i32/T) (s text/T) (index i32/T) (typing bool/T)] Mode
   (match code
     (10 (emit out (variant _ Enter)))
     (13 (do (vector/push out (variant _ Enter)) (variant _ AfterCR)))
     ((:range 32 126) (emit out (variant _ Char code)))
+    (_ :when (! typing) (variant _ Idle))
+    ((:range 0 127) (emit out (variant _ Char code)))
+    ((:range 194 244)
+      (variant _ Scalar (text/slice-code-units s index (+ index 1))
+        (if (< code 224) 1 (if (< code 240) 2 3))))
     (_ (variant _ Idle))))
 
-(fn step [(out (vector/T Event)) (mode Mode) (s text/T) (index i32/T)] Mode
+(fn step [(out (vector/T Event)) (mode Mode) (s text/T) (index i32/T) (typing bool/T)] Mode
   (let code (text/code-unit-at s index)
     (match mode
       ((Paste at) (paste at code))
@@ -120,16 +140,28 @@
             (variant _ Csi (text/format params (text/slice-code-units s index (+ index 1))) current))
           (_ (variant _ Discard))))
       ((AfterCR) :when (= code 10) (variant _ Idle))
-      (_ (idle out code)))))
+      ((Scalar prefix left) :when (and typing (>= code 128) (< code 192))
+        (continuation out prefix left (text/slice-code-units s index (+ index 1))))
+      (_ (idle out code s index typing)))))
 
-(fn read [(out (vector/T Event)) (mode Mode) (s text/T) (index i32/T)] Mode
+(fn read [(out (vector/T Event)) (mode Mode) (s text/T) (index i32/T) (typing bool/T)] Mode
   (if (= index (text/code-unit-length s)) mode
-    (read out (step out mode s index) s (+ index 1))))
+    (read out (step out mode s index typing) s (+ index 1) typing)))
+
+(fn decode [(state Decoder) (bytes text/T) (typing bool/T)] Batch
+  (let out ((vector/create Event))
+    (let next (read out (get state mode) bytes 0 typing)
+      (new Batch (new Decoder next) (array/of-vector out)))))
 
 ; Decodes navigation, ignores bracketed paste and skips terminal replies.
 ; Map input bytes one-to-one to code units.
 ; This decoder does not edit text.
 (export/fn feed [(state Decoder) (bytes text/T)] Batch :effects []
-  (let out ((vector/create Event))
-    (let next (read out (get state mode) bytes 0)
-      (new Batch (new Decoder next) (array/of-vector out)))))
+  (decode state bytes false))
+
+; Decodes typed UTF-8 in addition to the keys and pointer events from feed.
+; Unbound ASCII control bytes, including Backspace and DEL, also produce Char.
+; Malformed UTF-8, C1 controls and bracketed paste produce no text.
+; Map bytes one-to-one to code units and discard the decoder on loss of focus.
+(export/fn typed [(state Decoder) (bytes text/T)] Batch :effects []
+  (decode state bytes true))
