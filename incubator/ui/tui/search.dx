@@ -71,7 +71,9 @@
         (jump done at (variant _ Include))))))
 
 ; Handles a single typed event. Slash opens a draft of up to 64 UTF-16 units.
-; Edit with the bindings from entry/update. Enter submits. Ctrl-U empties the draft. Ctrl-G cancels or clears results.
+; Edit with the bindings from `entry/update`.
+; Enter submits the draft and Ctrl-U clears it.
+; Ctrl-G cancels editing or clears results.
 ; Lowercase n and uppercase N repeat forward and backward.
 ; Load supplies the source in display order. Parse runs once per nonempty
 ; submission. Matches tests each row. The model stores no callbacks.

@@ -1,4 +1,5 @@
-; @module Single-line text entry with a grapheme cursor and a cell budget for display.
+; @module
+; Edits a single line at grapheme boundaries and fits its prompt to a cell budget.
 
 (import cell)
 (import input)
@@ -9,17 +10,17 @@
 (import std/option)
 (import std/text)
 
-; The cursor is always on an extended grapheme boundary.
+; Keeps the cursor on an extended grapheme boundary.
 (export/struct/opaque T [(value text/T) (offset i32/T) (limit i32/T)] :derive [equal/Eq])
 
 ; Creates an empty draft with a limit in UTF-16 code units.
 ; A nonpositive limit accepts no text.
 (export/fn create [(limit i32/T)] T :effects [] (new T "" 0 limit))
 
-; The unescaped text, excluding the cursor.
+; Returns the unescaped text without a cursor marker.
 (export/fn value [(s T)] text/T :effects [] (get s value))
 
-; The zero-based insertion offset in UTF-16 code units.
+; Returns the zero-based insertion offset in UTF-16 code units.
 (export/fn offset [(s T)] i32/T :effects [] (get s offset))
 
 (fn previous [(s T)] i32/T
@@ -34,8 +35,8 @@
 (fn following [(s T)] i32/T
   (boundary (value s) (+ (offset s) 1)))
 
-; Insertion and deletion can join formerly separate clusters, even across a
-; deletion. Advance to the first boundary at or after the replacement.
+; Insertion and deletion can join formerly separate clusters.
+; Advance to the first boundary at or after the replacement.
 (fn change [(s T) (start i32/T) (end i32/T) (insert text/T)] T
   (let/* [
     (v (value s))
@@ -51,8 +52,10 @@
           (change s (offset s) (offset s) next))
         (_ s)))))
 
-; Accepts an event from input/typed. Movement and deletion use whole graphemes.
-; Ctrl-A/B/E/F mirror Home, Left, End and Right. Ctrl-U empties the draft.
+; Applies one event from `input/typed`.
+; Movement and deletion use whole graphemes.
+; Ctrl-A, Ctrl-B, Ctrl-E and Ctrl-F mirror Home, Left, End and Right.
+; Ctrl-U empties the draft.
 ; The caller handles submission, cancellation and all other controls.
 (export/fn update [(s T) (event input/Event)] T :effects []
   (match event
@@ -66,8 +69,8 @@
     ((Char code) (insert s code))
     (_ s)))
 
-; Starting on a trail skips the clipped glyph. Escape the two sides separately
-; so a leading mark on the right cannot attach to the cursor.
+; Starting on a trail skips the clipped glyph.
+; Escape both sides separately so a leading mark on the right cannot attach to the cursor.
 (fn append [(out text/Builder) (row cell/Row) (at i32/T) (used i32/T)] i32/T
   (if (>= at (cell/width row)) used
     (match (cell/at row at)
@@ -77,8 +80,8 @@
       (_ (append out row (+ at 1) used)))))
 
 ; Returns a cell-safe prompt with an underscore at the insertion point.
-; Prefer the text immediately before the cursor, reserving room for the first
-; glyph after it when possible. A nonpositive width returns the empty string.
+; Reserve room for the next glyph when it fits, then prefer the text before the cursor.
+; A nonpositive width returns the empty string.
 (export/fn prompt [(s T) (width i32/T)] text/T :effects []
   (if (<= width 0) ""
     (let/* [

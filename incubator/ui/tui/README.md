@@ -158,7 +158,8 @@ Selection stays on the same item. Both calls reuse the wrapped rows.
 `input/feed` handles navigation keys, printable ASCII and SGR button and wheel reports.
 Use `input/typed` when the application also accepts text.
 It assembles UTF-8 across reads and reports each code point as `Char`.
-It also recognizes Left, Right and Delete. Include these variants when matching `input/Event` exhaustively.
+It also recognizes Left, Right and Delete.
+Include these variants when matching `input/Event` exhaustively.
 Unbound ASCII controls such as Backspace and DEL also produce `Char`.
 Handle those bindings before inserting text.
 Malformed encodings and C1 controls produce no text.
@@ -232,7 +233,8 @@ The caller owns Enter, cancellation, focus and paste policy.
 | Ctrl-U | Clear the line. |
 
 If an edit joins neighboring graphemes, the cursor moves to the end of the joined grapheme.
-The limit applies to the whole draft. An insertion that would exceed it leaves the draft unchanged.
+The limit applies to the whole draft.
+An insertion that would exceed it leaves the draft unchanged.
 
 ## Search without changing row numbers
 
