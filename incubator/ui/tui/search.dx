@@ -1,0 +1,126 @@
+; @module Typed search for an immutable list with stable row numbers.
+
+(import cell)
+(import input)
+(import std/array)
+(import std/equal)
+(import std/grapheme)
+(import std/iter)
+(import std/option)
+(import std/text)
+
+; Retains the rows from the first nonempty submission until the search is cleared.
+; Start a new model when the data or matching rule changes.
+(export/struct/opaque (Model A) [(draft (option/T text/T)) (query text/T)
+  (hits (array/T i32/T)) (rows (option/T (array/T A)))])
+
+; Pass leaves the key to the caller. Set consumes it without moving.
+; Select also asks the caller to select a zero-based absolute row.
+(export/enum (Step A) (Pass) (Set (Model A)) (Select (Model A) i32/T))
+
+; Creates an inactive search with no rows loaded.
+(export/fn (initial A) [] (Model A) :effects []
+  (new Model (variant _ None) "" (array/literal _) (variant _ None)))
+
+; True while accepting a new query.
+(export/fn (editing A) [(s (Model A))] bool/T :effects [] (option/is-some (get s draft)))
+
+; Returns the last submitted query. An empty string means no active results.
+(export/fn (query A) [(s (Model A))] text/T :effects [] (get s query))
+
+; Counts matching rows without visiting the source.
+(export/fn (count A) [(s (Model A))] i32/T :effects [] (array/length (get s hits)))
+
+; Returns the zero-based match number of an absolute row if it matches.
+(export/fn (position A) [(s (Model A)) (row i32/T)] (option/T i32/T) :effects []
+  (let at (array/lower-bound (get s hits) row)
+    (if (and (< at (count s)) (= (array/get (get s hits) at) row))
+      (variant _ Some at) (variant _ None))))
+
+; Compares two views of the same immutable data under the same matching rule.
+; Selection and viewport are held by the caller.
+(export/fn (same A) [(a (Model A)) (b (Model A))] bool/T :effects []
+  (and (text/= (get a query) (get b query)) (equal/same (get a draft) (get b draft))))
+
+(fn erase [(s text/T)] text/T
+  (let at (iter/fold (grapheme/boundaries s) 0
+    (lambda [prev i] (if (< i (text/code-unit-length s)) i prev)))
+    (text/slice-code-units s 0 at)))
+
+(fn append [(s text/T) (scalar i32/T)] text/T
+  (if (or (< scalar 32) (and (>= scalar 127) (< scalar 160)) (>= (text/code-unit-length s) 64)) s
+    (match (text/of-iter (iter/of-array (array/literal _ scalar)))
+      ((Ok next) :when (<= (+ (text/code-unit-length s) (text/code-unit-length next)) 64)
+        (text/format s next))
+      (_ s))))
+
+(enum Direction (Include) (Forward) (Backward))
+
+; A submission includes the current row. A repeat always advances, including
+; after ordinary navigation to a row outside the results.
+(fn (jump A) [(s (Model A)) (at i32/T) (direction Direction)] (Step A)
+  (let/* [
+    (hits (get s hits))
+    (n (array/length hits))]
+    (if (= n 0) (variant _ Set s)
+      (let target (match direction
+        ((Backward) (let i (array/lower-bound hits at) (if (= i 0) (- n 1) (- i 1))))
+        (_ (let i (match direction
+          ((Include) (array/lower-bound hits at))
+          (_ (array/upper-bound hits at)))
+          (if (= i n) 0 i))))
+        (variant _ Select s (array/get hits target))))))
+
+(fn (submit A Words) [(s (Model A)) (draft text/T) (at i32/T) (load (-> (array/T A) :effects []))
+  (parse (-> text/T Words :effects [])) (matches (-> A Words bool/T :effects []))] (Step A)
+  (let word (text/trim draft)
+    (if (text/= word "") (variant _ Set ((initial A)))
+      (let/* [
+        (rows (match (get s rows) ((Some values) values) (_ (apply load))))
+        (words (apply parse word))
+        (all (iter/range 0 (array/length rows)))
+        (hits (array/of-iter (iter/filter all (lambda [i] (apply matches (array/get rows i) words)))))
+        (done (new Model (variant _ None) word hits (variant _ Some rows)))]
+        (jump done at (variant _ Include))))))
+
+; Handles a single typed event. Slash opens a draft of up to 64 UTF-16 units.
+; Enter submits. Ctrl-U empties the draft. Ctrl-G cancels or clears results.
+; Lowercase n and uppercase N repeat forward and backward.
+; Load supplies the source in display order. Parse runs once per nonempty
+; submission. Matches tests each row. The model stores no callbacks.
+(export/fn (update A Words) [(s (Model A)) (event input/Event) (at i32/T) (load (-> (array/T A) :effects []))
+  (parse (-> text/T Words :effects [])) (matches (-> A Words bool/T :effects []))] (Step A) :effects []
+  (match (get s draft)
+    ((Some draft)
+      (let cancel (with s {draft (variant _ None)})
+        (match event
+          ((:or (Interrupt) (Eof)) (variant _ Pass))
+          ((Enter) (submit s draft at load parse matches))
+          ((Char 7) (variant _ Set cancel))
+          ((:or (Char 8) (Char 127))
+            (variant _ Set (if (text/= draft "") cancel (with s {draft (variant _ Some (erase draft))}))))
+          ((Char 21) (variant _ Set (with s {draft (variant _ Some "")})))
+          ((Char code) (variant _ Set (with s {draft (variant _ Some (append draft code))})))
+          (_ (variant _ Set s)))))
+    (_ (match event
+      ((Char 47) (variant _ Set (with s {draft (variant _ Some "")})))
+      ((Char 7) (variant _ Set ((initial A))))
+      ((Char 110) :when (! (text/= (query s) "")) (jump s at (variant _ Forward)))
+      ((Char 78) :when (! (text/= (query s) "")) (jump s at (variant _ Backward)))
+      (_ (variant _ Pass))))))
+
+(fn tail [(s text/T) (at i32/T) (excess i32/T)] text/T
+  (if (or (<= excess 0) (= at (text/code-unit-length s))) (text/slice-code-units s at (text/code-unit-length s))
+    (let g (cell/read s at) (tail s (get g end) (- excess (get g columns))))))
+
+; Returns a draft label for inspector/view. Leave escaping to the cell renderer.
+; The space separates the prompt from any isolated combining marks.
+(export/fn (prompt A) [(s (Model A)) (width i32/T)] (option/T text/T) :effects []
+  (match (get s draft)
+    ((None) (variant _ None))
+    ((Some draft)
+      (variant _ Some (if (< width 3)
+        (if (<= width 0) "" (if (= width 1) "/" "/_"))
+        ; Each of the 64 UTF-16 units needs at most six columns when escaped.
+        (let size (cell/width (cell/line draft (* 64 6)))
+          (text/format "/ " (tail draft 0 (- size (- width 3))) "_")))))))

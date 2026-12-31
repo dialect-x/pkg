@@ -163,6 +163,58 @@ For `Ignore` continue reading.
 Discard the decoder when returning focus to another application.
 Use bounded reads to limit the number of events in a batch.
 
+## Search without changing row numbers
+
+[Search](search.dx) is an optional model for a fixed set of rows.
+Give it the current absolute selection and each event from `input/typed`.
+Slash starts a query, Enter submits it, and `n` or `N` moves in either direction with wraparound.
+A submission includes the current row. A repeat moves past it.
+Ctrl-G cancels the draft or clears the results.
+Inside a draft, Ctrl-U erases the query, Backspace removes one grapheme and `q` is text.
+Interrupt and EOF still pass to the caller.
+
+```dx
+(import search)
+(import input)
+(import std/array)
+(import std/text)
+
+(struct ListState [(find (search/Model text/T)) (selected i32/T)])
+
+(fn stops [] (array/T text/T) :effects []
+  (array/literal _ "North" "East" "South"))
+
+(fn literal [(query text/T)] text/T :effects [] query)
+
+(test "find and wrap between two of the original three rows"
+  (let/* [
+    (events (get (input/typed (input/start) "/th\rn") events))
+    (start (new ListState ((search/initial text/T)) 0))
+    (done (array/fold events start (lambda [s key]
+      (match (search/update (get s find) key (get s selected) stops literal text/contains)
+        ((Select next row) (new ListState next row))
+        ((Set next) (with s {find next}))
+        ((Pass) s)))))]
+    (and (= (search/count (get done find)) 2)
+      (= (get done selected) 2)
+      (match (search/update (get done find) (variant _ Char 110) 2 stops literal text/contains)
+        ((Select _ 0) true)
+        (_ false)))))
+```
+
+For `Pass`, use the original event with `inspector/control`.
+For `Set`, keep the returned search model.
+For `Select`, also send `Navigate (Select row)` to the inspector.
+Use `search/prompt` as a temporary title while editing.
+After submission, `search/query`, `search/count` and `search/position` can supply a status line.
+Position is zero-based and absent on an unmatched row.
+
+The first nonempty submission loads the array in display order.
+The parser runs once per submission and the predicate runs once per row.
+Repeats use binary search on the matching row numbers.
+The model stores data only. Clear it or use `search/initial` when the source or matching rule changes.
+For case-folded multiword search, use [editing terms](../../../stable/ui/editing/terms.dx) as a separate dependency and pass `terms/parse` and `terms/matches` with an array of `terms/Row`.
+
 ## Width policy
 
 Advance through a string with `cell/read`, starting at UTF-16 offset zero and passing the returned `end` to the next call.
