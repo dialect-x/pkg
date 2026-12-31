@@ -1,0 +1,135 @@
+; @module Incremental input for a read-only terminal view.
+
+(import std/array)
+(import std/equal)
+(import std/text)
+(import std/vector)
+
+; Represents one decoded input event.
+; Char carries a printable ASCII byte.
+; Pointer coordinates start at zero.
+(export/enum Event (Char i32/T) (Enter) (Interrupt) (Eof)
+  (Up) (Down) (Home) (End) (PageUp) (PageDown)
+  (Click i32/T i32/T) (WheelUp i32/T i32/T) (WheelDown i32/T i32/T)
+  :derive [equal/Eq])
+
+(enum Mode (Idle) (AfterCR) (Escape bool/T) (Csi text/T bool/T) (Discard) (Keypad)
+  (String bool/T bool/T) (Legacy i32/T) (Paste i32/T))
+
+; Retains bounded state for unfinished control sequences.
+(export/struct/opaque Decoder [(mode Mode)])
+
+; Pairs events in wire order with the decoder for the following feed.
+(export/struct Batch [(next Decoder) (events (array/T Event))])
+
+; Starts between sequences.
+; Discard this state when the view loses input.
+(export/fn start [] Decoder :effects [] (new Decoder (variant _ Idle)))
+
+; Invalidates pointer coordinates split by a change of viewport.
+; Preserves the rest of the sequence, including paste delimiters in progress.
+(export/fn resize [(state Decoder)] Decoder :effects []
+  (match (get state mode)
+    ((Escape _) (new Decoder (variant _ Escape false)))
+    ((Csi params _) (new Decoder (variant _ Csi params false)))
+    (_ state)))
+
+(fn emit [(out (vector/T Event)) (event Event)] Mode
+  (do (vector/push out event) (variant _ Idle)))
+
+(fn digits [(s text/T) (at i32/T) (value i32/T)] i32/T
+  (if (= at (text/code-unit-length s)) value
+    (let n (- (text/code-unit-at s at) 48)
+      (if (or (< n 0) (> n 9)) 0 (digits s (+ at 1) (+ (* value 10) n))))))
+
+(fn coordinate [(s text/T)] i32/T
+  (if (> (text/code-unit-length s) 5) -1 (- (digits s 0 0) 1)))
+
+(fn mouse [(out (vector/T Event)) (params text/T)] Mode
+  (let parts (text/split params ";")
+    (if (! (= (array/length parts) 3)) (variant _ Idle)
+      (let/* [
+        (x (coordinate (array/get parts 1)))
+        (y (coordinate (array/get parts 2)))]
+        (if (or (< x 0) (< y 0)) (variant _ Idle)
+          (match (array/get parts 0)
+            ("<0" (emit out (variant _ Click x y)))
+            ("<64" (emit out (variant _ WheelUp x y)))
+            ("<65" (emit out (variant _ WheelDown x y)))
+            (_ (variant _ Idle))))))))
+
+(fn cursor [(out (vector/T Event)) (code i32/T)] Mode
+  (match code
+    (65 (emit out (variant _ Up)))
+    (66 (emit out (variant _ Down)))
+    (72 (emit out (variant _ Home)))
+    (70 (emit out (variant _ End)))
+    (_ (variant _ Idle))))
+
+(fn finish [(out (vector/T Event)) (params text/T) (code i32/T) (current bool/T)] Mode
+  (match code
+    (77 (if (text/= params "") (variant _ Legacy 3)
+      (if current (mouse out params) (variant _ Idle))))
+    (126 (match params
+      ("200" (variant _ Paste 0))
+      ((:or "1" "7") (emit out (variant _ Home)))
+      ((:or "4" "8") (emit out (variant _ End)))
+      ("5" (emit out (variant _ PageUp)))
+      ("6" (emit out (variant _ PageDown)))
+      (_ (variant _ Idle))))
+    (_ (if (text/= params "") (cursor out code) (variant _ Idle)))))
+
+; Match only the paste terminator.
+; It has no internal ESC, so an unmatched ESC starts the next candidate.
+; Neither paste nor string payloads are saved.
+(fn paste [(at i32/T) (code i32/T)] Mode
+  (if (= code (text/code-unit-at "\u001b[201~" at))
+    (if (= at 5) (variant _ Idle) (variant _ Paste (+ at 1)))
+    (variant _ Paste (if (= code 27) 1 0))))
+
+(fn idle [(out (vector/T Event)) (code i32/T)] Mode
+  (match code
+    (10 (emit out (variant _ Enter)))
+    (13 (do (vector/push out (variant _ Enter)) (variant _ AfterCR)))
+    ((:range 32 126) (emit out (variant _ Char code)))
+    (_ (variant _ Idle))))
+
+(fn step [(out (vector/T Event)) (mode Mode) (s text/T) (index i32/T)] Mode
+  (let code (text/code-unit-at s index)
+    (match mode
+      ((Paste at) (paste at code))
+      (_ :when (= code 3) (emit out (variant _ Interrupt)))
+      (_ :when (= code 4) (emit out (variant _ Eof)))
+      ((String bell esc)
+        (if (or (and bell (= code 7)) (and esc (= code 92))) (variant _ Idle)
+          (variant _ String bell (= code 27))))
+      (_ :when (= code 27) (variant _ Escape true))
+      ((Escape current) (match code
+        (91 (variant _ Csi "" current))
+        (79 (variant _ Keypad))
+        (93 (variant _ String true false))
+        ((:or 80 88 94 95) (variant _ String false false))
+        (_ (variant _ Idle))))
+      ((Keypad) (cursor out code))
+      ((Legacy left) (if (= left 1) (variant _ Idle) (variant _ Legacy (- left 1))))
+      ((Discard) (if (and (>= code 64) (<= code 126)) (variant _ Idle) mode))
+      ((Csi params current)
+        (match code
+          ((:range 64 126) (finish out params code current))
+          ((:range 32 63) :when (< (text/code-unit-length params) 16)
+            (variant _ Csi (text/format params (text/slice-code-units s index (+ index 1))) current))
+          (_ (variant _ Discard))))
+      ((AfterCR) :when (= code 10) (variant _ Idle))
+      (_ (idle out code)))))
+
+(fn read [(out (vector/T Event)) (mode Mode) (s text/T) (index i32/T)] Mode
+  (if (= index (text/code-unit-length s)) mode
+    (read out (step out mode s index) s (+ index 1))))
+
+; Decodes navigation, ignores bracketed paste and skips terminal replies.
+; Map input bytes one-to-one to code units.
+; This decoder does not edit text.
+(export/fn feed [(state Decoder) (bytes text/T)] Batch :effects []
+  (let out ((vector/create Event))
+    (let next (read out (get state mode) bytes 0)
+      (new Batch (new Decoder next) (array/of-vector out)))))

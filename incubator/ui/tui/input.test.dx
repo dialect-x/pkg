@@ -1,0 +1,63 @@
+(import input)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(fn decode [(bytes text/T)] (array/T input/Event)
+  (get (input/feed (input/start) bytes) events))
+
+(fn splits [(bytes text/T) (expected (array/T input/Event)) (index i32/T)] bool/T
+  (let n (text/code-unit-length bytes)
+    (if (> index n) true
+      (let/* [
+        (a (input/feed (input/start) (text/slice-code-units bytes 0 index)))
+        (b (input/feed (get a next) (text/slice-code-units bytes index n)))]
+        (match (array/concat (array/literal _ (get a events) (get b events)))
+          ((Some both) (and (equal/same both expected) (splits bytes expected (+ index 1))))
+          (_ false))))))
+
+(test "keys, CRLF and zero-based SGR pointer positions survive every split"
+  (splits "j\u001b[A\u001bOB\r\n\u001b[<0;4;13M\u001b[<64;5;1M\u001b[<65;1;2Mk"
+    (array/literal input/Event
+      (variant _ Char 106) (variant _ Up) (variant _ Down) (variant _ Enter)
+      (variant _ Click 3 12) (variant _ WheelUp 4 0) (variant _ WheelDown 0 1) (variant _ Char 107)) 0))
+
+(test "cursor and keypad variants agree and a standalone newline is Enter"
+  (equal/same (decode "\u001b[H\u001b[1~\u001b[7~\u001bOH\u001b[F\u001b[4~\u001b[8~\u001bOF\u001b[5~\u001b[6~\n")
+    (array/literal input/Event
+      (variant _ Home) (variant _ Home) (variant _ Home) (variant _ Home)
+      (variant _ End) (variant _ End) (variant _ End) (variant _ End)
+      (variant _ PageUp) (variant _ PageDown) (variant _ Enter))))
+
+(test "malformed coordinates, releases, drags and non-primary buttons are inert"
+  (equal/same (decode (text/format "\u001b[<0;0;2M\u001b[<0;1;0M\u001b[<0;1;234567M\u001b[<0;-1;2M"
+    "\u001b[<0;;2M\u001b[<0;2;3m\u001b[<1;2;3M\u001b[<32;2;3M\u001b[<0;2;3;4M\u001b[<0;99999;99999M"))
+    (array/literal input/Event (variant _ Click 99998 99998))))
+
+(test "paste including control keys, partial terminators and clicks never becomes a command"
+  (splits " \u001b[200~qQ\u0003\u0004\r\n\u001b[<0;3;2M\u001b[201xj\u001b\u001b[201~k"
+    (array/literal input/Event (variant _ Char 32) (variant _ Char 107)) 0))
+
+(test "large paste and overlong reports drain and accept the next real key"
+  (let/* [
+    (first (input/feed (input/start) (text/format "\u001b[200~" (text/repeat "q" 65536) "\u001b[20")))
+    (last (input/feed (get first next) (text/format "1~\u001b[<" (text/repeat "9" 65536) ";2;3Mq")))]
+    (and (= (array/length (get first events)) 0)
+      (equal/same (get last events) (array/literal input/Event (variant _ Char 113))))))
+
+(test "escape strings, cursor position replies and old three-byte mouse reports stay inert"
+  (splits "\u001b]0;q j\u0007\u001bPq k\u001b\\\u001b[1;2R\u001b[M qj\u001b[?25;1$y\u001b[12;4qQ"
+    (array/literal input/Event (variant _ Char 81)) 0))
+
+(test "a truncated sequence cannot swallow interrupt or end of input"
+  (splits "\u001b[\u0003\u001bO\u0004" (array/literal input/Event (variant _ Interrupt) (variant _ Eof)) 0))
+
+(test "resize invalidates only an unfinished pointer and keeps paste state"
+  (let/* [
+    (first (input/feed (input/start) "\u001b"))
+    (second (input/feed (input/resize (get first next)) "[<0;2;3M\u001b[20"))
+    (third (input/feed (input/resize (get second next)) "0~q"))
+    (last (input/feed (input/resize (get third next)) "j\u001b[201~\u001b[<0;2;3M"))]
+    (and (= (array/length (get second events)) 0)
+      (= (array/length (get third events)) 0)
+      (equal/same (get last events) (array/literal input/Event (variant _ Click 1 2))))))
