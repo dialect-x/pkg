@@ -150,7 +150,11 @@ A known tool with invalid arguments returns a result with `isError` set to true.
 An object result includes both `structuredContent` and JSON text.
 Strings return as plain text and other values return as JSON text.
 
-`ws/handle` treats one text message as JSON-RPC.
+Pass each parsed HTTP request for a permitted path and origin to `ws/upgrade`.
+An ordinary HTTP request returns `(Ok (None))`.
+For a [WebSocket upgrade](https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2), send the returned bytes before reading a frame.
+The transport owns masking, frame decoding and closure.
+`ws/handle` treats one decoded text message as JSON-RPC.
 
 ```dx
 (import call)
