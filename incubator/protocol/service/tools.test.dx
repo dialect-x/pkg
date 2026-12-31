@@ -1,0 +1,52 @@
+(import call)
+(import catalog)
+(import peer/tool)
+(import std/array)
+(import std/json)
+(import std/option)
+(import std/result)
+(import tools)
+
+(fn greet-catalog [] catalog/Catalog
+  (match (catalog/create (array/literal _
+    (new catalog/Method "greet" "Greet someone."
+      (array/literal _ (new catalog/Param "name" (variant _ Text) true "Who to greet.")))))
+    ((Ok built) built)
+    (_ (new catalog/Catalog (array/literal _)))))
+
+(fn greet [(_ text/T) (params json/T)] (result/T json/T call/Error)
+  (match (json/field params "name")
+    ((Some (String who)) (variant _ Ok (variant json/T String who)))
+    (_ (raise (variant _ Failed "name")))))
+
+(test "the tool list carries the method name and required schema field"
+  (let page (tools/list (greet-catalog))
+    (match (array/maybe-get (get page tools) 0)
+      ((Some item)
+        (and
+          (match (json/field item "name") ((Some (String "greet")) true) (_ false))
+          (match (json/field item "inputSchema")
+            ((Some schema)
+              (match (json/field schema "required")
+                ((Some (Array (:array (String "name")))) true)
+                (_ false)))
+            (_ false))))
+      (_ false))))
+
+(test "a tool call returns structured content and a missing name is an error result"
+  (and
+    (match (tools/result (tools/invoke (greet-catalog) greet
+      (new tool/Call "greet"
+        (variant _ Some (variant json/T Object (array/literal _
+          (new json/Member "name" (variant json/T String "Ada"))))))))
+      ((Ok payload)
+        (match (json/field payload "structuredContent")
+          ((Some (String "Ada")) true)
+          (_ false)))
+      (_ false))
+    (match (tools/result (tools/invoke (greet-catalog) greet (new tool/Call "greet" (variant _ None))))
+      ((Ok payload)
+        (match (json/field payload "isError")
+          ((Some (Bool true)) true)
+          (_ false)))
+      (_ false))))
