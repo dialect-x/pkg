@@ -7,7 +7,8 @@ Build a folded row once with `terms/row`, parse each query with `terms/parse` an
 Parsing keeps the first occurrence of each case-folded word.
 The words can occur in any order.
 Each word must fit inside one field.
-All three modules use only the dX standard library.
+[Diff](diff.dx) compares two versions, locates conflicts and merges concurrent edits against a common base.
+All four modules use only the dX standard library.
 
 Use `prose/grapheme-preview` to keep combining marks, flags and joined emoji together.
 Both preview functions collapse ASCII whitespace and fit the result into a UTF-16 budget including the ellipsis.
@@ -54,6 +55,91 @@ In this example each word can match either the title or the description.
   (let note (terms/row 2 (lambda [i] (if (= i 0) "Green tea" "Straße 18")))
     (and (terms/matches note (terms/parse "STRASSE  Tea"))
       (! (terms/matches note (terms/parse "teastrasse"))))))
+```
+
+## Compare two versions
+
+Pass the original and the working text to `diff/compare`.
+Each hunk counts removed and added lines and locates them in the two inputs.
+The half-open ranges include the line feed when present.
+An empty side marks a boundary, including the end of the document.
+
+For large changes, the default comparison can return a single replacement covering several edits.
+Set `:review true` to separate edits around unique lines that remain in order.
+Repeated lines can still leave more than one edit in a block.
+Either mode gives a complete replacement.
+
+Use `diff/focus` with the same texts, the hunks and a zero-based index to trim common edges within a hunk.
+Use `diff/restore` to propose a patch against that exact working version.
+The patch describes the old range, the insertion and a selection in the result.
+A backward selection has its active end at the start of the range.
+`prose/patched` verifies both ranges and rejects insertions containing a carriage return or null character.
+An in-bounds patch can still refer to the wrong text.
+Check that both versions are current before applying it.
+
+```dx
+(import diff)
+(import prose)
+(import std/option)
+(import std/text)
+
+(test "restore a deleted line and select its text"
+  (let/* [
+    (original "A\n🌱\nB\n")
+    (working "A\nB\n")
+    (changes (diff/compare original working :review true))]
+    (match (diff/focus original working changes 0)
+      ((Some hit)
+        (match (diff/restore original working hit)
+          ((Some patch)
+            (and (text/= (option/value-or (prose/patched working patch) "") original)
+              (match patch
+                ({range {start 2 end 2} selection {range {start 2 end 5} backward false}} true)
+                (_ false))))
+          (_ false)))
+      (_ false))))
+```
+
+## Compare concurrent edits
+
+Start with the exact common version and both complete inputs. `diff/merge` returns the combined text when edits agree or an unchanged line separates them.
+Pass `:adjacent true` to allow neighboring line replacements that each keep their line count.
+An insertion or deletion touching another edit still needs review.
+
+When merging fails, use `diff/conflicts` with the same arguments.
+Each block gives a half-open UTF-16 range in `base`, `left` and `right`.
+Slice each range from its own string.
+An empty span marks a boundary, including the end of a file.
+Several changes on one side can overlap a single change on the other.
+The result groups the whole chain and omits independent edits.
+
+```dx
+(import diff)
+(import std/array)
+
+(test "find a disputed line even after the left side adds a header"
+  (let conflicts (diff/conflicts "a\nb\nc\n" "🌙\na\nB\nc\n" "a\nx\nc\n")
+    (and (= (array/length conflicts) 1)
+      (match (array/get conflicts 0)
+        ({base {start 2 end 4} left {start 5 end 7} right {start 2 end 4}} true)
+        (_ false)))))
+```
+
+Pass one `diff/Choice` per block in the order returned by `diff/conflicts`.
+The inputs and the adjacency setting must stay the same.
+A missing or extra choice returns `None`.
+Recompute the blocks if an input changes, even when the new count is identical.
+
+```dx
+(import diff)
+(import std/array)
+(import std/text)
+
+(test "choose one side for each conflict and keep the independent header"
+  (let sides (array/literal diff/Choice (variant _ Right) (variant _ Left))
+    (match (diff/merge "a\nb\nc\nd\n" "🌙\na\nB\nc\nD\n" "a\nx\nc\ny\n" :choices sides)
+      ((Some result) (text/= result "🌙\na\nx\nc\nD\n"))
+      (_ false))))
 ```
 
 Run `dx test .` and `dx test --markdown .` in this directory.

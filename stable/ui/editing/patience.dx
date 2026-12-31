@@ -1,0 +1,49 @@
+(import std/array)
+(import std/map)
+
+; Position in the file, -1 if absent, -2 if repeated.
+(fn count-unique [(xs (array/T text/T)) (table (map/T text/T i32/T)) (i i32/T)] unit/T
+  (if (< i (array/length xs))
+    (let/* [
+      (s (array/get xs i))
+      (old (map/get-or table s -1))]
+      (do
+        (map/put table s (if (= old -1) i -2))
+        (count-unique xs table (+ i 1))))
+    ()))
+
+(fn recover [(out (array/T i32/T)) (prev (array/T i32/T)) (positions (array/T i32/T)) (i i32/T)] (array/T i32/T)
+  (if (< i 0) out
+    (do
+      (array/set out i (array/get positions i))
+      (recover out prev positions (array/get prev i)))))
+
+; tails[k] holds the left index of the smallest right endpoint
+; of a chain of length k+1. Unused slots sort after all real indices.
+(fn chain [(positions (array/T i32/T)) (tails (array/T i32/T)) (prev (array/T i32/T))
+  (i i32/T) (size i32/T)] (array/T i32/T)
+  (if (= i (array/length positions))
+    (recover (array/repeat -1 i) prev positions (if (= size 0) -1 (array/get tails (- size 1))))
+    (let right (array/get positions i)
+      (if (< right 0) (chain positions tails prev (+ i 1) size)
+        (let/* [
+          (k (array/lower-bound-by tails right (lambda [j] (if (< j 0) 2147483647 (array/get positions j)))))
+          (p (if (= k 0) -1 (array/get tails (- k 1))))]
+          (do
+            (array/set prev i p)
+            (array/set tails k i)
+            (chain positions tails prev (+ i 1) (if (= k size) (+ size 1) size))))))))
+
+; Finds a longest ordered sequence of lines that occur once on each side.
+; Returns a matching index or -1 for each line in the first input.
+(export/fn anchors [(a (array/T text/T)) (b (array/T text/T))] (array/T i32/T) :effects []
+  (let/* [
+    (n (array/length a))
+    (ca ((map/create text/T i32/T)))
+    (cb ((map/create text/T i32/T)))]
+    (do
+      (count-unique a ca 0)
+      (count-unique b cb 0)
+      (let positions (array/map-indexed a (lambda [i s]
+        (if (= (map/get-or ca s -1) i) (map/get-or cb s -1) -1)))
+        (chain positions (array/repeat -1 n) (array/repeat -1 n) 0 0)))))
