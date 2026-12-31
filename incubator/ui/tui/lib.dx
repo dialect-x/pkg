@@ -1,4 +1,4 @@
 ; Builds terminal frames and handles keyboard and pointer input for read-only lists.
 (library "tui"
   (depend components (path "../../../stable/ui/components"))
-  (expose ansi cell disclosure frame input inspector))
+  (expose ansi cell disclosure frame input inspector search))

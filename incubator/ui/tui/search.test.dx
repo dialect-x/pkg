@@ -1,0 +1,160 @@
+(import search)
+(import input)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(type/alias Model (search/Model text/T))
+
+(fn start-search [] Model ((search/initial text/T)))
+(fn missing [] (array/T text/T) :effects [] (trap))
+(fn never [(_ text/T)] text/T :effects [] (trap))
+
+; The matcher and the row builder must stay idle until a nonempty submission.
+(fn type-key [(s Model) (code i32/T)] Model
+  (match (search/update s (variant input/Event Char code) 0 missing never text/contains)
+    ((Set next) next)
+    (_ (trap))))
+
+(fn open [(s Model)] Model (type-key s 47))
+
+(fn rows [] (array/T text/T) :effects [] (array/literal _ "north" "west" "north east" "north west"))
+
+(fn literal [(query text/T)] text/T :effects [] query)
+
+(fn submit [(s Model) (at i32/T) (expected i32/T) (build (-> (array/T text/T) :effects []))] Model
+  (match (search/update s (variant input/Event Enter) at build literal text/contains)
+    ((Select next i) :when (= i expected) next)
+    (_ (trap))))
+
+(fn jump [(s Model) (code i32/T) (at i32/T) (expected i32/T)] bool/T
+  (match (search/update s (variant input/Event Char code) at missing never text/contains)
+    ((Select next i) (and (= i expected) (search/same next s)))
+    (_ false)))
+
+(test "typing, clearing and submitting only spaces never read the index"
+  (let/* [
+    (first (start-search))
+    (draft (open first))
+    (word (type-key draft 113))
+    (blank (type-key word 21))
+    (space (type-key blank 32))]
+    (and (search/editing draft)
+      (text/= (search/query word) "")
+      (search/same first (type-key word 7))
+      (search/same draft blank)
+      (search/same first (type-key draft 127))
+      (match (search/update space (variant input/Event Enter) 0 missing never text/contains)
+        ((Set s) (search/same first s))
+        (_ false)))))
+
+(test "submitting includes the current row and reuses the index for a different query"
+  (let/* [
+    (draft (type-key (open (start-search)) 110))
+    (one (submit draft 1 2 rows))
+    (changed (type-key (type-key (open one) 119) 32))
+    (two (submit changed 3 3 missing))]
+    (and (text/= (search/query two) "w")
+      (= (search/count one) 3)
+      (= (search/count two) 2)
+      (search/same one (type-key changed 7))
+      (search/same (start-search) (type-key two 7))
+      (equal/same (search/position one 2) (variant _ Some 1))
+      (equal/same (search/position one 1) (variant _ None))
+      (equal/same (search/position one 4) (variant _ None)))))
+
+(test "jump in either direction from any absolute row and wrap at both ends"
+  (let s (submit (type-key (open (start-search)) 110) 3 3 rows)
+    (and (jump s 110 0 2) (jump s 110 1 2) (jump s 110 3 0)
+      (jump s 78 3 2) (jump s 78 1 0) (jump s 78 0 3)
+      (jump s 110 -1 0) (jump s 78 2147483647 3))))
+
+(test "a missing result keeps focus and canceling a second draft preserves that result"
+  (let s (type-key (open (start-search)) 120)
+    (match (search/update s (variant input/Event Enter) 1 rows literal text/contains)
+      ((Set none)
+        (and (= (search/count none) 0)
+          (text/= (search/query none) "x")
+          (search/same none (type-key none 110))
+          (search/same none (type-key none 78))
+          (search/same none (type-key (type-key (open none) 113) 7))
+          (= (search/count (submit (type-key (open none) 110) 1 2 missing)) 3)))
+      (_ false))))
+
+(test "editing absorbs navigation and passes interrupt and EOF to the inspector"
+  (let/* [
+    (s (open (start-search)))
+    (send (lambda [event] (search/update s event 1 missing never text/contains)))]
+    (and (match (apply send (variant input/Event Down)) ((Set t) (search/same s t)) (_ false))
+      (match (apply send (variant input/Event Click 7 3)) ((Set t) (search/same s t)) (_ false))
+      (match (apply send (variant input/Event Interrupt)) ((Pass) true) (_ false))
+      (match (apply send (variant input/Event Eof)) ((Pass) true) (_ false))
+      (match (search/update (start-search) (variant input/Event Char 110) 1 missing never text/contains)
+        ((Pass) true) (_ false)))))
+
+(test "the draft cap counts code units and accepts only complete scalars"
+  (let/* [
+    (draft (open (start-search)))
+    (indicators (array/fold (array/repeat 127464 31) draft type-key))
+    (one-left (type-key indicators 97))
+    (too-wide (type-key one-left 127469))
+    (exact (type-key too-wide 98))]
+    (and (search/same one-left too-wide)
+      (! (search/same exact one-left))
+      (search/same exact (type-key exact 99))
+      (search/same one-left (type-key exact 8))
+      (match (search/prompt exact 5) ((Some title) (text/= title "/ ab_")) (_ false)))))
+
+(test "erase a complete cluster and keep an isolated mark away from the prompt"
+  (let/* [
+    (s (open (start-search)))
+    (cluster (type-key (type-key s 97) 769))
+    (mark (type-key s 769))]
+    (and (search/same s (type-key cluster 127))
+      (search/same s (type-key s 9))
+      (search/same s (type-key s 128))
+      (equal/same (search/prompt mark 3) (variant _ Some "/ _"))
+      (equal/same (search/prompt mark 2) (variant _ Some "/_"))
+      (equal/same (search/prompt mark 1) (variant _ Some "/"))
+      (equal/same (search/prompt mark 0) (variant _ Some ""))
+      (equal/same (search/prompt (start-search) 4) (variant _ None)))))
+
+(struct Calls [(mut loads i32/T) (mut parses i32/T) (mut matches i32/T)])
+
+(test "parse a query once, examine each row once and release the cached rows after clear"
+  (let/* [
+    (calls (new Calls 0 0 0))
+    (enter (lambda [(state Model)] Model
+      (match (search/update state (variant input/Event Enter) 1
+        (lambda [] (do (set calls loads (+ 1 (get calls loads))) (rows)))
+        (lambda [s] (do (set calls parses (+ 1 (get calls parses))) s))
+        (lambda [s q] (do (set calls matches (+ 1 (get calls matches))) (text/contains s q))))
+        ((Select s _) s)
+        (_ (trap)))))
+    (draft (type-key (open (start-search)) 110))
+    (n (apply enter draft))
+    (w (apply enter (type-key (open n) 119)))
+    (cleared (type-key w 7))
+    (again (apply enter (type-key (open cleared) 110)))]
+    (and (= (get calls loads) 2)
+      (= (get calls parses) 3)
+      (= (get calls matches) 12)
+      (search/same again n)
+      (text/= (search/query w) "w")
+      (text/= (search/query cleared) "")
+      (search/editing draft))))
+
+(test "integer data and numeric matching do not need a text index"
+  (let/* [
+    (s ((search/initial i32/T)))
+    (key (lambda [(state (search/Model i32/T)) (event input/Event)] (search/Step i32/T)
+      (search/update state event 0
+        (lambda [] (array/literal _ 8 1 4 3))
+        (lambda [s] (text/code-unit-length s))
+        (lambda [value length] (< value length)))))
+    (slash (match (apply key s (variant _ Char 47)) ((Set t) t) (_ (trap))))
+    (a (match (apply key slash (variant _ Char 97)) ((Set t) t) (_ (trap))))
+    (b (match (apply key a (variant _ Char 98)) ((Set t) t) (_ (trap))))]
+    (match (apply key b (variant _ Enter))
+      ((Select t 1) (= (search/count t) 1))
+      (_ false))))
