@@ -7,7 +7,8 @@
 (import std/vector)
 
 ; Describes a line replacement with half-open UTF-16 ranges and line counts.
-; An empty range marks an insertion or deletion. Lines include the final LF if present.
+; An empty range marks an insertion or deletion.
+; Lines include the final LF if present.
 (export/struct Hunk [(before prose/Range) (after prose/Range) (removed i32/T) (added i32/T)])
 
 ; Locates the differing text inside one line change without splitting a scalar.
@@ -45,8 +46,8 @@
         (variant _ Some (new prose/Patch now value (new prose/Selection (new prose/Range at end) false))))
       (variant _ None))))
 
-; Longest common subsequence of small blocks. On a tie, remove the
-; earlier left line first so repeated lines have a stable alignment.
+; Finds a longest common subsequence in a small block.
+; On a tie, remove the earlier left line first so repeated lines have a stable alignment.
 (fn fill-cols [(a (array/T text/T)) (b (array/T text/T)) (t (array/T i32/T)) (i i32/T) (j i32/T) (w i32/T)] unit/T
   (if (< j 0)
     ()
@@ -107,8 +108,8 @@
   (option/value-or (array/slice lines first end) (array/literal _)))
 
 ; Review can split a large changed middle at unique, ordered matches.
-; Recover equal runs inside each gap. Limit the total cost of small
-; alignments even when there are thousands of such gaps.
+; Recover equal runs inside each gap.
+; Limit the total cost of small alignments even when there are thousands of gaps.
 (fn gap [(a (array/T text/T)) (b (array/T text/T)) (out (array/T i32/T))
   (lo i32/T) (hi i32/T) (start i32/T) (end i32/T) (budget i32/T)] i32/T
   (let/* [
@@ -202,8 +203,8 @@
       (out ((vector/create Hunk)))]
       (do (collect a b (align a b review) out 0 0 0 0 0) (array/of-vector out)))))
 
-; Splices use coordinates in the common ancestor. compare leaves at least
-; one unchanged line between adjacent edits on a given side.
+; Splices use coordinates in the common ancestor.
+; Consecutive edits on one side have at least one unchanged line between them.
 (struct Edit [(start i32/T) (end i32/T) (insert text/T) (neighbor bool/T) (source prose/Range)])
 
 ; Describes the half-open UTF-16 ranges of one disputed block in all three texts.
@@ -224,8 +225,7 @@
   (or (< (get a end) (get b start))
     (and (get a neighbor) (get b neighbor) (= (get a end) (get b start)))))
 
-; Edits on the same side are separated by an unchanged line. Only the
-; last edit on the other side can extend this connected block.
+; Only the last edit on the other side can extend this connected block.
 (fn extend [(left (array/T Edit)) (right (array/T Edit)) (i i32/T) (j i32/T)] Last
   (match true
     (_ :when (and (< (+ i 1) (array/length left)) (! (precedes (array/get right j) (array/get left (+ i 1)))))
@@ -287,8 +287,7 @@
 (fn portion [(text text/T) (range prose/Range)] text/T
   (text/slice-code-units text (get range start) (get range end)))
 
-; Require exactly one decision per disputed block. Neither a missing
-; choice nor an extra one can silently produce a partial result.
+; Require exactly one decision per disputed block so a wrong count cannot produce a partial result.
 (fn reconstruct [(base text/T) (left text/T) (right text/T) (pieces (array/T Piece))
   (choices (array/T Choice)) (i i32/T) (j i32/T) (start i32/T) (out text/Builder)] (option/T text/T)
   (match (array/maybe-get pieces i)
@@ -313,6 +312,7 @@
 ; Combines agreeing edits and edits separated by an unchanged line.
 ; Adjacency permits neighboring replacements that preserve line counts.
 ; Supply exactly one choice per conflict on these same inputs, in order.
+; Repeated lines can hide which occurrence an author intended to change.
 (export/fn merge [(base text/T) (left text/T) (right text/T) (adjacent bool/T :default false)
   (choices (array/T Choice) :default (array/literal _))] (option/T text/T) :effects []
   (if (or (text/= left right) (text/= base right) (text/= base left))

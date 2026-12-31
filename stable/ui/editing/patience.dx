@@ -1,7 +1,7 @@
 (import std/array)
 (import std/map)
 
-; Position in the file, -1 if absent, -2 if repeated.
+; Stores each unique line's position and marks absent lines with -1 and repeated lines with -2.
 (fn count-unique [(xs (array/T text/T)) (table (map/T text/T i32/T)) (i i32/T)] unit/T
   (if (< i (array/length xs))
     (let/* [
@@ -18,8 +18,8 @@
       (array/set out i (array/get positions i))
       (recover out prev positions (array/get prev i)))))
 
-; tails[k] holds the left index of the smallest right endpoint
-; of a chain of length k+1. Unused slots sort after all real indices.
+; The entry at tails[k] holds the left index of the smallest right endpoint of a chain of length k+1.
+; Unused slots sort after all real indices.
 (fn chain [(positions (array/T i32/T)) (tails (array/T i32/T)) (prev (array/T i32/T))
   (i i32/T) (size i32/T)] (array/T i32/T)
   (if (= i (array/length positions))

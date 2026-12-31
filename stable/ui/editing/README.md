@@ -102,9 +102,30 @@ Check that both versions are current before applying it.
 
 ## Compare concurrent edits
 
-Start with the exact common version and both complete inputs. `diff/merge` returns the combined text when edits agree or an unchanged line separates them.
+Start with the exact common version and both complete inputs.
+`diff/merge` returns the combined text when edits agree or an unchanged line separates them.
 Pass `:adjacent true` to allow neighboring line replacements that each keep their line count.
 An insertion or deletion touching another edit still needs review.
+
+### When the same line occurs several times
+
+A clean merge can still need review when the same line occurs several times.
+The comparison keeps the common prefix first, so deleting one of three identical lines looks like deleting the last line.
+If another author edits the first line, the merger sees two changes separated by an unchanged line.
+The texts alone cannot tell you which copy the first author meant to delete.
+
+```dx
+(import diff)
+
+(test "an identical prefix places the deletion at the end"
+  (match (diff/merge "A\nA\nA\n" "A\nA\n" "B\nA\nA\n")
+    ((Some "B\nA\n") true)
+    (_ false)))
+```
+
+Compare the merged text with both inputs before saving it when the identity of a repeated line matters.
+
+### Resolve a disputed block
 
 When merging fails, use `diff/conflicts` with the same arguments.
 Each block gives a half-open UTF-16 range in `base`, `left` and `right`.
