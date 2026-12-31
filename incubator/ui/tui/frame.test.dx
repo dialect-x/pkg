@@ -3,6 +3,7 @@
 (import frame)
 (import std/array)
 (import std/equal)
+(import std/iter)
 (import std/option)
 (import std/text)
 
@@ -85,3 +86,105 @@
     (row (cell/join green (cell/join dim green)))]
     (and (text/= (ansi/row row false) "gdg")
       (text/= (ansi/row row true) "\u001b[32mg\u001b[0m\u001b[2md\u001b[0m\u001b[32mg\u001b[0m"))))
+
+(test "a flag occupies one lead with all its reserved columns"
+  (let/* [
+    (label (cell/line "a🇨🇭z" 6))
+    (surface (frame/create 6 1 (array/literal _ (frame/line label :target 3))))]
+    (and (= (cell/width label) 6)
+      (equal/same (cell/at label 1) (variant _ Lead "🇨🇭" 4 (variant _ Plain)))
+      (equal/same (cell/at label 4) (variant _ Trail))
+      (equal/same (frame/hit surface 3 0) (variant _ Some 3))
+      (equal/same (frame/cursor (frame/focus surface (new frame/Point 3 0))) (variant _ None))
+      (text/= (ansi/row (cell/clip label 2) false) "a")
+      (text/= (ansi/row (cell/clip label 3) false) "a")
+      (text/= (ansi/row (cell/clip label 4) false) "a")
+      (text/= (ansi/row (cell/clip label 5) false) "a🇨🇭")
+      (text/= (ansi/row (cell/line "a🇨🇭" 4) false) "a"))))
+
+(test "a skin tone travels with its emoji even on a narrow line"
+  (and (text/= (ansi/row (cell/line "👍🏽!" 3) false) "")
+    (text/= (ansi/row (cell/line "👍🏽!" 4) false) "👍🏽")
+    (text/= (ansi/row (cell/line "👍🏽!" 5) false) "👍🏽!")))
+
+(test "format characters stay visible even inside a grapheme"
+  (and (text/= (ansi/row (cell/line "👩\u200d💻" 10) false) "👩\\u200d💻")
+    (text/= (ansi/row (cell/line "e\u200d\u1ab0" 13) false) "e\\u200d\\u1ab0")
+    (text/= (ansi/row (cell/line " \u1ab0" 7) false) " \\u1ab0")))
+
+(test "a frame cannot truncate a visible control escape"
+  (let line (cell/line "x\u001b!" 8)
+    (and (text/= (ansi/row (cell/clip line 6) false) "x")
+      (text/= (ansi/row (cell/clip line 7) false) "x\\u001b")
+      (text/= (ansi/row line false) "x\\u001b!"))))
+
+(test "a reader returns absolute offsets through a long accent and a surrogate pair"
+  (let/* [
+    (accent (text/repeat "\u0308" 30))
+    (cluster (text/format "e" accent "\udb40\udd00"))
+    (s (text/format "!" cluster "🇨🇭X"))
+    (g (cell/read s 1))
+    (flag (cell/read s (get g end)))]
+    (and (text/= (get g value) cluster)
+      (= (get g columns) 1)
+      (= (get g end) 34)
+      (= (get flag columns) 4)
+      (= (get flag end) 38))))
+
+(test "repeated flags and a lone regional indicator have separate cuts"
+  (let s "x🇨🇭🇯🇵🇩"
+    (and (text/= (ansi/row (cell/line s 4) false) "x")
+      (text/= (ansi/row (cell/line s 7) false) "x🇨🇭")
+      (text/= (ansi/row (cell/line s 10) false) "x🇨🇭🇯🇵")
+      (text/= (ansi/row (cell/line s 11) false) s))))
+
+(test "a visible joiner stays inside its cluster through clipping"
+  (let/* [
+    (s "👩\u200d💻")
+    (full (cell/line s 10))
+    (g (cell/read s 0))]
+    (and (= (get g end) 5)
+      (= (get g columns) 10)
+      (text/= (get g value) "👩\\u200d💻")
+      (text/= (ansi/row (cell/line s 9) false) "")
+      (text/= (ansi/row (cell/clip full 8) false) "")
+      (text/= (ansi/row full false) "👩\\u200d💻"))))
+
+(test "a long chain of joined emoji advances once and has one fallback"
+  (let/* [
+    (s (text/format (text/repeat "👩\u200d" 1024) "💻"))
+    (g (cell/read s 0))]
+    (and (= (get g end) (text/code-unit-length s))
+      (= (get g columns) 8194)
+      (match (cell/wrap s 20 (lambda [_] (variant _ Plain)))
+        ((:array row) (text/= (ansi/row row false) "?"))
+        (_ false)))))
+
+(test "isolated skin tones and selectors cannot decorate earlier output"
+  (and (text/= (ansi/row (cell/line "🏽" 10) false) "\\U0001f3fd")
+    (text/= (ansi/row (cell/line "\u001b\ufe0f" 12) false) "\\u001b\\ufe0f")
+    (text/= (ansi/row (cell/line " \u1ab0\ufe0f" 13) false) " \\u1ab0\\ufe0f")))
+
+(test "measuring and then clipping yields the same text as a bounded line at every cut"
+  (let/* [
+    (s "cafe\u0301 京都 \u001b 🇨🇭👍🏽1\ufe0f\u20e3👩\u200d💻!")
+    (full (cell/line s 100))]
+    (iter/all (iter/range -1 (+ 2 (cell/width full))) (lambda [n]
+      (let/* [
+        (clipped (cell/clip full n))
+        (direct (cell/line s n))]
+        (and (= (cell/width clipped) (cell/width direct))
+          (text/= (ansi/row clipped false) (ansi/row direct false))))))))
+
+(test "extended marks stay with their base and a keycap reserves two cells"
+  (let/* [
+    (s "e\u1ab0a\u1dc0\ufe20")
+    (rows (cell/wrap s 1 (lambda [_] (variant _ Plain))))]
+    (and (text/= (ansi/row (cell/line s 2) false) s)
+      (text/= (ansi/row (cell/line "1\ufe0f\u20e3" 1) false) "")
+      (text/= (ansi/row (cell/line "1\ufe0f\u20e3" 2) false) "1\ufe0f\u20e3")
+      (match rows
+        ((:array first second)
+          (and (text/= (ansi/row first false) "e\u1ab0")
+            (text/= (ansi/row second false) "a\u1dc0\ufe20")))
+        (_ false)))))
