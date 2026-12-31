@@ -1,5 +1,10 @@
 # dX packages
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://dialect-x.com/brand/head-dark.svg">
+  <img align="right" width="80" src="https://dialect-x.com/brand/head-light.svg" alt="dialect-X lynx">
+</picture>
+
 Each package is a dX library you can use directly from this Git repository.
 Its `lib.dx` declares the public namespaces.
 The containing directory is the path you give `dx fetch`.
