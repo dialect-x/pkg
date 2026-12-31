@@ -1,17 +1,16 @@
 ; @module Typed search for an immutable list with stable row numbers.
 
-(import cell)
+(import entry)
 (import input)
 (import std/array)
 (import std/equal)
-(import std/grapheme)
 (import std/iter)
 (import std/option)
 (import std/text)
 
 ; Retains the rows from the first nonempty submission until the search is cleared.
 ; Start a new model when the data or matching rule changes.
-(export/struct/opaque (Model A) [(draft (option/T text/T)) (query text/T)
+(export/struct/opaque (Model A) [(draft (option/T entry/T)) (query text/T)
   (hits (array/T i32/T)) (rows (option/T (array/T A)))])
 
 ; Pass leaves the key to the caller. Set consumes it without moving.
@@ -41,18 +40,6 @@
 ; Selection and viewport are held by the caller.
 (export/fn (same A) [(a (Model A)) (b (Model A))] bool/T :effects []
   (and (text/= (get a query) (get b query)) (equal/same (get a draft) (get b draft))))
-
-(fn erase [(s text/T)] text/T
-  (let at (iter/fold (grapheme/boundaries s) 0
-    (lambda [prev i] (if (< i (text/code-unit-length s)) i prev)))
-    (text/slice-code-units s 0 at)))
-
-(fn append [(s text/T) (scalar i32/T)] text/T
-  (if (or (< scalar 32) (and (>= scalar 127) (< scalar 160)) (>= (text/code-unit-length s) 64)) s
-    (match (text/of-iter (iter/of-array (array/literal _ scalar)))
-      ((Ok next) :when (<= (+ (text/code-unit-length s) (text/code-unit-length next)) 64)
-        (text/format s next))
-      (_ s))))
 
 (enum Direction (Include) (Forward) (Backward))
 
@@ -84,7 +71,7 @@
         (jump done at (variant _ Include))))))
 
 ; Handles a single typed event. Slash opens a draft of up to 64 UTF-16 units.
-; Enter submits. Ctrl-U empties the draft. Ctrl-G cancels or clears results.
+; Edit with the bindings from entry/update. Enter submits. Ctrl-U empties the draft. Ctrl-G cancels or clears results.
 ; Lowercase n and uppercase N repeat forward and backward.
 ; Load supplies the source in display order. Parse runs once per nonempty
 ; submission. Matches tests each row. The model stores no callbacks.
@@ -95,32 +82,22 @@
       (let cancel (with s {draft (variant _ None)})
         (match event
           ((:or (Interrupt) (Eof)) (variant _ Pass))
-          ((Enter) (submit s draft at load parse matches))
+          ((Enter) (submit s (entry/value draft) at load parse matches))
           ((Char 7) (variant _ Set cancel))
-          ((:or (Char 8) (Char 127))
-            (variant _ Set (if (text/= draft "") cancel (with s {draft (variant _ Some (erase draft))}))))
-          ((Char 21) (variant _ Set (with s {draft (variant _ Some "")})))
-          ((Char code) (variant _ Set (with s {draft (variant _ Some (append draft code))})))
-          (_ (variant _ Set s)))))
+          ((:or (Char 8) (Char 127)) :when (text/= (entry/value draft) "") (variant _ Set cancel))
+          (_ (variant _ Set (with s {draft (variant _ Some (entry/update draft event))}))))))
     (_ (match event
-      ((Char 47) (variant _ Set (with s {draft (variant _ Some "")})))
+      ((Char 47) (variant _ Set (with s {draft (variant _ Some (entry/create 64))})))
       ((Char 7) (variant _ Set ((initial A))))
       ((Char 110) :when (! (text/= (query s) "")) (jump s at (variant _ Forward)))
       ((Char 78) :when (! (text/= (query s) "")) (jump s at (variant _ Backward)))
       (_ (variant _ Pass))))))
 
-(fn tail [(s text/T) (at i32/T) (excess i32/T)] text/T
-  (if (or (<= excess 0) (= at (text/code-unit-length s))) (text/slice-code-units s at (text/code-unit-length s))
-    (let g (cell/read s at) (tail s (get g end) (- excess (get g columns))))))
-
-; Returns a draft label for inspector/view. Leave escaping to the cell renderer.
-; The space separates the prompt from any isolated combining marks.
+; Returns a draft label for inspector/view, with an underscore at the cursor.
 (export/fn (prompt A) [(s (Model A)) (width i32/T)] (option/T text/T) :effects []
   (match (get s draft)
     ((None) (variant _ None))
     ((Some draft)
       (variant _ Some (if (< width 3)
         (if (<= width 0) "" (if (= width 1) "/" "/_"))
-        ; Each of the 64 UTF-16 units needs at most six columns when escaped.
-        (let size (cell/width (cell/line draft (* 64 6)))
-          (text/format "/ " (tail draft 0 (- size (- width 3))) "_")))))))
+        (text/format "/ " (entry/prompt draft (- width 2))))))))

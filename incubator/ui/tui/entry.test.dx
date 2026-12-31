@@ -1,0 +1,84 @@
+(import entry)
+(import input)
+(import std/array)
+(import std/equal)
+(import std/text)
+
+(fn send [(s entry/T) (wire text/T)] entry/T
+  (array/fold (get (input/typed (input/start) wire) events) s entry/update))
+
+(fn type-key [(s entry/T) (code i32/T)] entry/T
+  (entry/update s (variant _ Char code)))
+
+(test "insert before the tail and delete forward without changing the initial draft"
+  (let/* [
+    (s (send (entry/create 10) "wXter"))
+    (before (send s "\u001b[H\u001b[C"))
+    (edited (send before "\u001b[3~ri"))]
+    (and (text/= (entry/value s) "wXter") (= (entry/offset s) 5)
+      (text/= (entry/value before) "wXter") (= (entry/offset before) 1)
+      (! (equal/same s before))
+      (text/= (entry/value edited) "writer") (= (entry/offset edited) 3)
+      (text/= (entry/prompt edited 7) "wri_ter")
+      (text/= (entry/prompt (send edited "\u001bOF") 7) "writer_")
+      (text/= (entry/prompt (send edited "\u0001") 7) "_writer"))))
+
+(test "readline bindings move and erase one grapheme across combining marks and a flag"
+  (let/* [
+    (s (send (entry/create 16) "e\u00cc\u0081\u00f0\u009f\u0087\u00a8\u00f0\u009f\u0087\u00adx"))
+    (left (send s "\u0002\u0002"))
+    (right (send left "\u0006"))
+    (erased (send right "\u007f"))]
+    (and (= (entry/offset left) 2) (= (entry/offset right) 6)
+      (text/= (entry/value erased) "e\u0301x")
+      (text/= (entry/value (send erased "\u0008")) "x")
+      (text/= (entry/value (send left "\u001b[3~")) "e\u0301x")
+      (equal/same (send left "\u0005") s)
+      (equal/same (send s "\u0015") (entry/create 16)))))
+
+(test "joining clusters on insert and erase leaves the caret on a boundary"
+  (let/* [
+    (base (entry/create 16))
+    (mark (type-key base 769))
+    (joined (send mark "\u0001e"))
+    (pair (type-key (type-key base 128105) 128187))
+    (emoji (type-key (send pair "\u0002") 8205))
+    (flags (type-key (send (type-key base 127464) "X") 127469))
+    (one (send flags "\u0002\u007f"))]
+    (and (text/= (entry/value joined) "e\u0301") (= (entry/offset joined) 2)
+      (equal/same (send joined "\u007f") base)
+      (= (entry/offset emoji) 5) (equal/same (send emoji "\u007f") base)
+      (text/= (entry/value one) "🇨🇭") (= (entry/offset one) 4)
+      (equal/same (send one "\u007f") base))))
+
+(test "cell clipping retains the caret and shows the next whole glyph when it fits"
+  (let/* [
+    (s (send (entry/create 10) "abc\u00e4\u00ba\u00acx\u0002\u0002"))
+    (mark (send (entry/create 10) "\u00cc\u0081x\u0001"))]
+    (and (text/= (entry/prompt s -1) "")
+      (text/= (entry/prompt s 0) "")
+      (text/= (entry/prompt s 1) "_")
+      (text/= (entry/prompt s 2) "c_")
+      (text/= (entry/prompt s 3) "_京")
+      (text/= (entry/prompt s 5) "bc_京")
+      (text/= (entry/prompt s 7) "abc_京x")
+      (text/= (entry/prompt mark 6) "_")
+      (text/= (entry/prompt mark 7) "_\\u0301")
+      (text/= (entry/prompt (send mark "\u0005") 7) "x_"))))
+
+(test "the code unit limit and invalid events cannot damage a draft"
+  (let/* [
+    (base (entry/create 3))
+    (s (send base "xy\u0002"))
+    (wide (type-key s 128161))
+    (full (type-key wide 97))]
+    (and (equal/same s wide)
+      (equal/same (type-key s -1) s)
+      (equal/same (type-key s 55296) s)
+      (equal/same (type-key s 1114112) s)
+      (equal/same (type-key s 159) s)
+      (equal/same (send s "\t\r\u0003\u0004\u0007\u001b[A\u001b[<0;1;2M") s)
+      (text/= (entry/value full) "xay")
+      (equal/same full (type-key full 99))
+      (text/= (entry/value (send (entry/create -1) "xyz")) "")
+      (equal/same base (send base "\u0002\u0006\u007f\u001b[3~")))))
