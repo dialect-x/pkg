@@ -118,6 +118,16 @@ Captures count as reads and explicit discards named `_` are ignored.
 An unread binding can still perform I/O or trap while evaluating its initializer.
 The rule offers no deletion fix.
 
+With a compiler that supports `dx bindings --origins`, pass its version 2 output to the same reader.
+Each `binding/Local` has an `origin` of `Parameter`, `Let` or `Pattern`.
+The reader keeps `Unknown` for version 1.
+
+Use `lint/discards` to find the name spans of unread direct `let` and `let/*` bindings.
+For example, in `(let (price i32/T) (read-price) 0)` the suggestion covers only `price`.
+Replacing it with `_` keeps both the type annotation and the call to `read-price`.
+Check the edited file before applying a suggestion.
+There are no suggestions for version 1 reports, parameters or patterns, even when a constructor is named `let`.
+
 Use snapshots from a trusted compiler and regenerate them when dependencies change.
 The digest covers the entry text only.
 The reader cannot establish completeness or independently prove which of two shadowed names a use refers to.
