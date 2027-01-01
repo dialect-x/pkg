@@ -151,6 +151,12 @@ A direct target includes the defining file, declaration, name token and any atta
 Nested declarations without a top-level comment record have no documentation in this view.
 An indirect target keeps the callee expression so clients can explain gaps in coverage.
 
+A call with `call/frequency` or `call/targets` keeps the whole annotated expression as its result.
+For example, the input to `take` in `(take (call/frequency 1 (now)))` matches the whole result of the call to `now`.
+The reader checks the callee and arguments inside the annotation, including when it wraps a pipeline.
+Hint values and predicted targets cannot supply arguments.
+An explicit `apply` needs one input per written argument in positional order.
+
 In `(|> (clock) same wait)`, the result of `clock` spans `(clock)` and the intermediate result spans `(clock) same`.
 The final result spans the whole pipeline.
 Use both endpoints to distinguish sites, including when consuming diagnostic paths or grouping coverage gaps.
