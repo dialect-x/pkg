@@ -1,6 +1,6 @@
 # Language Server Protocol
 
-Use `document` to maintain a versioned text buffer, `edit` to prepare replacements, `navigation` to group call sites, `signature` to highlight a parameter and `diagnostic` to publish project errors.
+Use `document` to maintain a versioned text buffer, `edit` to prepare replacements, `inlay-hint` to label arguments, `navigation` to group call sites, `signature` to highlight a parameter and `diagnostic` to publish project errors.
 These modules use [LSP positions](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#position) with zero-based lines and UTF-16 code units.
 They work with the [collection toolchain](../../../README.md#find-a-package) and need no editor or host imports.
 
@@ -99,6 +99,33 @@ For example, the offsets below distinguish the second `n` from the first.
     (item (new signature/Candidate "max(n, n)" params (variant _ Some "Chooses the larger value.")))]
     (match (signature/help (array/literal _ item) :parameter 1 :offsets true)
       ((Ok {activeSignature 0 activeParameter (Some 1)}) true)
+      (_ false))))
+```
+
+## Name a positional argument
+
+Use `inlay-hint/parameters` to prepare [inlay hints](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/inlayHint.md) for a checked document.
+Give each hint the absolute UTF-16 offset of the value, a nonempty display label and an optional insertion.
+The insertion includes any spacing required by the language.
+Pass `(variant _ None)` for a label that only explains a value.
+The result preserves input order and `json/write` omits `textEdits` on display-only hints.
+
+Use the parameter selected by the checker.
+Counting arguments gives the wrong answer when a caller skips a default or supplies names out of order.
+Recompute the hints if the document or a declaration changes before you send the reply.
+An empty label, an empty insertion or an offset inside a surrogate pair or CRLF rejects the batch with the zero-based index of the invalid input.
+
+```dx
+(import document)
+(import inlay-hint)
+(import std/array)
+
+(test "offer a label before the limit"
+  (let/* [
+    (file (document/open (new document/Item "untitled:sample" "sample" 4 "take(items, 12)")))
+    (limit (new inlay-hint/Parameter 12 "limit:" (variant _ Some "limit = ")))]
+    (match (inlay-hint/parameters file (array/literal _ limit))
+      ((Ok (:array {position {line 0 character 12} textEdits (Some (:array {newText "limit = "}))})) true)
       (_ false))))
 ```
 
