@@ -21,6 +21,9 @@ Use `doc/tag` to inspect documentation tags and `doc/declaration` to extract pub
 - `tag/collect` reads a Markdown body such as the `markdown` field of a `comment/Block`.
   It reports tags at the start of prose lines, including unknown names.
   The value excludes the name and one separator.
+- `tag/try-collect-block` takes the original source and its `comment/Block`.
+  Each `tag/Located` pairs a tag with its half-open UTF-16 range from the `@` through the end of its source line.
+  The range excludes line breaks and comment prefixes even when the block mixes indentation and line endings.
 - `comment/examples` in [`std/comment`](https://github.com/dialect-x/dx/blob/v0.16.0/std/comment.dx) reads an entire dX source file.
   It returns half-open line ranges for closed `dx` fences immediately following a standalone `@example` in a module or leading declaration comment.
   Slice the original lines to retain indentation and source coordinates.

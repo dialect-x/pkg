@@ -315,6 +315,19 @@ On failure, `flow/AnnotationError` carries the verified `call/File`, a half-open
 The range covers the leading documentation or the whole declaration when no block is attached.
 Look up the file by its snapshot identity because a caller can reference a declaration in another module.
 
+For individual tag ranges, pass `flow/try-prepare-sourced` a function returning `(result/T (array/T flow/Sourced) flow/Problem)`.
+Pair each annotation with its original half-open UTF-16 span and give parsing errors their own span.
+Use a nonempty range inside the leading documentation or the declaration when there is no block.
+The reader checks those bounds and supplies the file identity.
+For a duplicate, the error points at the later annotation.
+
+Use `(diagnostic/evidence state finding)` with a warning from that same prepared snapshot.
+The returned `flow/Evidence` identifies both the producer's result annotation and the consumer's parameter annotation.
+Each has its own verified file and span.
+Notes have no pair.
+The ranges come from the prepared state and stay out of the version 1 exchange format.
+The [call tests](call.test.dx) resolve them after a report round trip.
+
 | Annotation | Meaning |
 | --- | --- |
 | `(ResultUnit unit)` | Labels this result for the unit rule. |
