@@ -322,7 +322,7 @@ The reader checks those bounds and supplies the file identity.
 For a duplicate, the error points at the later annotation.
 
 Use `(diagnostic/evidence state finding)` with a warning from that same prepared snapshot.
-The returned `flow/Evidence` identifies both the producer's result annotation and the consumer's parameter annotation.
+The returned `flow/Evidence` identifies the source annotation and the consumer's parameter annotation.
 Each has its own verified file and span.
 Notes have no pair.
 The ranges come from the prepared state and stay out of the version 1 exchange format.
@@ -363,6 +363,39 @@ A unit mismatch has different actual and expected labels.
 A repeated encoding has the same codec in both fields.
 Inspect `Report.details` for a stopped trace, an unlabeled producer, a different codec or budget exhaustion.
 Treat a report with unknown or exhausted inputs as incomplete even when it has no warnings.
+
+### Checking a parameter inside its own function
+
+A typed parameter can supply a value even when its function has no caller in this file.
+For example, the first input to the recursive call below expects milliseconds and receives nanoseconds.
+The second input receives the unit it expects.
+
+```dx
+; @param-unit now ms
+; @param-unit after ns
+(fn retry [(now i32/T) (after i32/T)] i32/T
+  (if (= now after) now (retry after after)))
+```
+
+Include `--bindings` in the call snapshot and pass `:parameters true` to `flow/try-prepare`, `flow/try-prepare-located` or `flow/try-prepare-sourced`.
+The provider now sees documented entry functions with checked parameters as well as the direct targets.
+A function in both groups keeps the compiler's declaration ID and is queried once.
+A function without a direct call uses minus one minus the declaration start as its ID.
+Only its parameter units can supply values inside the function.
+The encoding rule still considers results and their successful payloads.
+
+For a custom rule, inspect `facts.parameters` separately from `facts.sites` and pass `:parameters (variant _ Some accept)` to `call/origins`.
+The predicate receives a site with target `(Parameter owner slot local)`, a typed binder as its form and no arguments.
+Its ID is minus one minus the snapshot's binding ID.
+Handle this third variant in exhaustive matches on `call/Target`.
+Default searches consider only results.
+
+The first `Read` step identifies a use of that exact binding.
+Shadowed names, projections and missing binding facts cannot supply its unit.
+Two paths from the same parameter to one input give one comparison and a shortest path.
+A different input is checked independently.
+Use `(flow/parameter-at state (get warning primary))` on a diagnostic finding to recover the parameter name and the span of its name token.
+The [parameter tests](parameter.test.dx) exercise the recursive call, an uncalled entry and a partial branch.
 
 ## Writing a flow rule
 
@@ -419,6 +452,7 @@ One input can contribute both a warning and a note.
 
 Each finding starts with its severity and ID.
 The `at` span locates the producer or the place where tracing stopped.
+For a parameter it covers the typed binder and the first `read` leads to a use in the function.
 The `input` span covers the receiving call and the final number identifies its zero-based parameter slot.
 The `via` list runs from producer to use.
 Each step has a start and end followed by a binding ID for `read` or a forwarded parameter slot for `returned`.
