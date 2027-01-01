@@ -1,0 +1,85 @@
+(import chooser)
+(import entry)
+(import std/array)
+(import std/text)
+
+(struct Stop [(code i32/T) (name text/T)])
+
+(fn stops [(query text/T)] (array/T Stop)
+  (let/* [
+    (north (new Stop 19 "North"))
+    (south (new Stop 7 "South"))]
+    (match ()
+      (_ :when (text/= query "") (array/literal _ north south))
+      (_ :when (text/= query "s") (array/literal _ south))
+      (_ (array/literal _)))))
+
+(fn numbers [(_ text/T)] (array/T i32/T) (array/literal _ 13 8 21 3 55))
+
+(fn unused [(_ text/T)] (array/T i32/T) (trap))
+
+(fn sample [] (chooser/Model i32/T)
+  (chooser/load (chooser/resize ((chooser/create i32/T) 8) 2) numbers))
+
+(fn points [(s (chooser/Model i32/T)) (value i32/T)] bool/T
+  (match (chooser/current s) ((Some hit) (= hit value)) (_ false)))
+
+(test "loading uses the pending query and keeps the original record"
+  (let/* [
+    (empty (chooser/resize ((chooser/create Stop) 10) 1))
+    (pending (chooser/update empty (variant _ Char 115) (lambda [_] (array/literal _))))
+    (ready (chooser/load pending stops))
+    (missing (chooser/update ready (variant _ Char 120) stops))
+    (view (chooser/view missing))]
+    (and (match (chooser/current pending) ((None) true) (_ false))
+      (match (chooser/current ready) ((Some hit) (and (= (get hit code) 7) (text/= (get hit name) "South"))) (_ false))
+      (text/= (entry/value (chooser/draft ready)) "s")
+      (= (get view selected) -1) (= (get view first) 0) (= (get view count) 0)
+      (= (array/length (get view items)) 0)
+      (match (chooser/current missing) ((None) true) (_ false)))))
+
+(test "paging follows the selection and only visible absolute targets can be picked"
+  (let/* [
+    (initial (sample))
+    (next (chooser/update initial (variant _ PageDown) unused))
+    (view (chooser/view next))
+    (last (chooser/update next (variant _ PageDown) unused))
+    (back (chooser/update last (variant _ PageUp) unused))]
+    (and (points initial 13) (points next 21)
+      (= (get view first) 1) (= (get view selected) 2) (= (get view count) 5)
+      (= (array/length (get view items)) 2) (= (array/get (get view items) 0) 8)
+      (points (chooser/pick next 1) 8)
+      (chooser/same next (chooser/pick next 0))
+      (chooser/same next (chooser/pick next 3))
+      (chooser/same next (chooser/pick next -1))
+      (points last 55) (points back 21)
+      (points (chooser/update back (variant _ WheelUp 0 0) unused) 8)
+      (points (chooser/update back (variant _ WheelDown 0 0) unused) 3))))
+
+(test "zero rows hide the selection and disable navigation until a resize"
+  (let/* [
+    (s (chooser/update (sample) (variant _ Down) unused))
+    (hidden (chooser/resize s -1))
+    (again (chooser/resize (chooser/update hidden (variant _ Down) unused) 1))
+    (large (chooser/resize again 2147483647))]
+    (and (! (chooser/same s hidden))
+      (match (chooser/current hidden) ((None) true) (_ false))
+      (= (array/length (get (chooser/view hidden) items)) 0)
+      (chooser/same hidden (chooser/pick hidden 1))
+      (points again 8) (= (get (chooser/view again) first) 1)
+      (= (get (chooser/view large) first) 0)
+      (= (array/length (get (chooser/view large) items)) 5))))
+
+(test "only a changed query or a new source resets focus"
+  (let/* [
+    (s (chooser/update (sample) (variant _ Char 97) numbers))
+    (next (chooser/pick s 1))
+    (left (chooser/update next (variant _ Left) unused))
+    (cleared (chooser/update left (variant _ Char 21) numbers))
+    (loaded (chooser/load next numbers))]
+    (and (points left 8) (! (chooser/same next left))
+      (chooser/same left (chooser/update left (variant _ Enter) unused))
+      (chooser/same left (chooser/update left (variant _ Interrupt) unused))
+      (points cleared 13) (points loaded 13)
+      (text/= (entry/value (chooser/draft loaded)) "a")
+      (text/= (entry/value (chooser/draft cleared)) ""))))
