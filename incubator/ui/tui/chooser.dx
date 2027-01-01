@@ -1,0 +1,84 @@
+; @module Selects a typed value from matches that update while editing a query.
+
+(import disclosure)
+(import entry)
+(import input)
+(import std/array)
+(import std/equal)
+(import std/option)
+(import std/text)
+
+; Retains the draft, matches and viewport without storing a callback.
+(export/struct/opaque (Model A) [(draft entry/T) (hits (array/T A)) (rows i32/T) (focus disclosure/Model)])
+
+; Describes the visible slice of the matches in display order.
+; First and selected are absolute zero-based indices.
+; Selected is -1 for no matches.
+(export/struct (View A) [(first i32/T) (selected i32/T) (count i32/T) (items (array/T A))])
+
+; Creates an empty chooser with a query limit in UTF-16 code units and no visible rows.
+(export/fn (create A) [(limit i32/T)] (Model A) :effects []
+  (new Model (entry/create limit) (array/literal _) 0 (disclosure/initial)))
+
+; Returns the editable query for use with entry/value or entry/prompt.
+(export/fn (draft A) [(s (Model A))] entry/T :effects [] (get s draft))
+
+(fn (count A) [(s (Model A))] i32/T (array/length (get s hits)))
+
+(fn (apply-event A) [(s (Model A)) (event disclosure/Event)] (Model A)
+  (with s {focus (disclosure/update (get s focus) event (count s)
+    (new disclosure/Window (get s rows) 0 0) 0)}))
+
+; Sets the number of drawable rows, following the selection when it becomes visible.
+; A nonpositive capacity hides the selection without losing it.
+(export/fn (resize A) [(s (Model A)) (rows i32/T)] (Model A) :effects []
+  (apply-event (with s {rows (if (< rows 0) 0 rows)}) (variant _ Refresh)))
+
+; Applies the current query to a new source and focuses the first match.
+; Find supplies values in display order and must leave the returned array unchanged.
+(export/fn (load A) [(s (Model A)) (find (-> text/T (array/T A) :effects []))] (Model A) :effects []
+  (apply-event (with s {hits (apply find (entry/value (draft s))), focus (disclosure/initial)}) (variant _ Refresh)))
+
+; Returns the focused value only when at least one row is visible.
+(export/fn (current A) [(s (Model A))] (option/T A) :effects []
+  (if (= (get s rows) 0) (variant _ None)
+    (array/maybe-get (get s hits) (get (get s focus) selected))))
+
+(fn (visible A) [(s (Model A))] i32/T
+  (let remaining (- (count s) (get (get s focus) first))
+    (if (< remaining (get s rows)) remaining (get s rows))))
+
+; Copies just the visible values, keeping their original types.
+(export/fn (view A) [(s (Model A))] (View A) :effects []
+  (let first (get (get s focus) first)
+    (new View first (get (get s focus) selected) (count s)
+      (array/init (visible s) (lambda [i] (array/get (get s hits) (+ first i)))))))
+
+; Focuses an absolute match index from the current visible frame without submitting it.
+(export/fn (pick A) [(s (Model A)) (index i32/T)] (Model A) :effects []
+  (let first (get (get s focus) first)
+    (if (or (< index first) (>= index (+ first (visible s)))) s
+      (navigate s (variant _ Select index)))))
+
+(fn (navigate A) [(s (Model A)) (event disclosure/Event)] (Model A)
+  (if (= (get s rows) 0) s (apply-event s event)))
+
+; Edits with entry/update and reruns find only when the query text changes.
+; Up, Down, page keys and wheel events move focus.
+; The caller checks pointer targets and handles submission and cancellation.
+(export/fn (update A) [(s (Model A)) (event input/Event)
+  (find (-> text/T (array/T A) :effects []))] (Model A) :effects []
+  (match event
+    ((:or (Up) (WheelUp _ _)) (navigate s (variant _ Up)))
+    ((:or (Down) (WheelDown _ _)) (navigate s (variant _ Down)))
+    ((PageUp) (navigate s (variant _ PageUp)))
+    ((PageDown) (navigate s (variant _ PageDown)))
+    (_ (let next (with s {draft (entry/update (draft s) event)})
+      (if (text/= (entry/value (draft s)) (entry/value (draft next))) next (load next find))))))
+
+; Compares two views of the same source under the same matching rule.
+; Invalidate the previous view after loading a new source.
+(export/fn (same A) [(a (Model A)) (b (Model A))] bool/T :effects []
+  (and (equal/same (draft a) (draft b)) (= (get a rows) (get b rows))
+    (= (get (get a focus) selected) (get (get b focus) selected))
+    (= (get (get a focus) first) (get (get b focus) first))))

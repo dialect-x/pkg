@@ -236,6 +236,49 @@ If an edit joins neighboring graphemes, the cursor moves to the end of the joine
 The limit applies to the whole draft.
 An insertion that would exceed it leaves the draft unchanged.
 
+## Choose a value while typing
+
+Use [Chooser](chooser.dx) when each edit should filter or reorder the list.
+The caller supplies a pure function from the query text to an array of matching values.
+For ranked matches, build an index once with [Editing](../../../stable/ui/editing/choice.dx) and call `choice/find` inside that function.
+The TUI package also works with a simple predicate.
+
+```dx
+(import chooser)
+(import entry)
+(import std/array)
+(import std/text)
+
+(struct Stop [(id i32/T) (name text/T)])
+
+(fn find [(query text/T)] (array/T Stop)
+  (array/filter (array/literal _ (new Stop 8 "East") (new Stop 3 "West"))
+    (lambda [stop] (text/starts-with (get stop name) query))))
+
+(test "filter the list and return the original stop"
+  (let/* [
+    (s (chooser/resize ((chooser/create Stop) 32) 4))
+    (all (chooser/load s find))
+    (west (chooser/update all (variant _ Char 87) find))
+    (view (chooser/view west))]
+    (and (text/= (entry/prompt (chooser/draft west) 10) "W_")
+      (= (get view count) 1) (= (get view selected) 0)
+      (match (chooser/current west) ((Some stop) (= (get stop id) 3)) (_ false)))))
+```
+
+Pass the number of drawable list rows to `resize`, excluding any heading, prompt and footer.
+Each row of `view.items` corresponds to the absolute match index `view.first` plus its position in that slice.
+Use this index as a frame target and pass hits from the current visible frame to `pick`.
+Forward wheel events only over the list.
+Picking and navigating only change focus.
+The caller handles Enter and cancellation, including any checks on clipped labels.
+
+While waiting for data, use a matcher that returns an empty array.
+Call `load` when the data arrives or the matching rule changes.
+It preserves the draft, reruns the query and starts at the first match.
+Discard old frame targets after a change and compare models with `same` only within one source and matching rule.
+For a search that keeps the original row numbers, use [Search](#search-without-changing-row-numbers).
+
 ## Search without changing row numbers
 
 [Search](search.dx) is an optional model for a fixed set of rows.
