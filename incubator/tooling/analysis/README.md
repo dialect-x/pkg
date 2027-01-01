@@ -235,7 +235,9 @@ An alias around `:or` names the whole subject across alternatives.
 Bindings inside `:or` stay unknown because the checked token comes from the first alternative and another alternative can bind a field instead.
 In `(if/let (:as 1 x) (load) :when (positive x) x fallback)`, both reads of `x` lead to `(load)`.
 The returned value uses the read in the successful branch.
-Other pattern variables stay unknown even when they shadow a local with a known initializer.
+Other pattern variables have no whole-value initializer even when they shadow a local with a known initializer.
+For the [successful result check](#checking-typed-annotations), a local that names an entire `Ok` payload has a separate `payload` field.
+If constructing `binding/Local` positionally, supply a final `(variant _ None)` for ordinary bindings.
 Breadth-first traversal visits each distinct form once per argument and retains one shortest path per producer.
 On equal-length paths the first arm wins.
 Flow paths share immutable list tails.
@@ -327,7 +329,7 @@ Each has its own verified file and span.
 Notes have no pair.
 The ranges come from the prepared state and stay out of the version 1 exchange format.
 The [call tests](call.test.dx) resolve them after a report round trip.
-When updating an exhaustive match on `call/Step` or `flow/Annotation`, handle `Success`, `EncodeOk` and `DecodeOk`.
+When updating an exhaustive match on `call/Step` or `flow/Annotation`, handle `Success`, `ReadOk`, `EncodeOk` and `DecodeOk`.
 
 | Annotation | Meaning |
 | --- | --- |
@@ -344,15 +346,29 @@ The second call receives only the successful payload.
 A branch that passes the whole result to another function has no payload label.
 The [encoding tests](encoding.test.dx) follow two calls to one generic encoder across a shared alias and distinguish these branches.
 
-The encoding rule follows one `try/result` per path when a referenced declaration has a payload annotation.
-This includes pipeline stages and `:map-error`.
+The encoding rule follows one successful extraction per path when a referenced declaration has a payload annotation.
+For `try/result`, this includes pipeline stages and `:map-error`.
 The error mapper cannot produce a successful value.
+
+With `dx calls --bindings`, the following example also warns on the second call.
+
+```dx
+(match (escape part)
+  ((Ok value) (escape value))
+  ((Err why) (variant _ Err why)))
+```
+
+A checked read of `value` links to the subject through the `Ok` pattern in a `match` arm or an `if/let`.
+An alias around the payload such as `(Ok (:as _ value))` gets the same link.
+An alias around the entire result such as `(:as (Ok _) whole)` still requires extraction.
+The rule leaves `Err`, alternatives inside `:or` and projections of individual payload fields unknown.
 Nested extractions and calls without a known result remain incomplete.
 A matching `DecodeOk` ends the trace at its extracted value.
 Whole results and successful payloads use separate labels and a declaration can have only one encoding result.
 
-For a custom rule, pass `:success true` to `call/origins` and check for a `Success` step in each returned path.
-The operand costs a visit and a second extraction stops the path.
+For a custom rule, pass `:success true` to `call/origins` and check for a `Success` or `ReadOk` step in each returned path.
+A `ReadOk` step gives the pattern span and the checked read with its binding ID.
+The read and its subject each cost a visit and a second extraction stops the path.
 The default search still stops before extracting a payload.
 Neither search treats a helper that propagates an error as a function that always forwards its parameter unchanged.
 
@@ -462,6 +478,8 @@ The other steps are `then`, `else`, `arm`, `last` and `body`.
 Version 1 uses `arm` for a match arm, a handler or the implicit `Ok` arm of `try/result`.
 The reader identifies a `Success` step from the verified source and checks that the previous step is in the operand.
 Earlier readers can display its range as an ordinary `arm`.
+An explicit `ReadOk` is a version 1 `read` with its original span and binding ID.
+Use the collected findings before serialization for the additional pattern span because the reader returns an ordinary `Read` for that step.
 
 | Severity | ID | Payload after the path |
 | --- | --- | --- |
