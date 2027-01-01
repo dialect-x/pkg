@@ -378,7 +378,8 @@ The second input receives the unit it expects.
 ```
 
 Include `--bindings` in the call snapshot and pass `:parameters true` to `flow/try-prepare`, `flow/try-prepare-located` or `flow/try-prepare-sourced`.
-The provider now sees documented entry functions with checked parameters as well as the direct targets.
+The provider also sees documented entry functions with checked parameters when they supply an argument to a unit-labelled input.
+An uncalled function with no such input cannot trigger an unrelated annotation error.
 A function in both groups keeps the compiler's declaration ID and is queried once.
 A function without a direct call uses minus one minus the declaration start as its ID.
 Only its parameter units can supply values inside the function.

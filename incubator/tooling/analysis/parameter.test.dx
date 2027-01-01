@@ -17,17 +17,21 @@
         "    (wait (if flag same (if flag elapsed (i64/from-i32 0))))))\n"
         "\n"
         "; @param-unit value ns\n"
-        "(fn wait [(value i64/T)] i64/T value)\n"))
+        "(fn wait [(value i64/T)] i64/T value)\n"
+        "\n"
+        "; @param-unit stale ms\n"
+        "(export/fn idle [(x i64/T)] i64/T x)\n"))
       out)))
 
 (fn snapshot [] text/T
   (text/format
-    "(calls 1 (file 0 \"time.dx\" \"sha256:c0192924ebb14cb6c826ba8cada5c7a81f3c0bb4254b55681192a6c11feb8aa7\")"
+    "(calls 1 (file 0 \"time.dx\" \"sha256:a6f4917f0dc8b8810d3f519bcbcb12a6b42bd0f0c533a4773717044f5f2651a5\")"
     " (decl 0 0 186 223 190 194) (call 0 103 159 (direct 0) (arg 0 109 158))"
-    " (bindings 1 (file \"time.dx\" \"sha256:c0192924ebb14cb6c826ba8cada5c7a81f3c0bb4254b55681192a6c11feb8aa7\")"
+    " (bindings 1 (file \"time.dx\" \"sha256:a6f4917f0dc8b8810d3f519bcbcb12a6b42bd0f0c533a4773717044f5f2651a5\")"
     " (bind 0 \"flag\" 43 47) (bind 1 \"elapsed\" 57 64) (bind 2 \"same\" 86 90)"
     " (read 0 113 117) (read 2 118 122) (read 0 127 131) (read 1 132 139) (read 1 91 98)"
-    " (bind 3 \"value\" 197 202) (read 3 217 222)))"))
+    " (bind 3 \"value\" 197 202) (read 3 217 222)"
+    " (bind 4 \"x\" 266 267) (read 4 282 283)))"))
 
 (fn annotations [(item call/Declaration)] (result/T (array/T flow/Annotation) text/T)
   (match item
@@ -132,4 +136,34 @@
           ({checked 2 unknown 0 warnings (:array {actual "ns" expected "ms"
             flow {producer {target (Parameter {id 0} 1 {id 1})} slot 0 steps (Link (Read {span {start 119}}) (Empty))}})} true)
           (_ false)))
+      (_ false))))
+
+(test "an unlabelled call never triggers the caller's parameter annotations"
+  (let load (lambda [(item call/Declaration)] (result/T (array/T flow/Annotation) text/T)
+    (if (= (get item id) 0) (variant _ Ok (array/literal flow/Annotation))
+      (raise "there is no receiving unit in this declaration")))
+    (match (result/and-then (call/try-parse (files) (snapshot)) (lambda [facts] (flow/try-prepare facts load :parameters true)))
+      ((Ok state)
+        (match (flow/units state 100) ({checked 0 unknown 0 warnings (:array)} true) (_ false)))
+      (_ false))))
+
+(test "an omitted unit-labelled input leaves the caller's annotations inactive"
+  (let/* [
+    (sources ((map/create text/T text/T)))
+    (_ (map/put sources "optional.dx" (text/format
+      "; @param-unit n ns\n"
+      "(fn wait [(n i32/T :default 0)] i32/T n)\n"
+      "; @param-unit stale s\n"
+      "(export/fn idle [(x i32/T)] i32/T (+ (wait) x))\n")))
+    (report (text/format
+      "(calls 1 (file 0 \"optional.dx\" \"sha256:7fd4b9586c406495fae77f0c22009dcd9f05e036680f597f07d3056679d52fc3\")"
+      " (decl 0 0 19 59 23 27) (call 0 119 125 (direct 0) (omitted 0))"
+      " (bindings 1 (file \"optional.dx\" \"sha256:7fd4b9586c406495fae77f0c22009dcd9f05e036680f597f07d3056679d52fc3\")"
+      " (bind 0 \"n\" 30 31) (read 0 57 58) (bind 1 \"x\" 100 101) (read 1 126 127)))"))
+    (load (lambda [(item call/Declaration)] (result/T (array/T flow/Annotation) text/T)
+      (if (= (get item id) 0) (variant _ Ok (array/literal flow/Annotation (variant _ ParameterUnit "n" "ns")))
+        (raise "there is no supplied unit in this declaration"))))]
+    (match (result/and-then (call/try-parse sources report) (lambda [facts] (flow/try-prepare facts load :parameters true)))
+      ((Ok state)
+        (match (flow/units state 100) ({checked 0 unknown 0 warnings (:array)} true) (_ false)))
       (_ false))))

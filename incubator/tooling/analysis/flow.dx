@@ -138,9 +138,28 @@
       ; Entry-only declarations cannot label call results or enable payload tracing.
       (if (>= (get item id) 0) (map/put encodings (get item id) codec) ())))))
 
+; A documented function without callers can supply a unit only inside its own body.
+; Check supplied arguments so a missing default cannot make an unrelated tag active.
+(fn receiving-calls [(sites (array/T call/Site)) (models (map/T i32/T Model))] (array/T i32/T)
+  (let starts (array/filter-map sites (lambda [site] (option/T i32/T)
+    (let model (try/option (lookup models site))
+      (if (array/any (get site inputs) (lambda [input]
+        (match (get input value)
+          ((Some _) (map/contains (get model parameters) (get input slot)))
+          (_ false))))
+        (variant _ Some (get (get site form) start))
+        (variant _ None)))))
+    (do (array/sort starts) starts)))
+
+(fn supplies [(item call/Declaration) (calls (array/T i32/T))] bool/T
+  (let/* [
+    (form (get item form))
+    (i (array/lower-bound calls (get form start)))]
+    (and (< i (array/length calls)) (< (array/get calls i) (get form end)))))
+
 ; Validates annotations once per target and retains the range of each label or error.
 ; Each range must fit in the leading documentation or the declaration if no documentation is attached.
-; @param parameters Also loads documented functions with checked entry parameters, including uncalled ones.
+; @param parameters Also loads documented entry functions that supply a unit-labelled argument.
 (export/fn try-prepare-sourced [(facts call/T) (annotations (-> call/Declaration (result/T (array/T Sourced) Problem)))
   (parameters bool/T :default false)]
   (result/T T AnnotationError)
@@ -158,10 +177,12 @@
         ((Indirect _) (variant _ Ok (+ count 1)))
         ((Direct item) (let _ (try/result (load item)) (variant _ Ok count)))
         ((Parameter _ _ _) (variant _ Ok count)))))))
-    (_ (if parameters
+    (calls (if (and parameters (> (array/length (get facts parameters)) 0))
+      (receiving-calls (get facts sites) measures) (array/literal i32/T)))
+    (_ (if (> (array/length calls) 0)
       (try/result (array/try-for-each (get facts parameters) (lambda [site] (result/T unit/T AnnotationError)
         (match (get site target)
-          ((Parameter item _ _)
+          ((Parameter item _ _) :when (supplies item calls)
             (let _ (try/result (load item))
               (variant _ Ok (match (result-of measures site)
                 ((Some _) (map/put inputs (snapshot/range (get site form)) site))
