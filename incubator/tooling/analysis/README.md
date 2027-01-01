@@ -281,6 +281,11 @@ Each referenced declaration is queried once, including when reached through seve
 The [tag reader](https://github.com/dialect-x/dx/blob/v0.16.0/support/flow-tag.dx) is one such provider.
 A tool can also supply annotations directly from its own metadata.
 
+Use `(flow/try-prepare-located facts annotations)` to display an annotation error at its source.
+On failure, `flow/AnnotationError` carries the verified `call/File`, a half-open UTF-16 `span` and the `message` from the provider or the validator.
+The range covers the leading documentation or the whole declaration when no block is attached.
+Look up the file by its snapshot identity because a caller can reference a declaration in another module.
+
 | Annotation | Meaning |
 | --- | --- |
 | `(ResultUnit unit)` | Labels this result for the unit rule. |
