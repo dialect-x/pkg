@@ -111,7 +111,7 @@
           (stack axis gap (array/literal _
             (new Slot (variant Size Share a) first)
             (new Slot (variant Size Share b) second)) r clip out))
-        ((Rows count height offset _) :when (or (<= count 0) (<= height 0)) ())
+        ((Rows count height _ _) :when (or (<= count 0) (<= height 0)) ())
         ((Rows count height offset make)
           (let/* [
             (scroll (high 0 offset))

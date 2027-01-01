@@ -7,7 +7,7 @@
 (import std/option)
 (import std/text)
 
-(fn view [(m i32/T) (w i32/T) (h i32/T)] (v/T i32/T) :effects []
+(fn view [(m i32/T) (w i32/T) (_ i32/T)] (v/T i32/T) :effects []
   (v/row (array/literal _
     (v/fill (v/button 1 "Add" 1))
     (v/fill (v/label (if (< w 100) 1 2) (text/format m))))))
@@ -69,8 +69,8 @@
 
 (fn loading [] (p/T i32/T e/Reply)
   (p/element (r/command 0 (r/perform 99 (variant e/Operation Read) (lambda [reply] reply)))
-    (lambda [msg count] (r/stay (+ count 1))) (lambda [_] (array/literal _))
-    (lambda [n _w _h] (v/label 1 (text/format n)))))
+    (lambda [_ count] (r/stay (+ count 1))) (lambda [_] (array/literal _))
+    (lambda [n _ _] (v/label 1 (text/format n)))))
 
 (test "the host claims a job once and ignores unexpected or replayed replies"
   (let a (host/create (loading) 200 40)

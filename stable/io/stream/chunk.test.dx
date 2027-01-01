@@ -70,6 +70,6 @@
     (count (lambda [(sum i32/T) (bytes byte-array/T)] (variant (result/T i32/T text/T) Ok (+ sum (byte-array/length bytes)))))
     (reading (chunk/fold 0 (reader (array/literal _ (row 1) (variant _ Err "reset") (row 1)) read-calls) count))
     (stepping (chunk/fold 0 (reader (array/literal _ (row 1) (row 1)) step-calls)
-      (lambda [(sum i32/T) (bytes byte-array/T)] (variant (result/T i32/T text/T) Err "full"))))]
+      (lambda [(_ i32/T) (_ byte-array/T)] (variant (result/T i32/T text/T) Err "full"))))]
     (and (match reading ((Err "reset") true) (_ false)) (= (array/get read-calls 0) 2)
       (match stepping ((Err "full") true) (_ false)) (= (array/get step-calls 0) 1))))

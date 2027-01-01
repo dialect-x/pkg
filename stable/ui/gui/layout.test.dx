@@ -96,6 +96,16 @@
     (and (= (array/length boxes) 1) (= (l/hit boxes 10 45) 3241)
       (equal/same (get (array/get boxes 0) bounds) view))))
 
+(test "empty lists and nonpositive row heights never call the row builder"
+  (let/* [
+    (bounds (new l/Rect 0 0 100 30))
+    (row (lambda [(_ i32/T)] (l/Tree i32/T) (trap)))]
+    (and
+      (= (array/length (l/arrange (variant l/Tree Rows 0 10 2 row) bounds)) 0)
+      (= (array/length (l/arrange (variant l/Tree Rows -1 10 2 row) bounds)) 0)
+      (= (array/length (l/arrange (variant l/Tree Rows 5 0 2 row) bounds)) 0)
+      (= (array/length (l/arrange (variant l/Tree Rows 5 -1 2 row) bounds)) 0))))
+
 (test "a nested list past its last pixel stays empty when clipped"
   (let tree (variant l/Tree Rows 1 32 9 (lambda [_]
     (variant l/Tree Rows 10 10 2147483647 (lambda [i] (button i)))))
