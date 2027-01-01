@@ -79,6 +79,35 @@ To see how the batch reader separates the display path from the inner report, ru
 The abbreviated report exercises the envelope alone.
 The lint reader still needs a complete report and the matching source.
 
+### Checking saved snapshots together
+
+Use the [standalone reader](check.dx) with `--group` when you already have binding snapshots.
+Supply each source path, snapshot path and display label together in that order.
+The reader checks every source against its own snapshot before printing anything.
+
+```sh
+dir=$(mktemp -d)
+printf '%s\n' '(fn add [(x i32/T)] i32/T (let spare 1 (+ x 2)))' > "$dir/first.dx"
+printf '%s\n' '(fn scale [(x i32/T)] i32/T (* x 2))' > "$dir/second.dx"
+dx bindings "$dir/first.dx" > "$dir/first.bindings"
+dx bindings "$dir/second.dx" > "$dir/second.bindings"
+dx run --read-dir "$dir" incubator/tooling/analysis/check.dx --group --sexp -- \
+  first.dx first.bindings first.dx second.dx second.bindings second.dx
+rm "$dir/first.dx" "$dir/first.bindings" "$dir/second.dx" "$dir/second.bindings"
+rmdir "$dir"
+```
+
+The first report warns about `spare` and the second is clean.
+Add `--deny-warnings` before `--` for status 3 after both reports.
+A missing or stale input gives status 1 with no reports.
+The display label can differ from the staged file name.
+The reader opens only the first two paths in each triple and rejects symbolic links at those files.
+
+For a custom reader, pass the flat argument array and a callback to [`batch/try-map-inputs`](batch.dx).
+It validates the argument count and rejects empty fields before calling the callback.
+Callbacks run in order and stop at the first failure.
+Keep output until you have the complete result array if a partial report would mislead the caller.
+
 ## Reading lint reports
 
 Use [`lint/try-parse`](lint.dx) with source text and the output of `dx lint --sexp FILE`.
