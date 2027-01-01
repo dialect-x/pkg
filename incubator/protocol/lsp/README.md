@@ -1,6 +1,6 @@
 # Language Server Protocol
 
-Use `document` to maintain a versioned text buffer, `edit` to prepare replacements, `navigation` to group call sites and `diagnostic` to publish project errors.
+Use `document` to maintain a versioned text buffer, `edit` to prepare replacements, `navigation` to group call sites, `signature` to highlight a parameter and `diagnostic` to publish project errors.
 These modules use [LSP positions](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#position) with zero-based lines and UTF-16 code units.
 They work with the [collection toolchain](../../../README.md#find-a-package) and need no editor or host imports.
 
@@ -73,6 +73,34 @@ For incoming calls, send `navigation/incoming` a `navigation/Site` for each call
 For outgoing calls, give `navigation/outgoing` the callee and the same range in the caller.
 Both preserve encounter order and group by URI and the start of the declaration’s name.
 Use `json/of` for the response body and `std/jsonrpc` for the envelope.
+
+## Show the active parameter
+
+Resolve the call in your language first.
+Build a `signature/Candidate` for each overload with its complete label, parameter spans and optional plain text documentation.
+Offsets measure UTF-16 code units in the displayed label.
+An invalid span in any candidate rejects the whole reply.
+Use `signature/help` with a zero-based active overload and omit `:parameter` when there is no active parameter.
+Serialize the result with `json/write` for [signature help](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_signatureHelp).
+
+Use `:offsets true` only when the client advertises `textDocument.signatureHelp.signatureInformation.parameterInformation.labelOffsetSupport`.
+Otherwise the server sends the exact parameter text.
+For example, the offsets below distinguish the second `n` from the first.
+
+```dx
+(import signature)
+(import std/array)
+
+(test "highlight the second argument"
+  (let/* [
+    (params (array/literal _
+      (new signature/Span 4 5 (variant _ None))
+      (new signature/Span 7 8 (variant _ Some "Upper bound."))))
+    (item (new signature/Candidate "max(n, n)" params (variant _ Some "Chooses the larger value.")))]
+    (match (signature/help (array/literal _ item) :parameter 1 :offsets true)
+      ((Ok {activeSignature 0 activeParameter (Some 1)}) true)
+      (_ false))))
+```
 
 ## Publish project diagnostics
 
