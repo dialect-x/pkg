@@ -1,6 +1,6 @@
 # Language Server Protocol
 
-Use `document` to maintain a versioned text buffer, `edit` to prepare replacements, `inlay-hint` to label arguments, `navigation` to group call sites, `signature` to highlight a parameter and `diagnostic` to publish project errors.
+Use `document` to maintain a versioned text buffer, `edit` to prepare replacements, `completion` to replace a word and insert an import, `inlay-hint` to label arguments, `navigation` to group call sites, `signature` to highlight a parameter and `diagnostic` to publish project errors.
 These modules use [LSP positions](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#position) with zero-based lines and UTF-16 code units.
 They work with the [collection toolchain](../../../README.md#find-a-package) and need no editor or host imports.
 
@@ -65,6 +65,36 @@ Only send annotated edits when the client supports them and include each referen
 `Overlap` identifies a conflicting span after ordering by start.
 Both report the zero-based index in the caller's array.
 Prepare all documents successfully before sending the workspace edit.
+
+## Complete a call and add an import
+
+Use `completion/item` to build one [completion item](https://github.com/microsoft/language-server-protocol/blob/gh-pages/_specifications/lsp/3.17/language/completion.md) for a plain-text replacement.
+Pass the cursor and every edit as UTF-16 offsets into one snapshot.
+The main edit must cover the cursor on a single line.
+An insertion can start and end at the cursor.
+Additional edits such as an import can change other lines.
+Use distinct starting positions, keep edits disjoint and omit change annotations.
+
+```dx
+(import completion)
+(import document)
+(import edit)
+(import std/array)
+
+(test "choose a function and add its import"
+  (let/* [
+    (file (document/open (new document/Item "untitled:menu" "dx" 2 "(menu/pr 5)")))
+    (name (new edit/Span 6 8 "price" (variant _ None)))
+    (add (new edit/Span 0 0 "(import menu)\n\n" (variant _ None)))]
+    (match (completion/item file 8 "price" name :additional (array/literal _ add) :description "menu")
+      ((Ok {textEdit {newText "price"} additionalTextEdits (Some (:array {newText "(import menu)\n\n"}))}) true)
+      (_ false))))
+```
+
+Pass `:detail` for a signature and `:documentation` for the description shown on selection.
+Use `:description` for a provider name when the client supports label details.
+Encode the result with `json/write`.
+The item omits `additionalTextEdits` when the replacement stands alone.
 
 ## Report calls
 
