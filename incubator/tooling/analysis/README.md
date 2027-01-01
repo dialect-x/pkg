@@ -125,6 +125,8 @@ The reader keeps `Unknown` for version 1.
 Use `lint/discards` to find the name spans of unread direct `let` and `let/*` bindings.
 For example, in `(let (price i32/T) (read-price) 0)` the suggestion covers only `price`.
 Replacing it with `_` keeps both the type annotation and the call to `read-price`.
+To preview every eligible change in one revision, pass the entry text and its trusted binding report to `lint/preview-discards`.
+The result preserves the rest of the file, including its line endings.
 Check the edited file before applying a suggestion.
 There are no suggestions for version 1 reports, parameters or patterns, even when a constructor is named `let`.
 
