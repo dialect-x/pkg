@@ -327,6 +327,7 @@ Each has its own verified file and span.
 Notes have no pair.
 The ranges come from the prepared state and stay out of the version 1 exchange format.
 The [call tests](call.test.dx) resolve them after a report round trip.
+When updating an exhaustive match on `call/Step` or `flow/Annotation`, handle `Success`, `EncodeOk` and `DecodeOk`.
 
 | Annotation | Meaning |
 | --- | --- |
@@ -334,6 +335,26 @@ The [call tests](call.test.dx) resolve them after a report round trip.
 | `(ParameterUnit name unit)` | Checks the named parameter against the expected unit. |
 | `(Encode name codec)` | Marks the named parameter as input to an encoder and the result as encoded. |
 | `(Decode codec)` | Marks this result as decoded for one codec. |
+| `(EncodeOk name codec)` | Checks the named input and labels the `Ok` payload as encoded. |
+| `(DecodeOk codec)` | Marks the `Ok` payload as decoded for one codec. |
+
+Use `EncodeOk` for an encoder that can fail.
+For example, if `escape` returns a result, `(escape (try/result (escape part)))` can encode a component twice.
+The second call receives only the successful payload.
+A branch that passes the whole result to another function has no payload label.
+The [encoding tests](encoding.test.dx) follow two calls to one generic encoder across a shared alias and distinguish these branches.
+
+The encoding rule follows one `try/result` per path when a referenced declaration has a payload annotation.
+This includes pipeline stages and `:map-error`.
+The error mapper cannot produce a successful value.
+Nested extractions and calls without a known result remain incomplete.
+A matching `DecodeOk` ends the trace at its extracted value.
+Whole results and successful payloads use separate labels and a declaration can have only one encoding result.
+
+For a custom rule, pass `:success true` to `call/origins` and check for a `Success` step in each returned path.
+The operand costs a visit and a second extraction stops the path.
+The default search still stops before extracting a payload.
+Neither search treats a helper that propagates an error as a function that always forwards its parameter unchanged.
 
 Use `(flow/units state budget)` and `(flow/encoding state budget)` on the prepared state.
 The rules share a call index and keep separate summaries of which functions return a parameter unchanged.
@@ -403,6 +424,9 @@ The `via` list runs from producer to use.
 Each step has a start and end followed by a binding ID for `read` or a forwarded parameter slot for `returned`.
 An `applied` step stores the invocation range, written lambda range and forwarded slot in that order.
 The other steps are `then`, `else`, `arm`, `last` and `body`.
+Version 1 uses `arm` for a match arm, a handler or the implicit `Ok` arm of `try/result`.
+The reader identifies a `Success` step from the verified source and checks that the previous step is in the operand.
+Earlier readers can display its range as an ordinary `arm`.
 
 | Severity | ID | Payload after the path |
 | --- | --- | --- |
