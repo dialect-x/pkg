@@ -137,3 +137,65 @@
     (patch (new prose/Patch at low end))]
     (and (text/= (option/value-or (prose/patched high patch) "") "🌱")
       (option/is-none (prose/patched high (with patch {selection (with end {range at})}))))))
+
+(test "transpose follows a backwards selection across unequal spans and retains the gap"
+  (let/* [
+    (s "L🍎A ! blueR")
+    (red (new prose/Range 1 4))
+    (blue (new prose/Range 7 11))
+    (pick (new prose/Selection (new prose/Range 1 3) true))]
+    (match (prose/transpose s red blue pick)
+      ((Some next)
+        (let/* [
+          (selection (get next selection))
+          (span (get selection range))
+          (body (option/value-or (prose/patched s next) ""))]
+          (and (text/= body "Lblue ! 🍎AR") (get selection backward)
+            (= (get span start) 8) (= (get span end) 10)
+            (match (prose/transpose body (new prose/Range 8 11) (new prose/Range 1 5) selection)
+              ((Some back) (and (= (get (get (get back selection) range) start) 1)
+                (text/= (option/value-or (prose/patched body back) "") s)))
+              (_ false)))))
+      (_ false))))
+
+(test "transpose accepts touching units and rejects overlapping, empty, foreign and split spans"
+  (let/* [
+    (s "🪁ab")
+    (left (new prose/Range 0 2))
+    (right (new prose/Range 2 4))
+    (pick (new prose/Selection (new prose/Range 2 2) false))]
+    (and (option/is-some (prose/transpose s left right pick))
+      (option/is-none (prose/transpose s left left pick))
+      (option/is-none (prose/transpose s left (new prose/Range 2 2) pick))
+      (option/is-none (prose/transpose s left right (new prose/Selection right false)))
+      (option/is-none (prose/transpose s (new prose/Range 1 2) right pick))
+      (option/is-none (prose/transpose s left right (new prose/Selection (new prose/Range 1 1) false))))))
+
+(test "transpose moves a caret between equal items without changing the text"
+  (let/* [
+    (s "🌱/🌱")
+    (a (new prose/Range 0 2))
+    (b (new prose/Range 3 5))
+    (caret (new prose/Selection (new prose/Range 5 5) false))]
+    (match (prose/transpose s b a caret)
+      ((Some patch)
+        (and (text/= (option/value-or (prose/patched s patch) "") s)
+          (match (get patch selection) ({range {start 2 end 2} backward false} true) (_ false))))
+      (_ false))))
+
+(test "transpose checks the pieces, the gap and the retained text before constructing a patch"
+  (let/* [
+    (hi (text/slice-code-units "🌱" 0 1))
+    (lo (text/slice-code-units "🌱" 1 2))
+    (a (new prose/Range 1 4))
+    (b (new prose/Range 7 10))
+    (pick (new prose/Selection a true))
+    (refuses (lambda [(s text/T)] (option/is-none (prose/transpose s a b pick))))]
+    (and (refuses (text/join (array/literal _ "[a" hi "b - xyz]") ""))
+      (refuses (text/join (array/literal _ "[abc " lo " xyz]") ""))
+      (refuses (text/join (array/literal _ "[abc - x" lo "z]") ""))
+      (refuses (text/join (array/literal _ hi "abc - xyz]") ""))
+      (refuses "[abc \r xyz]") (refuses "[ab\u0000 - xyz]")
+      (match (prose/transpose "[abc - xyz]\r\n" a b pick)
+        ((Some patch) (text/= (option/value-or (prose/patched "[abc - xyz]\r\n" patch) "") "[xyz - abc]\r\n"))
+        (_ false)))))
