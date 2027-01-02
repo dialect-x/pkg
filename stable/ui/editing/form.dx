@@ -24,8 +24,7 @@
 (export/fn remaining [(m T)] (array/T Field) :effects []
   (option/value-or (array/slice (get m items) (+ (index m) 1) (count m)) (array/literal _)))
 
-; Cache the fixed parts when changing fields. A keystroke inside a
-; field does not need to copy the rest of the buffer to check the edit.
+; Caches the fixed parts when changing fields so each keystroke can be checked without copying the buffer.
 (fn focus [(body text/T) (items (array/T Field)) (index i32/T) (finish i32/T)] T
   (let r (get (array/get items index) range)
     (new T items index finish body (text/slice-code-units body 0 (get r start))
