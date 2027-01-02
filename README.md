@@ -12,7 +12,7 @@ Browse [dX applications](https://github.com/dialect-x/app) to see the packages i
 
 ## Find a package
 
-Use [dX v0.39.0](https://github.com/dialect-x/dx/releases/tag/v0.39.0) to test the [stable](stable) and [incubator](incubator) packages together.
+Use [dX v0.55.0](https://github.com/dialect-x/dx/releases/tag/v0.55.0) to test the [stable](stable) and [incubator](incubator) packages together.
 The collection uses [explicit source exports](https://github.com/dialect-x/dx/blob/v0.26.0/releases/v0.26.0.md#upgrading-from-v0250).
 For dX v0.25.0, pin the [last collection with public declarations by default](https://github.com/dialect-x/pkg/tree/f3b429774dcd3c7032facb1450fe12006b34e17983b884de8c4d519e48452fc6).
 The [incubator](incubator) holds newer APIs.
@@ -51,6 +51,46 @@ Both read the existing library declarations without fetching dependencies.
 
 The table above highlights the subjects.
 The declarations are the package list, so adding a library needs no central index.
+
+### Find a package by module
+
+List the packages that expose `view`, then narrow the search to the web subject.
+
+```sh
+dx deps --registry --exposes view .
+dx deps --registry --exposes view --subject web --json .
+```
+
+The first search finds `mapped-file`, `gui` and `html`.
+The second finds just [HTML](stable/web/html) and gives its directory for a pin.
+Use [**dX: Find Workspace Package...**](https://github.com/dialect-x/dx/blob/v0.55.0/plugins/vscode/README.md#find-a-workspace-package) in VS Code to search the current declarations, including unsaved changes.
+
+### Try a commit before accepting it
+
+Start in the parent of this checkout with `pkg` as its directory name and no existing `client` or `review` directory.
+Search the committed tree, prepare a proposed dependency named `page` and try its API.
+
+```sh
+revision=$(git -C pkg rev-parse HEAD)
+dx new --lib client
+dx fetch --workspace . --registry ../pkg "$revision" \
+  --name html --exposes view --propose page review --with-lock client
+dx deps --workspace . --compare-lock --candidate review client
+dx eval --workspace . --project client --candidate review --import page/view \
+  '(view/render (view/text "Ada & Lin"))'
+```
+
+Expect `"Ada &amp; Lin" : text/T`.
+The proposal adds three files to the lock and leaves the client's saved manifest unchanged.
+The relative path `../pkg` starts in the client directory.
+For a shareable pin, use [a public repository and full revision](https://github.com/dialect-x/dx/blob/v0.55.0/releases/v0.55.0.md#find-the-html-library) instead.
+
+After reviewing `review/lib.dx` and `review/dx.lock`, accept the change and check the locked graph.
+
+```sh
+dx fetch --workspace . --accept-update review client
+dx fetch --workspace . --locked client
+```
 
 ### Search across subjects
 
