@@ -1,0 +1,109 @@
+(import escape)
+(import std/array)
+(import std/byte-array)
+(import std/option)
+(import std/result)
+(import std/vector)
+
+; Describes the padding, sign and radix prefix requested by one conversion.
+(export/struct Flags [(left bool/T) (zero bool/T) (alternate bool/T) (sign i32/T)])
+
+; Selects a literal size or a one-based operand containing a field size.
+(export/enum Size (Fixed i32/T) (Argument i32/T))
+
+; Identifies the conversion, preserving the radix and case for unsigned integers.
+(export/enum Kind (String) (Character) (Escaped) (Signed) (Unsigned i32/T bool/T))
+
+; Records the value operand separately from the operands for width and precision.
+(export/struct Field [(index i32/T) (kind Kind) (flags Flags) (width Size) (precision Size)])
+
+; Distinguishes a fully decoded literal from a conversion that will consume an operand.
+(export/enum Part (Literal byte-array/T) (Convert Field))
+
+; Holds one pass of a format and the number of operands each pass consumes.
+(export/struct Plan [(parts (array/T Part)) (stride i32/T)])
+
+(struct Cursor [(data byte-array/T) (mut at i32/T) (mut count i32/T) (mut numbered bool/T)])
+
+(fn peek [(c Cursor)] i32/T
+  (option/value-or (byte-array/maybe-get (get c data) (get c at)) -1))
+
+(fn step [(c Cursor)] unit/T (set c at (+ (get c at) 1)))
+
+(fn digits [(c Cursor) (value i32/T)] (result/T i32/T i32/T)
+  (let d (- (peek c) 48)
+    (if (or (< d 0) (> d 9)) (variant _ Ok value)
+      (if (or (> value 214748364) (and (= value 214748364) (> d 7))) (raise (get c at))
+        (do (step c) (digits c (+ (* 10 value) d)))))))
+
+(fn index [(c Cursor)] (result/T i32/T i32/T)
+  (let/* [
+    (start (get c at))
+    (value (try/result (digits c 0)))]
+    (if (!= (peek c) 36)
+      (do (set c at start) (variant _ Ok 0))
+      (if (or (= value 0) (and (> (get c count) 0) (! (get c numbered)))) (raise start)
+        (do
+          (step c)
+          (set c numbered true)
+          (if (> value (get c count)) (set c count value) ())
+          (variant _ Ok value))))))
+
+(fn next [(c Cursor)] (result/T i32/T i32/T)
+  (if (get c numbered) (raise (get c at))
+    (do (set c count (+ (get c count) 1)) (variant _ Ok (get c count)))))
+
+(fn flags [(c Cursor) (f Flags)] Flags
+  (let updated (match (peek c)
+    (45 (with f {left true}))
+    (48 (with f {zero true}))
+    (35 (with f {alternate true}))
+    (43 (with f {sign 43}))
+    (32 (if (= (get f sign) 43) f (with f {sign 32})))
+    (_ (return f)))
+    (do (step c) (flags c updated))))
+
+(fn size [(c Cursor)] (result/T Size i32/T)
+  (if (= (peek c) 42)
+    (do (step c) (variant _ Ok (variant _ Argument (try/result (next c)))))
+    (variant _ Ok (variant _ Fixed (try/result (digits c 0))))))
+
+(fn kind [(c Cursor)] (result/T Kind i32/T)
+  (variant _ Ok (match (peek c)
+    (115 (variant _ String))
+    (99 (variant _ Character))
+    (98 (variant _ Escaped))
+    ((:or 100 105) (variant _ Signed))
+    (117 (variant _ Unsigned 10 false))
+    (111 (variant _ Unsigned 8 false))
+    (120 (variant _ Unsigned 16 false))
+    (88 (variant _ Unsigned 16 true))
+    (_ (raise (get c at))))))
+
+(fn field [(c Cursor)] (result/T Field i32/T)
+  (let/* [
+    (_ (step c))
+    (specified (try/result (index c)))
+    (format (flags c (new Flags false false false 0)))
+    (width (try/result (size c)))
+    (precision (if (= (peek c) 46)
+      (do (step c) (try/result (size c))) (variant Size Fixed -1)))
+    (position (if (= specified 0) (try/result (next c)) specified))
+    (conversion (try/result (kind c)))]
+    (do (step c) (variant _ Ok (new Field position conversion format width precision)))))
+
+; Parses a fresh UTF-8 format buffer once, returning the byte offset of an invalid directive.
+(export/fn parse [(data byte-array/T)] (result/T Plan i32/T)
+  (let/* [
+    (c (new Cursor data 0 0 false))
+    (parts ((vector/create Part)))]
+    (do
+      (while (< (get c at) (byte-array/length data))
+        (let part (escape/read data (get c at) false)
+          (do
+            (set c at (get part end))
+            (if (> (byte-array/length (get part bytes)) 0)
+              (vector/push parts (variant _ Literal (get part bytes))) ())
+            (if (< (get c at) (byte-array/length data))
+              (vector/push parts (variant _ Convert (try/result (field c)))) ()))))
+      (variant _ Ok (new Plan (array/of-vector parts) (get c count))))))

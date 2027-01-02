@@ -1,0 +1,85 @@
+(import std/byte-array)
+(import std/hex)
+(import std/option)
+
+; Distinguishes a partially consumed operand from a saturated conversion.
+(export/enum Quality (Exact) (Partial) (Range))
+
+; Carries the resulting bit pattern even when printf must issue a diagnostic.
+(export/struct Value [(bits i64/T) (quality Quality)])
+
+(fn zero [] i64/T (i64/literal "0"))
+
+(fn get-byte [(bytes byte-array/T) (at i32/T)] i32/T
+  (option/value-or (byte-array/maybe-get bytes at) -1))
+
+(fn skip [(bytes byte-array/T) (at i32/T)] i32/T
+  (match (get-byte bytes at)
+    ((:or 32 (:range 9 13)) (skip bytes (+ at 1)))
+    (_ at)))
+
+(fn radix [(bytes byte-array/T) (start i32/T)] i32/T
+  (if (!= (get-byte bytes start) 48) 10
+    (match (get-byte bytes (+ start 1))
+      ((:or 120 88) 16)
+      ((:or 98 66) 2)
+      (_ 8))))
+
+(fn maximum [(unsigned bool/T) (negative bool/T)] i64/T
+  (if unsigned (i64/literal "-1")
+    (if negative (i64/literal "-9223372036854775808") (i64/literal "9223372036854775807"))))
+
+(struct Scale [(base i32/T) (negative bool/T) (limit i64/T) (cutoff i64/T) (last i32/T)])
+
+(fn magnitude [(bytes byte-array/T) (at i32/T) (scale Scale) (value i64/T)] Value
+  (let d (hex/digit-or (get-byte bytes at) 16)
+    (match d
+      (_ :when (>= d (get scale base))
+        (new Value (if (get scale negative) (i64/- (zero) value) value)
+          (if (= at (byte-array/length bytes)) (variant _ Exact) (variant _ Partial))))
+      (_ :when (or (i64/greater-unsigned value (get scale cutoff))
+        (and (i64/= value (get scale cutoff)) (> d (get scale last))))
+        (new Value (get scale limit) (variant _ Range)))
+      (_ (magnitude bytes (+ at 1) scale
+        (i64/+ (i64/* value (i64/from-i32 (get scale base))) (i64/from-i32 d)))))))
+
+; Parses a C-style integer or a quoted byte.
+; Missing operands use zero.
+(export/fn parse [(bytes byte-array/T) (unsigned bool/T)] Value
+  (let/* [
+    (n (byte-array/length bytes))
+    (_ (if (= n 0) (return (new Value (zero) (variant _ Exact))) ()))
+    (_ (match (byte-array/get bytes 0)
+      ((:or 34 39)
+        (let char (option/value-or (byte-array/maybe-get bytes 1) 0)
+          (return (new Value (i64/from-i32 char) (variant _ Exact)))))
+      (_ ())))
+    (sign (skip bytes 0))
+    (negative (= (get-byte bytes sign) 45))
+    (start (if (or negative (= (get-byte bytes sign) 43)) (+ sign 1) sign))
+    (base (radix bytes start))
+    (first (if (or (= base 16) (= base 2)) (+ start 2) start))
+    (limit (maximum unsigned negative))
+    (r (i64/from-i32 base))
+    (cutoff (i64/div-unsigned limit r))
+    (last (i64/low-bits (i64/rem-unsigned limit r)))
+    (scale (new Scale base negative limit cutoff last))]
+    (if (>= first n) (new Value (zero) (variant _ Partial))
+      (magnitude bytes first scale (zero)))))
+
+(fn put-digits [(out byte-array/T) (at i32/T) (n i64/T) (r i64/T) (upper bool/T)] i32/T
+  (let/* [
+    (digit (i64/low-bits (i64/rem-unsigned n r)))
+    (next (i64/div-unsigned n r))]
+    (do
+      (byte-array/set out at (+ digit (if (< digit 10) 48 (if upper 55 87))))
+      (if (i64/is-zero next) at (put-digits out (- at 1) next r upper)))))
+
+; Emits an unsigned magnitude in base 8, 10 or 16.
+(export/fn digits [(bits i64/T) (base i32/T) (upper bool/T)] byte-array/T
+  (let/* [
+    (out (byte-array/create 22))
+    (at (put-digits out 21 bits (i64/from-i32 base) upper))]
+    (match (byte-array/slice out at 22)
+      ((Some bytes) bytes)
+      (_ (trap)))))
