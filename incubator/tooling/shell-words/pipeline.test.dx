@@ -1,0 +1,96 @@
+(import pipeline)
+(import std/array)
+(import std/process)
+(import std/text)
+
+(fn cat [] process/Stage (new process/Stage {argv (array/literal _ "/bin/cat")}))
+
+(fn redirect [(action process/StreamAction)] (array/T process/Stage)
+  (array/literal _ (cat) (with (cat) {streams (array/literal _ action)})))
+
+(test "a pipeline preview combines literal arguments, environment values and paths"
+  (let/* [
+    (left (new process/Stage {
+      argv (array/literal _ "/usr/bin/printf" "%s" "a b" "")
+      env (array/literal _ (variant _ Set "TAG_9" "don't") (variant _ Set "EMPTY" ""))}))
+    (right (with (cat) {streams (array/literal _ (variant _ Write (variant _ Stdout) "out $x"))}))]
+    (match (pipeline/preview (array/literal _ left right))
+      ((Ok "TAG_9='don'\\''t' EMPTY='' '/usr/bin/printf' '%s' 'a b' '' | '/bin/cat' 1>'out $x'") true)
+      (_ false))))
+
+(test "redirection order and duplicate direction are preserved"
+  (let actions (array/literal process/StreamAction
+    (variant _ Read (variant _ Stdin) "a b")
+    (variant _ Duplicate (variant _ Stderr) (variant _ Stdout))
+    (variant _ Write (variant _ Stdout) "out")
+    (variant _ Append (variant _ Stderr) "error's")
+    (variant _ Duplicate (variant _ Stdout) (variant _ Stderr)))
+    (match (pipeline/preview (array/literal _ (with (cat) {streams actions})))
+      ((Ok "'/bin/cat' <'a b' 2>&1 1>'out' 2>>'error'\\''s' 1>&2") true)
+      (_ false))))
+
+(test "a preview needs stages with absolute programs"
+  (and
+    (match (pipeline/preview (array/literal _)) ((Err (Empty)) true) (_ false))
+    (match (pipeline/preview (array/literal _ (with (cat) {argv (array/literal _)})))
+      ((Err (Program 0)) true)
+      (_ false))
+    (match (pipeline/preview (array/literal _ (cat) (with (cat) {argv (array/literal _ "cat")})))
+      ((Err (Program 1)) true)
+      (_ false))))
+
+(test "unsupported edits are reported where they occur"
+  (let/* [
+    (set (variant process/EnvironmentEdit Set "_KEY" "kept"))
+    (unset (variant process/EnvironmentEdit Unset "_KEY"))]
+    (and
+      (array/all (array/literal _ "" "9TAG" "a-b" "é" "bad; name" "a=b")
+        (lambda [key]
+          (let item (with (cat) {env (array/literal _ set (variant _ Set key "x"))})
+            (match (pipeline/preview (array/literal _ (cat) item))
+              ((Err (Name 1 1)) true)
+              (_ false)))))
+      (match (pipeline/preview (array/literal _ (with (cat) {env (array/literal _ set unset)})))
+        ((Err (Unset 0 1)) true)
+        (_ false)))))
+
+(test "invalid file spellings and unsupported descriptor changes return distinct errors"
+  (and
+    (array/all (array/literal _ "" "/path" "end/" "end/." "." ".." "a/../b" "../a" "a/..")
+      (lambda [file]
+        (match (pipeline/preview (redirect (variant _ Read (variant _ Stdin) file)))
+          ((Err (File 1 0)) true)
+          (_ false))))
+    (match (pipeline/preview (redirect (variant _ Duplicate (variant _ Stdin) (variant _ Stdout))))
+      ((Err (Stream 1 0)) true)
+      (_ false))))
+
+(test "malformed words retain their field index and UTF-16 offset"
+  (let bad (text/slice-code-units "a🦊" 0 2)
+    (and
+      (match (pipeline/preview (array/literal _ (with (cat) {argv (array/literal _ "/bin/cat" bad)})))
+        ((Err (InvalidText 0 (Argument 1) 1)) true)
+        (_ false))
+      (match (pipeline/preview (array/literal _ (with (cat) {env (array/literal _ (variant _ Set "K" "x\u0000"))})))
+        ((Err (Nul 0 (Value 0) 1)) true)
+        (_ false))
+      (match (pipeline/preview (redirect (variant _ Append (variant _ Stdout) "🦊\u0000")))
+        ((Err (Nul 1 (Path 0) 2)) true)
+        (_ false)))))
+
+(test "the output budget counts the whole command, including separators, edits and escapes"
+  (let/* [
+    (items (redirect (variant _ Append (variant _ Stdout) "it's 🦊")))
+    (_ (array/set items 0 (with (cat) {env (array/literal _ (variant _ Set "A" ""))})))
+    (expected "A='' '/bin/cat' | '/bin/cat' 1>>'it'\\''s 🦊'")
+    (size (text/code-unit-length expected))]
+    (and
+      (match (pipeline/preview items :limit -1) ((Err (InvalidLimit)) true) (_ false))
+      (match (pipeline/preview items :limit size)
+        ((Ok output) (text/= output expected))
+        (_ false))
+      (array/all (array/init size (lambda [i] i))
+        (lambda [limit]
+          (match (pipeline/preview items :limit limit)
+            ((Err (TooLong i)) (= i (if (< limit 15) 0 1)))
+            (_ false)))))))
