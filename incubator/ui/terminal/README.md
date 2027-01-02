@@ -85,6 +85,32 @@ In that case leave the input unchanged.
 A partial list could make a prefix look unique.
 The caller decides which values can be inserted and how to quote them.
 
+## Extend a prefix
+
+Use `completion/extension` with the complete list of matches and the text already typed.
+Insert its result at the cursor.
+For example, a project picker can offer a shared directory before the user selects a particular file.
+
+```dx
+(import completion)
+(import std/array)
+(import std/text)
+
+(test "insert the rest of the shared directory"
+  (let files (array/literal _ "docs/index" "docs/guide" "lib/read")
+    (match (completion/choices files "do" 10)
+      ((Some matches) (text/= (completion/extension matches "do") "cs/"))
+      ((None) false))))
+```
+
+The inserted text ends at a grapheme boundary in every choice.
+For example, `a👩‍💻` and `a👩‍🔬` extend an empty prefix only to `a`.
+Matching uses the original text and preserves case, whitespace and combining marks.
+The result is empty if no choice remains, any choice lacks the prefix, any input contains malformed UTF-16 or the shared part ends at or before the cursor.
+Filter any characters your prompt cannot display before offering the choices.
+
+## Match names and help together
+
 ```dx
 (import completion)
 (import std/array)

@@ -2,6 +2,7 @@
 (import std/array)
 (import std/equal)
 (import std/text)
+(import std/u16-array :as units)
 (import std/vector)
 
 (test "commands retain source order, case and repeated entries"
@@ -102,3 +103,47 @@
       :accept (lambda [s] (do (vector/push visits s) true)))
       ((None) (equal/same (array/of-vector visits) (array/literal _ "ax" "ay")))
       (_ false))))
+
+(test "only insert the part shared by every choice"
+  (and
+    (text/= (completion/extension (array/literal _ "print" "printf" "printer") "pr") "int")
+    (text/= (completion/extension (array/literal _ "print" "printer") "print") "")
+    (text/= (completion/extension (array/literal _ "one path") "one") " path")
+    (text/= (completion/extension (array/literal _ "abc" "abc") "") "abc")
+    (text/= (completion/extension (array/literal _ "ab" "ac" "a") "a") "")))
+
+(test "missing choices and mismatched prefixes give no extension"
+  (and
+    (text/= (completion/extension (array/literal _) "pr") "")
+    (text/= (completion/extension (array/literal _ "print" "printf") "Pr") "")
+    (text/= (completion/extension (array/literal _ "printer" "print") "printe") "")
+    (text/= (completion/extension (array/literal _ "printer" "prison") "prin") "")))
+
+(test "the last shared character has to end in every choice"
+  (and
+    (text/= (completion/extension (array/literal _ "cafe" "cafe\u0301") "c") "af")
+    (text/= (completion/extension (array/literal _ "cafe\u0301" "cafe") "c") "af")
+    (text/= (completion/extension (array/literal _ "cafe" "cafe" "cafe\u0301") "") "caf")
+    (text/= (completion/extension (array/literal _ "e\u0301x" "e\u0301y") "e") "\u0301")
+    (text/= (completion/extension (array/literal _ "é" "e\u0301") "") "")))
+
+(test "a shared surrogate or an unfinished emoji is never inserted"
+  (and
+    (text/= (completion/extension (array/literal _ "a📄x" "a📦y") "") "a")
+    (text/= (completion/extension (array/literal _ "a👩‍💻" "a👩‍🔬") "") "a")
+    (text/= (completion/extension (array/literal _ "a👩‍💻1" "a👩‍💻2") "a") "👩‍💻")
+    (text/= (completion/extension (array/literal _ "🇨🇭" "🇨🇦") "") "")))
+
+(test "malformed UTF-16 is rejected even after a shared prefix"
+  (let/* [
+    (high (ref/cast text/T (units/literal 55357)))
+    (broken (ref/cast text/T (units/literal 97 98 99 56320)))]
+    (and
+      (text/= (completion/extension (array/literal _ "📄") high) "")
+      (text/= (completion/extension (array/literal _ "ab" broken) "a") "")
+      (text/= (completion/extension (array/literal _ broken) "") ""))))
+
+(test "a long prefix and a late difference"
+  (let prefix (text/repeat "a" 65536)
+    (text/= (completion/extension
+      (array/literal _ (text/format prefix "bc") (text/format prefix "bd")) prefix) "b")))
