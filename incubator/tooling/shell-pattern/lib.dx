@@ -1,0 +1,5 @@
+; @module
+; @subject shell
+
+; Matches shell patterns against strings and removes matching prefixes and suffixes.
+(library "shell-pattern" (expose pattern))

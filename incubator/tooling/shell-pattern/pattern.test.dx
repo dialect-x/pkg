@@ -1,0 +1,160 @@
+(import pattern)
+(import std/array)
+(import std/glob)
+(import std/text)
+
+(fn parsed [(items (array/T pattern/Fragment))] pattern/T
+  (match (pattern/try-compile-fragments items)
+    ((Ok p) p)
+    (_ (trap))))
+
+(fn matches [(expr text/T) (s text/T)] bool/T
+  (match (pattern/try-compile expr)
+    ((Ok p) (pattern/matches p s))
+    (_ false)))
+
+(test "string wildcards can span a slash and match an initial dot"
+  (and (matches "*.dx" ".a/b.dx")
+    (matches "a?b" "a/b")
+    (matches "**/*" "/")
+    (! (matches "**/*" "a"))
+    (match (glob/try-compile "*.dx")
+      ((Ok g) (! (glob/matches g ".a/b.dx")))
+      (_ false))))
+
+(test "empty patterns and strings anchor both ends"
+  (and (matches "" "") (! (matches "" "x")) (matches "***" "")
+    (! (matches "**?**" "")) (! (matches "x" "xx")) (! (matches "abc" "ab"))
+    (! (matches "a*c" "abccx")) (matches "*a?*bc*d" "xyabcabcd")))
+
+(test "protected fragments cannot supply pattern syntax"
+  (let p (parsed (array/literal _
+    (variant _ Pattern "prefix*") (variant _ Literal "[?]*") (variant _ Pattern "?")))
+    (and (pattern/matches p "prefix[?]*🦊")
+      (! (pattern/matches p "prefix?🦊"))
+      (matches "a\\*b" "a*b") (! (matches "a\\*b" "abc"))
+      (matches "\\\\\\?" "\\?"))))
+
+(test "brackets recognize a leading closing bracket and a final hyphen"
+  (and (matches "[]a-]" "]") (matches "[]a-]" "-")
+    (matches "[!a-c]" "-") (! (matches "[!a-c]" "b"))
+    (matches "[a-c0-9]" "2") (matches "[a-c0-9]" "b")
+    (matches "[[:alpha:][:digit:]]" "Q") (matches "[[:alpha:][:digit:]]" "7")
+    (! (matches "[[:alpha:][:digit:]]" "-"))
+    (matches "[" "[") (matches "[a*" "[abc")))
+
+(test "a bracket can span fragments with a quoted member"
+  (let p (parsed (array/literal _
+    (variant _ Pattern "[a") (variant _ Literal "-]") (variant _ Pattern "z]")))
+    (and (pattern/matches p "-") (pattern/matches p "]")
+      (pattern/matches p "z") (! (pattern/matches p "m")))))
+
+(test "one scalar occupies one wildcard and one range endpoint"
+  (and (matches "?" "🦊") (! (matches "??" "🦊"))
+    (matches "*?*🦊" "🦋π🦊") (matches "[🦊-🦌]" "🦋")
+    (matches "??" "é") (! (matches "?" "é"))
+    (! (matches "?" (text/slice-code-units "🦊" 0 1)))
+    (match (pattern/try-compile-fragments (array/literal _ (variant _ Literal "🦊")
+      (variant _ Pattern (text/slice-code-units "x🦊" 0 2))))
+      ((Err 3) true)
+      (_ false))))
+
+(test "both edges can select different shortest and longest matches"
+  (let/* [
+    (path "source/a.b/n.test.dx")
+    (dir (parsed (array/literal _ (variant _ Pattern "*/"))))
+    (ext (parsed (array/literal _ (variant _ Pattern ".*"))))]
+    (and (text/= (pattern/remove-prefix dir path) "a.b/n.test.dx")
+      (text/= (pattern/remove-prefix dir path :longest true) "n.test.dx")
+      (text/= (pattern/remove-suffix ext path) "source/a.b/n.test")
+      (text/= (pattern/remove-suffix ext path :longest true) "source/a"))))
+
+(test "empty matches and mismatches preserve the full value"
+  (let/* [
+    (all (parsed (array/literal _ (variant _ Pattern "*"))))
+    (none (parsed (array/literal _ (variant _ Pattern ""))))
+    (one (parsed (array/literal _ (variant _ Pattern "?"))))
+    (miss (parsed (array/literal _ (variant _ Pattern "a*z"))))]
+    (and (text/= (pattern/remove-prefix none "🦊") "🦊")
+      (text/= (pattern/remove-suffix none "🦊" :longest true) "🦊")
+      (text/= (pattern/remove-prefix all "🦊") "🦊")
+      (text/= (pattern/remove-suffix all "🦊" :longest true) "")
+      (text/= (pattern/remove-prefix one "🦊a") "a")
+      (text/= (pattern/remove-suffix one "a🦊") "a")
+      (text/= (pattern/remove-prefix miss "a🦊") "a🦊")
+      (text/= (pattern/remove-suffix miss "🦊z") "🦊z"))))
+
+(test "a literal opening bracket leaves a nested list available"
+  (and (matches "[[:digit:]" "[d")
+    (! (matches "[[:digit:]" "[1"))
+    (matches "[[[:alpha:]" "[[a")
+    (matches "[x[:alpha:]w" "[xaw")))
+
+(test "the final pattern block can have more than one complete match"
+  (let pattern (parsed (array/literal _ (variant _ Pattern "*a?*ab")))
+    (and
+      (text/= (pattern/remove-prefix pattern "0a1ab2ab3a" :longest true) "3a")
+      (text/= (pattern/remove-prefix pattern "0a1ab2ab3a") "2ab3a"))))
+
+(test "failed constraints resume at corresponding scalars in either direction"
+  (let/* [
+    (left (parsed (array/literal _ (variant _ Pattern "*??[z]"))))
+    (right (parsed (array/literal _ (variant _ Pattern "[z]??*"))))
+    (s "🦊a🦋b🦊z🦋c🦊d🦋")]
+    (and
+      (text/= (pattern/remove-prefix left s) "🦋c🦊d🦋")
+      (text/= (pattern/remove-suffix right s) "🦊a🦋b🦊")
+      (! (pattern/matches left "x🦊z!🦊"))
+      (! (pattern/matches right "z🦊")))))
+
+(test "backward literal searches keep matches across window boundaries and overlapping occurrences"
+  (let/* [
+    (p (parsed (array/literal _ (variant _ Pattern "🦊fox*end"))))
+    (q (parsed (array/literal _ (variant _ Pattern "aba*end"))))
+    (data (text/format "🦊🦊fox" (text/repeat "_" 258) "end"))]
+    (and
+      (text/= (pattern/remove-suffix p data) "🦊")
+      (text/= (pattern/remove-suffix q "ababa-end") "ab")
+      (text/= (pattern/remove-suffix q "ababa-end" :longest true) ""))))
+
+(test "a long near miss after a star can fail at the far end of a wildcard run"
+  (let/* [
+    (run (text/repeat "?" 30000))
+    (value (text/repeat "a" 60000))
+    (p (parsed (array/literal _ (variant _ Pattern (text/format "*" run "b*")))))
+    (q (parsed (array/literal _ (variant _ Pattern (text/format "b" run "*")))))]
+    (and (! (pattern/matches p value)) (text/= (pattern/remove-suffix q value) value))))
+
+(test "named classes are ASCII and include both boundaries"
+  (and
+    (matches "[[:alnum:]][[:alnum:]]" "a7")
+    (matches "[[:alpha:]][[:upper:]][[:lower:]]" "QZz")
+    (! (matches "[[:alpha:]]" "π"))
+    (matches "[[:xdigit:]][[:digit:]]" "f9")
+    (! (matches "[[:xdigit:]]" "G"))
+    (matches "[[:space:]][[:blank:]]" "\n\t")
+    (! (matches "[[:blank:]]" "\n"))
+    (matches "[[:cntrl:]][[:cntrl:]]" "\u0000\u007f")
+    (matches "[[:print:]][[:graph:]][[:punct:]]" " ~#")
+    (! (matches "[[:graph:]]" " "))
+    (! (matches "[[:print:]]" "\u007f"))))
+
+(test "a backslash at a fragment boundary still protects the following character"
+  (let p (parsed (array/literal _
+    (variant _ Pattern "a\\") (variant _ Literal "") (variant _ Pattern "*")))
+    (and (pattern/matches p "a*") (! (pattern/matches p "aa"))
+      (matches "a\\" "a\\") (pattern/matches (parsed (array/literal _)) ""))))
+
+(test "neither a malformed fragment nor an ill-formed subject can match"
+  (let/* [
+    (p (parsed (array/literal _ (variant _ Pattern "*"))))
+    (hi (text/slice-code-units "🦋" 0 1))
+    (lo (text/slice-code-units "🦋" 1 2))]
+    (and
+      (match (pattern/try-compile lo) ((Err 0) true) (_ false))
+      (match (pattern/try-compile-fragments
+        (array/literal _ (variant _ Literal hi) (variant _ Pattern lo)))
+        ((Err 0) true) (_ false))
+      (! (pattern/matches p hi))
+      (text/= (pattern/remove-prefix p hi :longest true) hi)
+      (text/= (pattern/remove-suffix p lo :longest true) lo))))
