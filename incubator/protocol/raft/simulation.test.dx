@@ -6,7 +6,9 @@
 (import message)
 (import node)
 (import storage)
+(import witness)
 (import std/array)
+(import std/equal)
 (import std/iter)
 (import std/option)
 (import std/order)
@@ -14,7 +16,9 @@
 (import std/random)
 (import std/rb-tree :as tree)
 (import std/result)
+(import std/shrink)
 (import std/text)
+(import std/vector)
 
 (type/alias Node (node/T i32/T i64/T))
 (type/alias Message (message/T i32/T i64/T))
@@ -28,7 +32,7 @@
 (struct World [(hosts (tree/T i32/T Host)) (network (array/T Message)) (random random/T)
   (loss i32/T) (sides i32/T) (next i32/T)
   (leaders (tree/T i64/T i32/T)) (digests (tree/T i64/T i64/T))
-  (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (transfers i32/T) (failure text/T)])
+  (committed i64/T) (served i32/T) (installed i32/T) (changes i32/T) (transfers i32/T) (failure (option/T witness/Invariant))])
 
 (fn int [(n i32/T)] i64/T (i64/from-i32 n))
 
@@ -38,8 +42,16 @@
 (fn put-host [(world World) (id i32/T) (host Host)] World
   (with world {hosts (tree/put (get world hosts) id host)}))
 
-(fn fail [(world World) (reason text/T)] World
-  (if (text/= (get world failure) "") (with world {failure reason}) world))
+(fn fail [(world World) (reason witness/Invariant)] World
+  (if (option/is-some (get world failure)) world (with world {failure (variant _ Some reason)})))
+
+(fn diagnostic [(world World)] text/T
+  (match (get world failure)
+    ((Some (Agreement)) "histories differ")
+    ((Some (Order)) "an entry was skipped or repeated")
+    ((Some (Leadership)) "two leaders share a term")
+    ((Some (Read)) "a read missed an earlier write")
+    ((None) "")))
 
 (fn draw [(world World) (bound i32/T)] (pair/T i32/T World)
   (match (random/below (get world random) bound)
@@ -58,12 +70,12 @@
       (tree/put hosts id
         (boot id seed (storage/create (if (<= id 3) founders (membership/empty)) (int 0)))))))]
     (new World hosts (array/literal _) (random/seed seed) 10 0 1
-      (tree/empty) (tree/put (tree/empty) (int 0) (int 0)) (int 0) 0 0 0 0 "")))
+      (tree/empty) (tree/put (tree/empty) (int 0) (int 0)) (int 0) 0 0 0 0 (variant _ None))))
 
 ; Every host must reach the same digest at the same index.
 (fn observe [(world World) (index i64/T) (digest i64/T)] World
   (match (tree/get (get world digests) index)
-    ((Some known) (if (i64/= known digest) world (fail world "histories differ")))
+    ((Some known) (if (i64/= known digest) world (fail world (variant _ Agreement))))
     ((None) (with world {digests (tree/put (get world digests) index digest)
       committed (order/max index (get world committed))}))))
 
@@ -75,7 +87,7 @@
       (value (match (get entry payload) ((Command item) (int item)) ((Blank) (int -1)) ((Configure _) (int -2))))
       (digest (i64/+ (i64/* (get host digest) (i64/literal "1099511628211"))
         (i64/+ value (i64/* (get entry term) (int 65537)))))]
-      (if (! (i64/= index (i64/+ (get host applied) (int 1)))) (fail world "an entry was skipped or repeated")
+      (if (! (i64/= index (i64/+ (get host applied) (int 1)))) (fail world (variant _ Order))
         (observe (put-host world id (with host {applied index :digest})) index digest)))))
 
 (fn check-leader [(world World) (id i32/T)] World
@@ -85,7 +97,7 @@
     (match (node/role node)
       ((Leader)
         (match (tree/get (get world leaders) term)
-          ((Some other) (if (= other id) world (fail world "two leaders share a term")))
+          ((Some other) (if (= other id) world (fail world (variant _ Leadership))))
           ((None) (with world {leaders (tree/put (get world leaders) term id)}))))
       (_ world))))
 
@@ -95,11 +107,11 @@
       (host (host world id))
       (needed (match (tree/get (get host reads) (get read id)) ((Some index) index) (_ (trap))))]
       (if (or (i64/< (get read index) needed) (i64/< (get host applied) (get read index)))
-        (fail world "a read missed an earlier write")
+        (fail world (variant _ Read))
         (with world {served (+ (get world served) 1)})))))
 
 ; Carries out one output in the documented order.
-(fn settle [(world World) (id i32/T)] World
+(fn settle [(world World) (id i32/T) (repeat-command bool/T :default false)] World
   (let/* [
     (checked (check-leader world id))
     (host (host checked id))
@@ -112,7 +124,13 @@
         (let next (put-host saved id (with (host-of saved id) {applied index digest image}))
           (observe (if (i64/> index (int 0)) (with next {installed (+ (get next installed) 1)}) next) index image)))
       ((None) saved)))
-    (applied (array/fold (get output committed) restored (apply-entry id)))]
+    (commit-entry (apply-entry id))
+    ; Only the synthetic host repeats a command and it uses the same application check both times.
+    (applied (array/fold (get output committed) restored (lambda [world entry]
+      (let next (commit-entry world entry)
+        (match (get entry payload)
+          ((Command _) :when repeat-command (commit-entry next entry))
+          (_ next))))))]
     (array/fold (get output reads) applied (serve id))))
 
 (fn host-of [(world World) (id i32/T)] Host (host world id))
@@ -217,7 +235,7 @@
                         (contact next id (< choice 995))))))))))))))
 
 (fn repeat [(world World) (count i32/T) (step (-> World World))] World
-  (if (or (= count 0) (! (text/= (get world failure) ""))) world
+  (if (or (= count 0) (option/is-some (get world failure))) world
     (repeat (step world) (- count 1) step)))
 
 (fn drain [(world World) (count i32/T)] World
@@ -249,7 +267,7 @@
 ; After the faults stop, one leader must finish a new command on every replica.
 (fn recovers [(world World)] text/T
   (let world (repeat (heal world) 100 calm)
-    (if (! (text/= (get world failure) "")) (get world failure)
+    (if (option/is-some (get world failure)) (diagnostic world)
       (match (maybe-leader world)
         ((None) "no leader emerged")
         ((Some id)
@@ -258,7 +276,7 @@
             (done (repeat (settle proposed id) 10 calm))
             (node (get (host done id) node))]
             (if (= (get proposed next) (get world next)) "the recovered leader refused a new command"
-              (if (! (text/= (get done failure) "")) (get done failure)
+              (if (option/is-some (get done failure)) (diagnostic done)
                 (if (! (i64/= (node/last-index node) (node/commit-index node))) "the final command did not commit"
                   (if (array/all (membership/replicas (node/members node)) (lambda [peer]
                     (i64/= (get (host done peer) applied) (node/last-index node))))
@@ -271,7 +289,7 @@
     (if (! (text/= (get totals failure) "")) totals
       (let/* [
         (world (repeat (create seed) steps act))
-        (failure (if (text/= (get world failure) "") (recovers world) (get world failure)))]
+        (failure (if (option/is-some (get world failure)) (diagnostic world) (recovers world)))]
         (new Totals (if (text/= failure "") "" (text/format seed ": " failure))
           (i64/+ (get totals committed) (get world committed)) (+ (get totals served) (get world served))
           (+ (get totals installed) (get world installed)) (+ (get totals changes) (get world changes))
@@ -282,3 +300,271 @@
   (let totals (explore 30 4000)
     (and (text/= (get totals failure) "") (> (get totals transfers) 0)
       (> (get totals changes) 0) (> (get totals installed) 0) (> (get totals served) 0))))
+
+; Each Take leaves its own batch of pending messages keyed by the stable event ID.
+; Removing a delivery never changes the ordinal of a different message.
+(type/alias Batch (array/T (option/T Message)))
+(struct Episode [(world World) (batches (tree/T i32/T Batch)) (last i32/T)])
+(type/alias Step (shrink/Step Episode witness/Invariant))
+(type/alias Outcome (shrink/Outcome witness/Invariant))
+(type/alias Report (shrink/Trace witness/Event witness/Invariant))
+
+(fn fresh [(trace witness/Trace)] Episode
+  (new Episode (create (get trace seed)) (tree/empty) 0))
+
+(fn take-batch [(state Episode) (id i32/T) (repeat-command bool/T)] Episode
+  (let/* [
+    (world (settle (get state world) id repeat-command))
+    (batch (array/map (get world network) (lambda [msg] (variant (option/T Message) Some msg))))]
+    (with state {world (with world {network (array/literal _)})
+      batches (tree/put (get state batches) (get state last) batch)})))
+
+(fn packet [(state Episode) (producer i32/T) (ordinal i32/T)] (option/T (pair/T Batch Message))
+  (match (tree/get (get state batches) producer)
+    ((Some batch)
+      (match (array/maybe-get batch ordinal)
+        ((Some (Some item)) (variant _ Some (pair/make batch item)))
+        (_ (variant _ None))))
+    (_ (variant _ None))))
+
+(fn dispatch [(state Episode) (producer i32/T) (ordinal i32/T) (how witness/Disposition) (expected Message)]
+  (option/T Episode)
+  (match (packet state producer ordinal)
+    ((Some [items actual]) :when (witness/matches actual expected)
+      (let/* [
+        (batches (get state batches))
+        (rest (array/map-indexed items (lambda [i item] (if (= i ordinal) (variant _ None) item))))
+        (world (get state world))
+        (after (match how
+          ((Drop) world)
+          ((Once) (receive world actual))
+          ((Twice) (receive (receive world actual) actual))))]
+        (variant _ Some (with state {world after batches (tree/put batches producer rest)}))))
+    (_ (variant _ None))))
+
+(fn action [(state Episode) (op witness/Action) (repeat-command bool/T)] (option/T Episode)
+  (let world (get state world)
+    (match op
+      ((Deliver producer ordinal how expected) (dispatch state producer ordinal how expected))
+      ((:or (Tick id) (Take id) (Propose id _)) :when (or (< id 1) (> id 5)) (variant _ None))
+      ((Tick id)
+        (variant _ Some (with state {world (update world id (node/tick (get (host world id) node)))})))
+      ((Take id) (variant _ Some (take-batch state id repeat-command)))
+      ((Propose id value)
+        (match (node/propose (get (host world id) node) value)
+          ((Ok [_ node]) (variant _ Some (with state {world (update world id node)})))
+          ; A proposal to a follower is an ordinary refusal.
+          ((Err _) (variant _ Some state)))))))
+
+(fn advance [(repeat-command bool/T)] (-> Episode witness/Event Step)
+  (lambda [(state Episode) (event witness/Event)]
+    (let id (get event id)
+      (if (<= id (get state last)) (variant Step Invalid)
+        (match (action (with state {last id}) (get event action) repeat-command)
+          ((None) (variant Step Invalid))
+          ((Some next)
+            (match (get (get next world) failure)
+              ((Some kind) (variant Step Fail kind))
+              ((None) (variant Step Next next)))))))))
+
+(fn supported [(trace witness/Trace)] bool/T
+  (and (= (get trace version) 1) (<= (array/length (get trace events)) 256)))
+
+(fn replay [(trace witness/Trace) (repeat-command bool/T)] Outcome
+  (if (! (supported trace)) (variant _ Invalid 0)
+    (shrink/replay (get trace events) (lambda [] (fresh trace)) (advance repeat-command))))
+
+(fn reduce [(trace witness/Trace) (budget i32/T)] Report
+  (let events (get trace events)
+    (if (! (supported trace)) (new Report events events (variant _ Invalid 0) 0)
+      (shrink/trace events (lambda [] (fresh trace)) (advance true) shrink/unchanged budget))))
+
+(fn fails-at [(trace witness/Trace) (outcome Outcome) (id i32/T)] bool/T
+  (match outcome
+    ((Failed at (Order)) (= (get (array/get (get trace events) at) id) id))
+    (_ false)))
+
+(fn committed [(trace witness/Trace)] bool/T
+  (let/* [
+    (step (advance false))
+    (done (array/fold (get trace events) (fresh trace) (lambda [state event]
+      (match (step state event)
+        ((Next next) next)
+        (_ (trap))))))
+    (leader (host (get done world) 1))
+    (stored (get leader stored))]
+    (and
+      (i64/= (get leader applied) (int 2))
+      (i64/= (node/commit-index (get leader node)) (int 2))
+      (i64/= (get (get stored hard) commit) (int 2))
+      (match (get stored entries)
+        ((:array {payload (Blank)} {payload (Command 42)}) true)
+        (_ false)))))
+
+(test "a saved election commits on the real host and repeats a command only on the mutant"
+  (let trace (witness/saved)
+    (and
+      (match (replay trace false) ((Passed) true) (_ false))
+      (committed trace)
+      (fails-at trace (replay trace true) 220)
+      (fails-at trace (replay trace true) 220))))
+
+; Records actual envelopes from the running nodes at the six delivery points.
+; The saved witness above needs neither this schedule nor its recorder.
+(fn scheduled [(state Episode) (id i32/T)] witness/Action
+  (match id
+    (1 (variant _ Tick 3))
+    (2 (variant _ Take 3))
+    (3 (variant _ Propose 3 99))
+    ((:or 10 20 30 40 50 60 70 80 230) (variant _ Tick 1))
+    ((:or 90 130 180 220) (variant _ Take 1))
+    ((:or 110 150 200) (variant _ Take 2))
+    (170 (variant _ Propose 1 42))
+    (_ (let producer (- id 10)
+      (match (packet state producer 0)
+        ((Some [_ actual]) (variant _ Deliver producer 0 (variant _ Once) actual))
+        (_ (trap)))))))
+
+(fn record [] witness/Trace
+  (let/* [
+    (trace (new witness/Trace 1 0 (array/literal _)))
+    (events ((vector/create witness/Event)))
+    (step (advance false))
+    (ids (array/literal i32/T 1 2 3 10 20 30 40 50 60 70 80 90 100 110 120 130 140 150 160 170 180 190 200 210 220 230))
+    (_ (array/fold ids (fresh trace) (lambda [state id]
+      (let event (new witness/Event id (scheduled state id))
+        (do
+          (vector/push events event)
+          (match (step state event)
+            ((Next next) next)
+            (_ (trap))))))))]
+    (with trace {events (array/of-vector events)})))
+
+(fn without [(trace witness/Trace) (id i32/T)] witness/Trace
+  (with trace {events (array/filter (get trace events) (lambda [event] (!= id (get event id))))}))
+
+(fn ids [(events (array/T witness/Event))] (array/T i32/T)
+  (array/map events (lambda [event] (get event id))))
+
+(test "the recorded election reduces to the saved one and every remaining deletion loses the order failure"
+  (let/* [
+    (recorded (record))
+    (saved (witness/saved))
+    (report (reduce recorded 256))
+    (best (with recorded {events (get report value)}))]
+    (and
+      (= (array/length (get report original)) 26)
+      (= (array/length (get best events)) 22)
+      (= (get report attempts) 48)
+      (equal/same (ids (get best events)) (ids (get saved events)))
+      (fails-at recorded (replay recorded true) 220)
+      (fails-at best (get report outcome) 220)
+      (array/all (get saved events) (lambda [event]
+        (match (replay (without saved (get event id)) true)
+          ((Failed _ (Order)) false)
+          (_ true)))))))
+
+(test "an exhausted replay budget keeps a partial reduction"
+  (let/* [
+    (source (record))
+    (r (reduce source 1))]
+    (and
+      (= (get r attempts) 1)
+      (= (array/length (get r value)) 25)
+      (fails-at (with source {events (get r value)}) (get r outcome) 220))))
+
+(fn replace-event [(trace witness/Trace) (id i32/T) (change (-> witness/Action witness/Action))] witness/Trace
+  (with trace {events (array/map (get trace events) (lambda [event]
+    (if (= (get event id) id) (with event {action (change (get event action))}) event)))}))
+
+(fn invalid-at [(trace witness/Trace) (id i32/T)] bool/T
+  (match (replay trace true)
+    ((Invalid at) (= (get (array/get (get trace events) at) id) id))
+    (_ false)))
+
+(test "a missing producer and a different command at the same ordinal invalidate the delivery"
+  (let/* [
+    (trace (witness/saved))
+    (changed (replace-event trace 170 (lambda [_] (variant _ Propose 1 43))))
+    (swapped (replace-event trace 190 (lambda [op]
+      (match op
+        ((Deliver p _ how expected) (variant _ Deliver p 1 how expected))
+        (_ (trap))))))]
+    (and
+      (invalid-at (without trace 90) 100)
+      (invalid-at (without trace 180) 190)
+      (invalid-at (without trace 170) 190)
+      (invalid-at changed 190)
+      (invalid-at swapped 190)
+      (match (reduce changed 256) ({outcome (Invalid _) attempts 0} true) (_ false)))))
+
+(fn operation [(trace witness/Trace) (id i32/T)] witness/Action
+  (match (iter/find (iter/of-array (get trace events)) (lambda [item] (= (get item id) id)))
+    ((Some item) (get item action))
+    (_ (trap))))
+
+(fn disposition [(how witness/Disposition)] (-> witness/Action witness/Action)
+  (lambda [action]
+    (match action
+      ((Deliver p n _ expected) (variant witness/Action Deliver p n how expected))
+      (_ (trap)))))
+
+(test "explicit loss and duplication consume the selected packet and only duplication emits a second reply"
+  (let/* [
+    (trace (witness/saved))
+    (lost (replace-event trace 100 (disposition (variant _ Drop))))
+    (twice (replace-event trace 100 (disposition (variant _ Twice))))
+    (second (lambda [(op witness/Action)]
+      (match op
+        ((Deliver p _ how msg) (variant witness/Action Deliver p 1 how msg))
+        (_ (trap)))))
+    (repeated (replace-event twice 120 second))
+    (reuse (replace-event trace 110 (lambda [_] (operation trace 100))))]
+    (and
+      (invalid-at lost 120)
+      (invalid-at reuse 110)
+      (invalid-at (replace-event trace 120 second) 120)
+      (fails-at repeated (replay repeated true) 220))))
+
+(test "an earlier agreement violation cannot replace a repeated entry during shrinking"
+  (let/* [
+    (trace (record))
+    (initial (lambda [] (fresh trace)))
+    (step (advance true))
+    ; Removing the first tick exposes a different synthetic host fault.
+    (other (lambda [(state Episode) (event witness/Event)] Step
+      (if (and (= (get state last) 0) (> (get event id) 1))
+        (variant _ Fail (variant _ Agreement))
+        (step state event))))
+    (report (shrink/trace (get trace events) initial other shrink/unchanged 256))]
+    (and
+      (match (shrink/replay (get (without trace 1) events) initial other)
+        ((Failed 0 (Agreement)) true)
+        (_ false))
+      (= (get (array/get (get report value) 0) id) 1)
+      (fails-at (with trace {events (get report value)}) (get report outcome) 220))))
+
+(test "replay rejects unsupported versions, repeated IDs and oversized schedules"
+  (let/* [
+    (trace (witness/saved))
+    (first (array/get (get trace events) 0))
+    (long (array/map (array/of-iter (iter/range 1 258)) (lambda [id] (new witness/Event id (variant _ Tick 1)))))]
+    (and
+      (match (replay (with trace {version 2}) false) ((Invalid 0) true) (_ false))
+      (match (replay (with trace {events (array/literal _ first first)}) false) ((Invalid 1) true) (_ false))
+      (match (replay (with trace {events long}) false) ((Invalid 0) true) (_ false)))))
+
+(test "message assertions include addresses, term, preceding position and commit"
+  (let trace (witness/saved)
+    (match (operation trace 190)
+      ((Deliver _ _ _ (:as {body (Append previous entries _)} msg))
+        (array/all (array/literal Message
+          (with msg {from 3})
+          (with msg {to 3})
+          (with msg {term (int 2)})
+          (with msg {body (variant _ Append (with previous {term (int 1)}) entries (int 0))})
+          (with msg {body (variant _ Append previous entries (int 1))}))
+          (lambda [different]
+            (invalid-at (replace-event trace 190 (lambda [_]
+              (variant _ Deliver 180 0 (variant _ Drop) different))) 190))))
+      (_ false))))

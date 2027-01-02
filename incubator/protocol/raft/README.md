@@ -147,6 +147,35 @@ Any number of voters can change at once.
 The cluster passes through a joint membership that needs both majorities and leaves it without another call.
 A removed leader steps down once the change is committed.
 
+## Replay a saved election offline
+
+With the [collection toolchain](../../../README.md#find-a-package) on `PATH`, run these commands from the collection root.
+They use the local simulation and standard library without fetching dependencies or granting access to a network, clock or storage service.
+
+```sh
+dx test --filter 'a saved election' incubator/protocol/raft/simulation.test.dx
+dx test incubator/protocol/raft/simulation.test.dx
+```
+
+The first command replays the [saved witness](witness.dx) directly.
+Version 1 starts with voters 1, 2 and 3, two idle hosts, empty logs and seed 0.
+It uses the simulation settings of six election ticks, a batch size of three, a window of five and an installation timeout of 20 ticks.
+The normal host saves and applies command 42 at index 2.
+A test host deliberately applies it twice and trips the existing order check at event 220.
+The injected fault belongs solely to the test host.
+
+The second command also runs the recorder, the reduction checks and the original 30 randomized schedules of 4,000 steps with recovery after healing.
+Each `Take` drains a real node and labels each emitted packet with that event's ID and its zero-based ordinal.
+A delivery checks the actual sender, recipient, term and complete body against the saved packet before the host drops it or delivers it once or twice.
+An unavailable packet or changed body makes the schedule invalid.
+Replaying a refused proposal remains valid.
+Version 1 accepts up to 256 events in increasing ID order and models only the vote and replication messages in this episode.
+
+The recorder supplies 26 events.
+With a budget of 256 additional replays, `shrink/trace` takes 48 attempts to retain 22 events with the same first failure.
+Every single deletion from that witness loses the failure.
+A one-attempt budget retains 25 events and makes no minimality claim.
+
 ## Design
 
 The behavior follows the [Raft dissertation](https://github.com/ongardie/dissertation) and the implementations in [etcd](https://github.com/etcd-io/raft) and [TiKV](https://github.com/tikv/raft-rs).

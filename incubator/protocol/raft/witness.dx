@@ -1,0 +1,106 @@
+; @module
+; Pins a single test episode without changing the public Raft library.
+; Version 1 uses the simulation's three founders, two idle hosts and empty logs.
+
+(import log)
+(import message)
+(import std/array)
+(import std/equal)
+(import std/iter)
+(import std/pair)
+
+; Specializes the simulation to integer commands and digest snapshots.
+(export/type/alias Message (message/T i32/T i64/T))
+(type/alias Body (message/Body i32/T i64/T))
+
+; Identifies a violated host invariant independently of the diagnostic text.
+(export/enum Invariant (Order) (Agreement) (Leadership) (Read) :derive [equal/Eq])
+
+; Consumes a packet exactly once, even when delivering its contents twice.
+(export/enum Disposition (Once) (Twice) (Drop))
+
+; Selects a node operation or a packet by producing event and zero-based send ordinal.
+; The envelope is an assertion about the packet, never a replacement input.
+(export/enum Action (Tick i32/T) (Propose i32/T i32/T) (Take i32/T)
+  (Deliver i32/T i32/T Disposition Message))
+
+; Preserves an operation's positive ID when earlier operations disappear.
+(export/struct Event [(id i32/T) (action Action)])
+
+; Pins the host configuration and the election seed independently of the schedule.
+(export/struct Trace [(version i32/T) (seed i32/T) (events (array/T Event))])
+
+(fn int [(n i32/T)] i64/T (i64/from-i32 n))
+
+(fn same-position [(a log/Position) (b log/Position)] bool/T
+  (and (i64/= (get a index) (get b index)) (i64/= (get a term) (get b term))))
+
+(fn same-entry [(a (log/Entry i32/T)) (b (log/Entry i32/T))] bool/T
+  (and
+    (i64/= (get a index) (get b index))
+    (i64/= (get a term) (get b term))
+    (match (pair/make (get a payload) (get b payload))
+      ([(Blank) (Blank)] true)
+      ([(Command left) (Command right)] (= left right))
+      (_ false))))
+
+; Rejects unmodeled bodies and configuration entries in this election and replication episode.
+(fn same-body [(a Body) (b Body)] bool/T
+  (match (pair/make a b)
+    ([(RequestPreVote left) (RequestPreVote right)] (same-position left right))
+    ([(RequestVote left x) (RequestVote right y)] (and (same-position left right) (equal/same x y)))
+    ([(PreVoteReply x) (PreVoteReply y)] (equal/same x y))
+    ([(VoteReply x) (VoteReply y)] (equal/same x y))
+    ([(Accepted x) (Accepted y)] (i64/= x y))
+    ([(Append left xs l) (Append right ys r)]
+      (and
+        (same-position left right)
+        (i64/= l r)
+        (= (array/length xs) (array/length ys))
+        (iter/all (iter/range 0 (array/length xs)) (lambda [i]
+          (same-entry (array/get xs i) (array/get ys i))))))
+    (_ false)))
+
+; Compares the full header and contents before a delivery or an intentional loss.
+(export/fn matches [(a Message) (b Message)] bool/T
+  (and
+    (= (get a from) (get b from))
+    (= (get a to) (get b to))
+    (i64/= (get a term) (get b term))
+    (same-body (get a body) (get b body))))
+
+(fn packet [(from i32/T) (to i32/T) (body Body)] Message
+  (new Message from to (int 1) body))
+
+; Supplies the version 1 witness for the Order failure on the test host at event 220.
+; A budget of 256 took 48 additional replays to reduce 26 events to these 22.
+; Each tick, batch boundary and delivery is an explicit deletion candidate.
+(export/fn saved [] Trace
+  (let/* [
+    (start (new log/Position (int 0) (int 0)))
+    (entries (array/literal (log/Entry i32/T)
+      (new log/Entry (int 1) (int 1) (variant _ Blank))
+      (new log/Entry (int 2) (int 1) (variant _ Command 42))))]
+    (new Trace 1 0 (array/literal Event
+      (new Event 10 (variant _ Tick 1))
+      (new Event 20 (variant _ Tick 1))
+      (new Event 30 (variant _ Tick 1))
+      (new Event 40 (variant _ Tick 1))
+      (new Event 50 (variant _ Tick 1))
+      (new Event 60 (variant _ Tick 1))
+      (new Event 70 (variant _ Tick 1))
+      (new Event 80 (variant _ Tick 1))
+      (new Event 90 (variant _ Take 1))
+      (new Event 100 (variant _ Deliver 90 0 (variant _ Once) (packet 1 2 (variant _ RequestPreVote start))))
+      (new Event 110 (variant _ Take 2))
+      (new Event 120 (variant _ Deliver 110 0 (variant _ Once) (packet 2 1 (variant _ PreVoteReply true))))
+      (new Event 130 (variant _ Take 1))
+      (new Event 140 (variant _ Deliver 130 0 (variant _ Once) (packet 1 2 (variant _ RequestVote start false))))
+      (new Event 150 (variant _ Take 2))
+      (new Event 160 (variant _ Deliver 150 0 (variant _ Once) (packet 2 1 (variant _ VoteReply true))))
+      (new Event 170 (variant _ Propose 1 42))
+      (new Event 180 (variant _ Take 1))
+      (new Event 190 (variant _ Deliver 180 0 (variant _ Once) (packet 1 2 (variant _ Append start entries (int 0)))))
+      (new Event 200 (variant _ Take 2))
+      (new Event 210 (variant _ Deliver 200 0 (variant _ Once) (packet 2 1 (variant _ Accepted (int 2)))))
+      (new Event 220 (variant _ Take 1))))))
