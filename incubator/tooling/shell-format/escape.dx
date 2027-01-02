@@ -1,0 +1,62 @@
+(import std/byte-array)
+(import std/hex)
+(import std/option)
+
+; Returns a decoded literal, its end in the source and the %b stop marker.
+(export/struct Part [(bytes byte-array/T) (end i32/T) (stop bool/T)])
+
+(struct Cursor [(data byte-array/T) (mut at i32/T) (mut out i32/T)])
+
+(fn peek [(c Cursor)] i32/T
+  (option/value-or (byte-array/maybe-get (get c data) (get c at)) -1))
+
+(fn take [(c Cursor)] i32/T
+  (let byte (peek c)
+    (do (set c at (+ (get c at) 1)) byte)))
+
+(fn put [(c Cursor) (byte i32/T)] unit/T
+  (do (byte-array/set (get c data) (get c out) byte) (set c out (+ (get c out) 1))))
+
+(fn numeric [(c Cursor) (base i32/T) (left i32/T) (n i32/T)] i32/T
+  (let digit (hex/digit-or (peek c) 16)
+    (if (or (= left 0) (>= digit base)) n
+      (do (take c) (numeric c base (- left 1) (+ (* n base) digit))))))
+
+(fn escaped [(c Cursor) (operand bool/T)] i32/T
+  (match (peek c)
+    (48 :when operand (do (take c) (numeric c 8 3 0)))
+    ((:range 48 55) (numeric c 8 3 0))
+    (120 :when (< (hex/digit-or
+      (option/value-or (byte-array/maybe-get (get c data) (+ (get c at) 1)) -1) 16) 16)
+      (do (take c) (numeric c 16 2 0)))
+    (92 (take c))
+    ((:or 34 39 63) :when (! operand) (take c))
+    (97 (do (take c) 7))
+    (98 (do (take c) 8))
+    ((:or 69 101) (do (take c) 27))
+    (102 (do (take c) 12))
+    (110 (do (take c) 10))
+    (114 (do (take c) 13))
+    (116 (do (take c) 9))
+    (118 (do (take c) 11))
+    ; Leave the next byte for the scanner, including a conversion after a backslash.
+    (_ 92)))
+
+(fn finish [(c Cursor) (start i32/T) (stop bool/T)] Part
+  (let bytes (match (byte-array/slice (get c data) start (get c out)) ((Some b) b) (_ (trap)))
+    (new Part bytes (get c at) stop)))
+
+; Decodes a fresh UTF-8 buffer in place. In a format, a single % starts a
+; conversion. In a %b operand, % is data and backslash-c ends the whole output.
+(export/fn read [(data byte-array/T) (start i32/T) (operand bool/T)] Part
+  (let c (new Cursor data start start)
+    (do
+      (while (< (get c at) (byte-array/length data))
+        (match (take c)
+          (37 :when (! operand)
+            (if (= (peek c) 37) (put c (take c))
+              (do (set c at (- (get c at) 1)) (return (finish c start false)))))
+          (92 :when (and operand (= (peek c) 99)) (return (finish c start true)))
+          (92 (put c (escaped c operand)))
+          ((:as _ byte) (put c byte))))
+      (finish c start false))))

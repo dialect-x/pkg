@@ -1,0 +1,36 @@
+(import number)
+(import std/byte-array)
+(import std/equal)
+(import std/utf8)
+
+(fn bytes [(s text/T)] byte-array/T
+  (match (utf8/encode s) ((Ok value) value) (_ (trap))))
+
+(fn exact [(s text/T) (value i64/T) (unsigned bool/T :default false)] bool/T
+  (match (number/parse (bytes s) unsigned)
+    ({:bits quality (Exact)} (i64/= bits value))
+    (_ false)))
+
+(test "signed endpoints, quoted bytes and base prefixes"
+  (and (exact "-9223372036854775808" (i64/literal "-9223372036854775808"))
+    (exact "+9223372036854775807" (i64/literal "9223372036854775807"))
+    (exact "18446744073709551615" (i64/literal "-1") true)
+    (exact "-18446744073709551615" (i64/literal "1") true)
+    (exact "  -0xff" (i64/literal "-255"))
+    (exact "012" (i64/literal "10")) (exact "0b110" (i64/literal "6"))
+    (exact "'A" (i64/literal "65")) (exact "" (i64/literal "0"))))
+
+(test "invalid operands keep the parsed prefix and overflowing magnitudes saturate"
+  (and
+    (match (number/parse (bytes "12bad") false)
+      ({:bits quality (Partial)} (i64/= bits (i64/literal "12"))) (_ false))
+    (match (number/parse (bytes "-9223372036854775809") false)
+      ({:bits quality (Range)} (i64/= bits (i64/literal "-9223372036854775808"))) (_ false))
+    (match (number/parse (bytes "18446744073709551616") true)
+      ({:bits quality (Range)} (i64/= bits (i64/literal "-1"))) (_ false))))
+
+(test "unsigned digits cover the full range in each radix"
+  (let n (i64/literal "-1")
+    (and (equal/same (number/digits n 8 false) (bytes "1777777777777777777777"))
+      (equal/same (number/digits n 10 false) (bytes "18446744073709551615"))
+      (equal/same (number/digits n 16 true) (bytes "FFFFFFFFFFFFFFFF")))))

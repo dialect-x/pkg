@@ -1,0 +1,201 @@
+; @module
+; Formats shell operands into a bounded array of bytes without launching a program.
+
+(import escape)
+(import number)
+(import syntax)
+(import std/array)
+(import std/byte-array)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/utf8)
+(import std/vector)
+
+; Keeps a validated format for repeated use.
+(export/struct/opaque T [(plan syntax/Plan)])
+
+; Identifies an invalid format byte, an invalid UTF-16 unit in an operand, or an output limit.
+; Operand zero identifies the format itself.
+(export/enum Error (InvalidFormat i32/T) (InvalidText i32/T i32/T) (TooLarge))
+
+; Identifies a one-based numeric operand that was partially converted or saturated.
+(export/enum Warning (InvalidNumber i32/T) (OutOfRange i32/T))
+
+; Returns the exact bytes and any recoverable conversion diagnostics in output order.
+(export/struct Output [(bytes byte-array/T) (warnings (array/T Warning))])
+
+; Describes a fatal format, text or size error without quoting user input.
+(export/fn describe [(error Error)] text/T
+  (match error
+    ((InvalidFormat at) (text/format "invalid format at byte " at))
+    ((InvalidText 0 at) (text/format "invalid format text at offset " at))
+    ((InvalidText index at) (text/format "invalid text in operand " index " at offset " at))
+    ((TooLarge) "formatted result exceeds the byte limit")))
+
+; Describes a recoverable numeric conversion without quoting the operand.
+(export/fn warning [(problem Warning)] text/T
+  (match problem
+    ((InvalidNumber index) (text/format "operand " index " is not an integer"))
+    ((OutOfRange index) (text/format "operand " index " exceeds the integer range"))))
+
+(fn encode [(s text/T) (index i32/T)] (result/T byte-array/T Error)
+  (result/map-error (utf8/encode s) (lambda [at] (variant _ InvalidText index at))))
+
+; Validates all directives and records the operands consumed by a single pass.
+(export/fn try-compile [(format text/T)] (result/T T Error)
+  (let/* [
+    (source (try/result (encode format 0)))
+    (plan (try/result (syntax/parse source) :map-error (variant/fn Error InvalidFormat)))]
+    (variant _ Ok (new T plan))))
+
+(struct Render [(values (array/T text/T)) (mut start i32/T) (mut stop bool/T)
+  (limit i32/T) (mut data byte-array/T) (mut used i32/T) (warnings (vector/T Warning))])
+
+(fn more [(r Render) (n i32/T)] (result/T i32/T Error)
+  (let/* [
+    (used (get r used))
+    (limit (get r limit))
+    (_ (if (> n (- limit used)) (raise (variant _ TooLarge)) ()))
+    (end (+ used n))
+    (old (get r data))
+    (size (byte-array/length old))]
+    (do
+      (if (> end size)
+        (let/* [
+          (twice (if (> size (- limit size)) limit (* size 2)))
+          (next (byte-array/create (if (> end twice) end twice)))]
+          (do (byte-array/copy next 0 old 0 used) (set r data next))) ())
+      (set r used end)
+      (variant _ Ok used))))
+
+(fn put [(r Render) (data byte-array/T) (n i32/T)] (result/T unit/T Error)
+  (let at (try/result (more r n))
+    (do (byte-array/copy (get r data) at data 0 n) (variant _ Ok ()))))
+
+(fn pad [(r Render) (n i32/T) (value i32/T)] (result/T unit/T Error)
+  (let at (try/result (more r n))
+    (do (byte-array/fill (get r data) at value n) (variant _ Ok ()))))
+
+(fn operand [(r Render) (index i32/T)] (result/T byte-array/T Error)
+  (let start (get r start)
+    (if (> index (- (array/length (get r values)) start))
+      (variant _ Ok (byte-array/create 0))
+      (let position (+ start index)
+        (encode (array/get (get r values) (- position 1)) position)))))
+
+(fn integer [(r Render) (index i32/T) (unsigned bool/T)] (result/T i64/T Error)
+  (let/* [
+    (bytes (try/result (operand r index)))
+    (value (number/parse bytes unsigned))
+    (position (+ (get r start) index))]
+    (do
+      (match (get value quality)
+        ((Partial) (vector/push (get r warnings) (variant _ InvalidNumber position)))
+        ((Range) (vector/push (get r warnings) (variant _ OutOfRange position)))
+        ((Exact) ()))
+      (variant _ Ok (get value bits)))))
+
+(fn size [(r Render) (item syntax/Size)] (result/T i32/T Error)
+  (match item
+    ((Fixed n) (variant _ Ok n))
+    ((Argument index)
+      (let n (try/result (integer r index false))
+        (if (or (i64/< n (i64/literal "-2147483647")) (i64/> n (i64/literal "2147483647")))
+          (raise (variant _ TooLarge))
+          (variant _ Ok (i64/low-bits n)))))))
+
+(fn string [(r Render) (field syntax/Field)] (result/T byte-array/T Error)
+  (let bytes (try/result (operand r (get field index)))
+    (variant _ Ok (match (get field kind)
+      ((Escaped)
+        (let part (escape/read bytes 0 true)
+          (do (set r stop (get part stop)) (get part bytes))))
+      ((Character) (byte-array/literal (option/value-or (byte-array/maybe-get bytes 0) 0)))
+      (_ bytes)))))
+
+(fn write-string [(r Render) (field syntax/Field) (left bool/T) (width i32/T) (precision i32/T)]
+  (result/T unit/T Error)
+  (let/* [
+    (bytes (try/result (string r field)))
+    (length (byte-array/length bytes))
+    (n (if (and (>= precision 0) (< precision length)) precision length))
+    (spaces (if (> width n) (- width n) 0))]
+    (do
+      (if (! left) (try/result (pad r spaces 32)) ())
+      (try/result (put r bytes n))
+      (if left (pad r spaces 32) (variant _ Ok ())))))
+
+(fn prefix [(kind syntax/Kind) (flags syntax/Flags) (n i64/T)] byte-array/T
+  (match kind
+    ((Signed) :when (i64/< n (i64/literal "0")) (byte-array/literal 45))
+    ((Signed) :when (!= (get flags sign) 0) (byte-array/literal (get flags sign)))
+    ((Unsigned 16 upper) :when (and (get flags alternate) (! (i64/is-zero n)))
+      (byte-array/literal 48 (if upper 88 120)))
+    (_ (byte-array/create 0))))
+
+(fn write-number [(r Render) (field syntax/Field) (left bool/T) (width i32/T) (precision i32/T)]
+  (result/T unit/T Error)
+  (let/* [
+    (kind (get field kind))
+    (flags (get field flags))
+    (signed (match kind ((Signed) true) (_ false)))
+    (base (match kind ((Unsigned radix _) radix) (_ 10)))
+    (upper (match kind ((Unsigned _ caps) caps) (_ false)))
+    (value (try/result (integer r (get field index) (! signed))))
+    (sign (prefix kind flags value))
+    (head (byte-array/length sign))
+    (absolute (if (and signed (i64/< value (i64/literal "0"))) (i64/- (i64/literal "0") value) value))
+    (digits (number/digits absolute base upper))
+    (octal (and (= base 8) (get flags alternate)))
+    (empty (and (= precision 0) (i64/is-zero value) (! octal)))
+    (n (if empty 0 (byte-array/length digits)))
+    (minimum (if (and octal (! (i64/is-zero value))) (+ n 1) n))
+    (length (if (> precision minimum) precision minimum))
+    (_ (if (> length (- (- (get r limit) (get r used)) head)) (raise (variant _ TooLarge)) ()))
+    (padding (if (> width (+ head length)) (- width (+ head length)) 0))
+    (zero (and (! left) (< precision 0) (get flags zero)))]
+    (do
+      (if (or left zero) () (try/result (pad r padding 32)))
+      (try/result (put r sign head))
+      (try/result (pad r (+ (- length n) (if zero padding 0)) 48))
+      (try/result (put r digits n))
+      (if left (pad r padding 32) (variant _ Ok ())))))
+
+(fn write-field [(r Render) (field syntax/Field)] (result/T unit/T Error)
+  (let/* [
+    (raw (try/result (size r (get field width))))
+    (precision (try/result (size r (get field precision))))
+    (left (or (< raw 0) (get (get field flags) left)))
+    (width (if (< raw 0) (- 0 raw) raw))]
+    (match (get field kind)
+      ((:or (String) (Escaped) (Character)) (write-string r field left width precision))
+      (_ (write-number r field left width precision)))))
+
+(fn pass [(r Render) (parts (array/T syntax/Part)) (at i32/T)] (result/T unit/T Error)
+  (if (or (get r stop) (= at (array/length parts))) (variant _ Ok ())
+    (do
+      (try/result (match (array/get parts at)
+        ((Literal bytes) (put r bytes (byte-array/length bytes)))
+        ((Convert field) (write-field r field))))
+      (pass r parts (+ at 1)))))
+
+(fn repeat [(r Render) (plan syntax/Plan)] (result/T Output Error)
+  (let/* [
+    (_ (try/result (pass r (get plan parts) 0)))
+    (stride (get plan stride))
+    (left (- (array/length (get r values)) (get r start)))]
+    (if (or (get r stop) (= stride 0) (>= stride left))
+      (let data (match (byte-array/slice (get r data) 0 (get r used)) ((Some bytes) bytes) (_ (trap)))
+        (variant _ Ok (new Output data (array/of-vector (get r warnings)))))
+      (do (set r start (+ (get r start) stride)) (repeat r plan)))))
+
+; Reuses a compiled format until all operands have been consumed.
+; A negative or exceeded byte limit returns TooLarge without any partial output.
+(export/fn render [(compiled T) (values (array/T text/T)) (limit i32/T)] (result/T Output Error)
+  (if (< limit 0) (raise (variant _ TooLarge))
+    (repeat (new Render values 0 false limit (byte-array/create 0) 0 (vector/create)) (get compiled plan))))
+
+; Validates a format and renders its operands with an inclusive byte limit.
+(export/fn format [(format text/T) (values (array/T text/T)) (limit i32/T)] (result/T Output Error)
+  (render (try/result (try-compile format)) values limit))

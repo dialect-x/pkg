@@ -1,0 +1,115 @@
+(import printf)
+(import std/array)
+(import std/byte-array)
+(import std/equal)
+(import std/result)
+(import std/text)
+(import std/utf8)
+
+(fn renders [(pattern text/T) (values (array/T text/T)) (expected text/T)] bool/T
+  (match (printf/format pattern values 4096)
+    ((Ok {:bytes warnings (:array)})
+      (match (utf8/decode bytes) ((Ok value) (text/= value expected)) (_ false)))
+    (_ false)))
+
+(test "reuse consumes all operands with empty strings and zero for missing fields"
+  (and
+    (renders "%s=%d%% " (array/literal _ "a" "18" "b") "a=18% b=0% ")
+    (renders "%% %s\\n" (array/literal _) "% \n")
+    (renders "100%%" (array/literal _ "extra") "100%")
+    (renders "%s/" (array/literal _ "" "--" "a b") "/--/a b/")))
+
+(test "numbered fields restart after the highest position and can refer to one value twice"
+  (and
+    (renders "%2$s/%1$s:%2$s%% " (array/literal _ "a" "b" "c" "d") "b/a:b% d/c:d% ")
+    (renders "%3$s!" (array/literal _ "a" "b" "c" "d") "c!!")
+    (renders "%1$b%1$s" (array/literal _ "\\t") "\t\\t")
+    (renders "%2147483647$d" (array/literal _ "ignored") "0")))
+
+(test "integer signs, alternate radices, zero precision and left padding follow printf"
+  (and
+    (renders "%#08X|%#.5o|%+4d" (array/literal _ "65" "8" "-2") "0X000041|00010|  -2")
+    (renders "%-+06d|% 6.3d|%+08.4d" (array/literal _ "0" "4" "42") "+0    |   004|   +0042")
+    (renders "%#.0o/%#.0x/%+.0d" (array/literal _ "0" "0" "0") "0//+")
+    (renders "%i:%u" (array/literal _ "-9223372036854775808" "-1")
+      "-9223372036854775808:18446744073709551615")
+    (renders "%d:%d:%x" (array/literal _ "'A" "017" "0x2a") "65:15:2a")))
+
+(test "dynamic width and precision consume operands before the value"
+  (and
+    (renders "[%*.*s]" (array/literal _ "6" "2" "abcd" "-4" "-1" "abc") "[    ab][abc ]")
+    (renders "[%0*d]" (array/literal _ "-5" "-3" "4" "2") "[-3   ][0002]")
+    (renders "%.*d" (array/literal _ "-2" "0") "0")))
+
+(test "octal, hexadecimal and string escapes produce bytes and stop on backslash-c"
+  (and
+    (renders "%b\\n%s!" (array/literal _ "ok\\cignored" "no") "ok")
+    (renders "%5b?" (array/literal _ "a\\c") "    a")
+    (renders "\\0123/%b" (array/literal _ "\\0123\\x21") "\n3/S!")
+    (renders "\\045s\\%s" (array/literal _ "hi") "%s\\hi")
+    (match (printf/format "\\377%c%.1s%b" (array/literal _ "" "é" "\\000") 4)
+      ((Ok {:bytes}) (equal/same bytes (byte-array/literal 255 0 195 0)))
+      (_ false))))
+
+(test "bad numbers keep their converted prefix or saturated value and later operands still render"
+  (match (printf/format "%d/" (array/literal _ "2" "3x" "9223372036854775808" "4") 32)
+    ((Ok {:bytes warnings (:array (InvalidNumber 2) (OutOfRange 3))})
+      (match (utf8/decode bytes) ((Ok "2/3/9223372036854775807/4/") true) (_ false)))
+    (_ false)))
+
+(test "invalid directives are rejected in full before formatting"
+  (and
+    (array/all (array/literal _ "%0$s" "%s%1$s" "%1$s%s" "%2$*s" "%1$.*s" "%ld" "%" "%n" "%2147483648d")
+      (lambda [s] (result/is-err (printf/try-compile s))))
+    (match (printf/try-compile "é%q") ((Err (InvalidFormat 3)) true) (_ false))))
+
+(test "a compiled plan is reusable after a failed or mutated result"
+  (let/* [
+    (template (match (printf/try-compile "%s!") ((Ok t) t) (_ (trap))))
+    (args (array/literal _ "a" "b"))
+    (first (match (printf/render template args 4) ((Ok {:bytes}) bytes) (_ (trap))))]
+    (do
+      (byte-array/fill first 0 88 4)
+      (and (match (printf/render template args 3) ((Err (TooLarge)) true) (_ false))
+        (match (printf/render template args 4)
+          ((Ok {:bytes}) (equal/same bytes (byte-array/literal 97 33 98 33)))
+          (_ false))))))
+
+(test "limits count encoded bytes, precision and padding without overflowing signed lengths"
+  (and
+    (match (printf/format "%s" (array/literal _ "é") 1) ((Err (TooLarge)) true) (_ false))
+    (match (printf/format "x" (array/literal _) -1) ((Err (TooLarge)) true) (_ false))
+    (match (printf/format "%+.2147483647d" (array/literal _ "1") 12) ((Err (TooLarge)) true) (_ false))
+    (match (printf/format "%2147483647s" (array/literal _ "x") 12) ((Err (TooLarge)) true) (_ false))
+    (match (printf/format "%.0s" (array/literal _ "x") 0)
+      ((Ok {:bytes}) (= (byte-array/length bytes) 0)) (_ false))))
+
+(test "long runs of conversions and repeated passes have bounded stack use"
+  (let values (array/repeat "x" 8192)
+    (and
+      (match (printf/format "%s" values 8192)
+        ((Ok {:bytes}) (= 8192 (byte-array/length bytes))) (_ false))
+      (match (printf/format (text/repeat "%d" 8192) (array/literal _) 8192)
+        ((Ok {:bytes}) (= 8192 (byte-array/length bytes))) (_ false)))))
+
+(test "invalid UTF-16 distinguishes the format from referenced operands"
+  (let bad (text/slice-code-units "a🦊" 0 2)
+    (and
+      (match (printf/try-compile bad) ((Err (InvalidText 0 1)) true) (_ false))
+      (match (printf/format "%s" (array/literal _ "ok" bad) 32)
+        ((Err (InvalidText 2 1)) true) (_ false))
+      (renders "%2$s" (array/literal _ bad "ok") "ok"))))
+
+(test "literal percent and trailing backslashes never consume an operand"
+  (and
+    (renders "%%\\\\" (array/literal _ "left") "%\\")
+    (renders "\\" (array/literal _) "\\")
+    (renders "%b" (array/literal _ "\\") "\\")
+    (renders "%s/%%/%b" (array/literal _ "%d" "\\045d") "%d/%/%d")
+    (renders "%s%s" (array/literal _ "a" "b" "c") "abc")))
+
+(test "warnings on dynamic sizes are one-based and ordered"
+  (match (printf/format "%*.*d" (array/literal _ "3?" "1x" "7!") 3)
+    ((Ok {:bytes warnings (:array (InvalidNumber 1) (InvalidNumber 2) (InvalidNumber 3))})
+      (equal/same bytes (byte-array/literal 32 32 55)))
+    (_ false)))

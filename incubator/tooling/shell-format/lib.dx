@@ -1,0 +1,5 @@
+; @module
+; @subject shell
+
+; Formats literal operands as a bounded byte sequence.
+(library "shell-format" (expose printf))
