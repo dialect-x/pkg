@@ -107,4 +107,4 @@ Stage, item and offset indices start at zero.
 
 A field is `Argument index` for an argv item, `Value index` for an environment edit or `Path index` for a stream action.
 
-Tested with [dX at eb95c3f](https://github.com/dialect-x/dx/commit/eb95c3fb738d204e532fce61b89192608965b39bf2f64a4f5cb37dcb95395b8f).
+Tested with [dX v0.57.0](https://github.com/dialect-x/dx/releases/tag/v0.57.0).
