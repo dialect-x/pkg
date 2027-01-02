@@ -67,7 +67,9 @@ An unknown fragment returns `None`.
 ## Local links
 
 Use `link/read` with a page path and its Markdown text to collect heading IDs and outgoing links in source order.
-The reader recognizes single-line links such as `[label](path#fragment "title")` and `[here](#fragment)`.
+The reader recognizes links such as `[label](path#fragment "title")` and `[here](#fragment)`.
+The text between brackets can wrap within a paragraph.
+Keep the destination and title on one line.
 A bare path can contain balanced parentheses.
 Enclose paths with spaces in angle brackets and escape literal punctuation with a backslash.
 Separate an optional title from the destination with whitespace and wrap it in double quotes, single quotes or parentheses.
@@ -77,7 +79,10 @@ A label may contain a code span.
 
 Put single-line definitions such as `[guide]: intro.md "Guide"` at the start of a paragraph, with up to three spaces of indentation.
 Use `[read this][guide]`, `[guide][]` or `[guide]` before or after the definition.
-Labels ignore case and collapse spaces and tabs.
+Labels ignore case and collapse spaces, tabs and soft line breaks.
+Match the backticks and padding of a code span exactly.
+For example, `` [`run`] `` uses `` [`run`]: run.md `` while `[run]` needs a separate definition.
+If a shortcut is followed by parentheses that cannot hold a destination, the shortcut still counts.
 The reader reports every local definition once on its own line, even if several links refer to it.
 The first definition wins and the `unused` field marks shadowed definitions and those with no references.
 The `image` field marks an inline image or a definition used only by images.
