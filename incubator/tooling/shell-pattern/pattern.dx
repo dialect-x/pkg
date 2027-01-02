@@ -139,6 +139,13 @@
 (export/fn try-compile [(source text/T)] (result/T T i32/T)
   (try-compile-fragments (array/literal _ (variant _ Pattern source))))
 
+; Returns the unescaped text when the pattern contains only literal characters.
+; A bracket expression is still pattern syntax even when it names a single character.
+(export/fn as-literal [(pattern T)] (option/T text/T)
+  (match (get pattern blocks)
+    ((:array (Text s)) (variant _ Some s))
+    (_ (variant _ None))))
+
 (fn between [(code i32/T) (start i32/T) (end i32/T)] bool/T
   (and (>= code start) (<= code end)))
 

@@ -158,3 +158,21 @@
       (! (pattern/matches p hi))
       (text/= (pattern/remove-prefix p hi :longest true) hi)
       (text/= (pattern/remove-suffix p lo :longest true) lo))))
+
+(test "literal extraction uses the same quoting, escaping and bracket rules as matching"
+  (let/* [
+    (parts (array/literal pattern/Fragment
+      (variant _ Literal "[a]*")
+      (variant _ Pattern "🦊\\")
+      (variant _ Pattern "?[x\\")))
+    (p (parsed parts))]
+    (and
+      (match (pattern/as-literal p)
+        ((Some text) (and (text/= text "[a]*🦊?[x\\") (pattern/matches p text)))
+        (_ false))
+      (match (pattern/as-literal (parsed (array/literal _))) ((Some "") true) (_ false))
+      (array/all (array/literal text/T "*" "?" "[a]" "[[:digit:]]" "a[!x]" "a*b" "**" "x?" "[*")
+        (lambda [s]
+          (match (pattern/as-literal (parsed (array/literal _ (variant _ Pattern s))))
+            ((None) true)
+            (_ false)))))))

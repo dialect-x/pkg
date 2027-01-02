@@ -66,6 +66,22 @@ Quote characters in the input string have no special meaning to the matcher.
       (_ false))))
 ```
 
+## Look up a literal directly
+
+Use `pattern/as-literal` to decide whether a lookup needs pattern matching.
+It returns the literal text after interpreting escapes, including an empty string.
+Active wildcards and bracket expressions return `None`, even for a single member such as `[a]`.
+For example, a file browser can look up a literal component by name and list the directory only for a pattern.
+
+```dx
+(import pattern)
+
+(test "a quoted star needs no directory listing"
+  (match (pattern/try-compile "build\\*.dx")
+    ((Ok p) (match (pattern/as-literal p) ((Some "build*.dx") true) (_ false)))
+    (_ false)))
+```
+
 ## Syntax and text
 
 - `*` matches zero or more Unicode scalars.
