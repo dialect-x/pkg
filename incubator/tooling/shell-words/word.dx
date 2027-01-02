@@ -1,0 +1,45 @@
+; @module
+; Renders literal argument vectors as words for a POSIX shell.
+
+(import std/array)
+(import std/result)
+(import std/text)
+(import std/utf8)
+
+; Identifies a negative budget, the word exceeding it, or a word index and UTF-16 error offset.
+(export/enum Error (InvalidLimit) (TooLong i32/T) (Nul i32/T i32/T) (InvalidText i32/T i32/T))
+
+; Replacing each apostrophe with four units adds three to the output length.
+(fn escapes [(value text/T) (index i32/T) (at i32/T) (remaining i32/T)] (result/T i32/T Error)
+  (let next (text/scan-to-unit value 39 at)
+    (if (= next (text/code-unit-length value)) (variant _ Ok remaining)
+      (if (< remaining 3) (raise (variant _ TooLong index))
+        (escapes value index (+ next 1) (- remaining 3))))))
+
+(fn write [(out text/Builder) (items (array/T text/T)) (i i32/T) (remaining i32/T)]
+  (result/T text/T Error)
+  (if (= i (array/length items)) (variant _ Ok (text/of-builder out))
+    (let/* [
+      (value (array/get items i))
+      (length (text/code-unit-length value))
+      (budget (- remaining (if (= i 0) 2 3)))]
+      (do
+        (if (> length budget) (raise (variant _ TooLong i)) ())
+        (if/let (Some at) (text/index-of value "\u0000") (raise (variant _ Nul i at)) ())
+        (if/let (Err at) (utf8/encoded-length value) (raise (variant _ InvalidText i at)) ())
+        (let left (try/result (escapes value i 0 (- budget length)))
+          (do
+            (text/append out (if (= i 0) "'" " '"))
+            (text/append out (text/replace value "'" "'\\''"))
+            (text/append out "'")
+            (write out items (+ i 1) left)))))))
+
+; Quotes every argument and inserts one space between successive words.
+; @param limit Inclusive output budget in UTF-16 code units.
+(export/fn join [(items (array/T text/T)) (limit i32/T :default 2147483647)] (result/T text/T Error)
+  (if (< limit 0) (raise (variant _ InvalidLimit)) (write (text/builder) items 0 limit)))
+
+; Quotes one literal word for use outside any other shell quoting.
+; @param limit Inclusive output budget in UTF-16 code units.
+(export/fn quote [(value text/T) (limit i32/T :default 2147483647)] (result/T text/T Error)
+  (join (array/literal _ value) :limit limit))
