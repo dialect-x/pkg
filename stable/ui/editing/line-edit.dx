@@ -5,12 +5,6 @@
 ; Chooses whether to move the touched lines by one row or copy them below.
 (export/enum Action (Up) (Down) (Duplicate))
 
-(fn first [(s text/T) (at i32/T)] i32/T
-  (if (or (= at 0) (= (text/code-unit-at s (- at 1)) 10)) at
-    (first s (- at 1))))
-
-(fn slice [(s text/T) (a i32/T) (b i32/T)] text/T (text/slice-code-units s a b))
-
 ; A whole-line selection may include its separator.
 ; Clip the endpoint when it moves onto an unterminated final line.
 (fn patch [(selection prose/Selection) (a i32/T) (b i32/T) (value text/T)
@@ -34,21 +28,21 @@
     (n (text/code-unit-length s))]
     (if (or (! (prose/valid s r)) (text/contains s "\r")) (variant _ None)
       (let/* [
-        (start (first s a))
+        (start (text/scan-back-to-unit s 10 a))
         (end (text/line-end s (if (> b a) (- b 1) b)))
-        (block (slice s start end))]
+        (block (text/slice-code-units s start end))]
         (match action
           ((Duplicate)
             (let width (+ 1 (- end start))
               (patch selection end end (text/format "\n" block) width (+ n width))))
           ((Up) :when (and (> start 0) (< start n))
             (let/* [
-              (top (first s (- start 1)))
-              (previous (slice s top (- start 1)))]
+              (top (text/scan-back-to-unit s 10 (- start 1)))
+              (previous (text/slice-code-units s top (- start 1)))]
               (patch selection top end (text/format block "\n" previous) (- top start) n)))
           ((Down) :when (< (+ end 1) n)
             (let/* [
               (bottom (text/line-end s (+ end 1)))
-              (following (slice s (+ end 1) bottom))]
+              (following (text/slice-code-units s (+ end 1) bottom))]
               (patch selection start bottom (text/format following "\n" block) (- bottom end) n)))
           (_ (variant _ None)))))))
