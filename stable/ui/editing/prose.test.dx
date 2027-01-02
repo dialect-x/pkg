@@ -117,3 +117,23 @@
     (caret (new prose/Selection (new prose/Range 1 1) false))
     (cut (new prose/Patch (new prose/Range 1 3) "" caret))]
     (text/= (option/value-or (prose/patched "A🌱" cut) "") "A")))
+
+(test "decline an unpaired unit in the insertion or the retained text"
+  (let/* [
+    (a (new prose/Range 0 0))
+    (bad (text/slice-code-units "🌱" 0 1))
+    (inside (text/slice-code-units "a🌱" 0 2))
+    (patch (new prose/Patch a bad (new prose/Selection a false)))]
+    (and
+      (option/is-none (prose/patched "ok" patch))
+      (option/is-none (prose/patched inside (with patch {insert "x"}))))))
+
+(test "validate the combined result when a patch completes a pair"
+  (let/* [
+    (high (text/slice-code-units "🌱" 0 1))
+    (low (text/slice-code-units "🌱" 1 2))
+    (at (new prose/Range 1 1))
+    (end (new prose/Selection (new prose/Range 2 2) false))
+    (patch (new prose/Patch at low end))]
+    (and (text/= (option/value-or (prose/patched high patch) "") "🌱")
+      (option/is-none (prose/patched high (with patch {selection (with end {range at})}))))))
