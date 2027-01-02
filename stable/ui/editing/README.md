@@ -47,6 +47,9 @@ The replacement fills the same span.
 Call `find/open` again after changing the source text or the query.
 The search value still describes the string used to create it.
 A refused replacement returns `None` and leaves the original string intact.
+Use well-formed UTF-16 for the source, query and replacement.
+A search can locate one unit of a supplementary character, but `find/replace` refuses that edit.
+Carriage returns and line feeds remain separate literal matches.
 
 For a search box, keep a row until its source fields change.
 In this example each word can match either the title or the description.

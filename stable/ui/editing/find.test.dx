@@ -70,3 +70,47 @@
       (match (find/replace s (variant find/Scope All) "" 0)
         ((Some r) (text/= (get r value) ""))
         (_ false)))))
+
+(test "an incomplete insertion leaves the search ready for a valid replacement"
+  (let/* [
+    (search (find/next (find/open "x🌱x" "x")))
+    (high (text/slice-code-units "🍐" 0 1))
+    (low (text/slice-code-units "🍐" 1 2))]
+    (and (option/is-none (find/replace search (variant _ Current) high 5))
+      (option/is-none (find/replace search (variant _ All) high 5))
+      (option/is-none (find/replace search (variant _ Current) low 5))
+      (option/is-none (find/replace search (variant _ All) low 5))
+      (match (find/replace search (variant _ Current) "🍐" 5)
+        ((Some {value "🍐🌱x" after {start 0 end 2}}) true)
+        (_ false))
+      (match (find/replace search (variant _ All) "🍐" 6)
+        ((Some {value "🍐🌱🍐" after {start 0 end 2}}) true)
+        (_ false)))))
+
+(test "a literal match cannot turn half a pair into an editable range"
+  (let/* [
+    (high (text/slice-code-units "🌱" 0 1))
+    (low (text/slice-code-units "🌱" 1 2))
+    (left (find/next (find/open "🌱" high)))
+    (right (find/next (find/open "🌱" low)))]
+    (and (= (find/count left) 1) (= (find/count right) 1)
+      (option/is-none (find/replace left (variant _ Current) "" 2))
+      (option/is-none (find/replace left (variant _ All) "" 2))
+      (option/is-none (find/replace right (variant _ Current) "" 2))
+      (option/is-none (find/replace right (variant _ All) "" 2)))))
+
+(test "an unpaired unit outside the match prevents either replacement"
+  (let/* [
+    (source (text/slice-code-units "x🌱" 0 2))
+    (search (find/next (find/open source "x")))]
+    (and (option/is-none (find/replace search (variant _ Current) "a" 2))
+      (option/is-none (find/replace search (variant _ All) "a" 2)))))
+
+(test "a carriage return can still be removed by itself inside a line ending"
+  (let search (find/next (find/open "🌱\r\nx\r\n" "\r"))
+    (and (match (find/replace search (variant _ Current) "" 6)
+      ((Some {value "🌱\nx\r\n" before {start 2 end 3} after {start 2 end 2}}) true)
+      (_ false))
+      (match (find/replace search (variant _ All) "" 5)
+        ((Some {value "🌱\nx\n" after {start 2 end 2}}) true)
+        (_ false)))))
