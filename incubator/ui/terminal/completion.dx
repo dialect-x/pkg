@@ -1,10 +1,13 @@
 ; @module
-; Finds slash command names in line-oriented help text.
+; Finds slash commands in help text and completes a prefix from literal choices.
 
 (import std/array)
+(import std/grapheme)
+(import std/iter)
 (import std/option)
 (import std/set)
 (import std/text)
+(import std/utf16)
 (import std/vector)
 
 (fn slash [(s text/T)] bool/T
@@ -58,3 +61,25 @@
           true))))
       (variant _ Some (array/of-vector found))
       (variant _ None))))
+
+; Each preceding cluster matched in full, so start is a boundary in every candidate.
+(fn shared [(values (array/T text/T)) (part grapheme/Cluster)] bool/T
+  (array/all values (lambda [s]
+    (and (text/matches-at s (get part value) (get part start))
+      (match (grapheme/cluster-end s (get part start))
+        ((Some end) (= end (get part end)))
+        ((None) false))))))
+
+; Returns the text after prefix up to the last whole grapheme shared by all choices.
+; Returns empty text for no choices, malformed UTF-16 or a prefix missing from any choice.
+; The caller decides which names to offer and how to quote the result.
+(export/fn extension [(values (array/T text/T)) (prefix text/T)] text/T
+  (let/* [
+    (start (text/code-unit-length prefix))
+    (_ (if (and (> (array/length values) 0) (utf16/is-well-formed prefix)
+      (array/all values (lambda [s] (and (text/starts-with s prefix) (utf16/is-well-formed s)))))
+      () (return "")))
+    (first (array/get values 0))
+    (common (iter/take-while (grapheme/clusters first) (lambda [part] (shared values part))))
+    (end (iter/fold common 0 (lambda [_ part] (get part end))))]
+    (if (> end start) (text/slice-code-units first start end) "")))
