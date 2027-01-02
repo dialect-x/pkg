@@ -1,0 +1,5 @@
+; @module
+; @subject text
+
+; Stores text in immutable pieces shared across edits.
+(library "rope" (expose rope))
