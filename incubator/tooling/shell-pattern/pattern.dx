@@ -1,0 +1,311 @@
+; @module
+; Matches shell patterns against strings and removes matching prefixes and suffixes.
+
+(import std/array)
+(import std/ascii)
+(import std/option)
+(import std/result)
+(import std/text)
+(import std/utf16)
+(import std/vector)
+
+; Distinguishes syntax from quoted text in one expanded shell pattern.
+(export/enum Fragment (Pattern text/T) (Literal text/T))
+
+(struct Symbol [(code i32/T) (quoted bool/T)])
+(struct Source [(chars (vector/T Symbol)) (mut escape bool/T) (mut length i32/T)])
+(enum Member (Range i32/T i32/T) (Class text/T))
+(enum Step (One) (Exact i32/T) (Set bool/T (array/T Member)))
+(enum Block (Text text/T) (Tests (array/T Step)))
+
+; Holds a compiled string pattern.
+; Slashes and leading dots are ordinary characters.
+(export/struct/opaque T [(blocks (array/T Block))])
+
+(fn width [(code i32/T)] i32/T (if (> code 65535) 2 1))
+
+(fn add [(out Source) (s text/T) (quoted bool/T) (at i32/T)] (result/T unit/T i32/T)
+  (if (= at (text/code-unit-length s))
+    (do (set out length (+ (get out length) at)) (variant _ Ok ()))
+    (match (text/scalar-at s at)
+      ((None) (raise (+ (get out length) at)))
+      ((Some code)
+        (do
+          (if (and (= code 92) (! quoted) (! (get out escape)))
+            (set out escape true)
+            (do
+              (vector/push (get out chars) (new Symbol code (or quoted (get out escape))))
+              (set out escape false)))
+          (add out s quoted (+ at (width code))))))))
+
+; Returns a syntax character only when it is present and unquoted.
+(fn syntax [(s (array/T Symbol)) (i i32/T)] i32/T
+  (match (array/maybe-get s i)
+    ((Some {:code quoted false}) code)
+    (_ -1)))
+
+(fn word-at [(s (array/T Symbol)) (at i32/T) (name text/T) (i i32/T)] bool/T
+  (if (= i (text/code-unit-length name))
+    (and (= (syntax s (+ at i)) 58) (= (syntax s (+ at (+ i 1))) 93))
+    (and (= (syntax s (+ at i)) (text/code-unit-at name i)) (word-at s at name (+ i 1)))))
+
+(fn class-name [(s (array/T Symbol)) (at i32/T)] (option/T text/T)
+  (if (and (= (syntax s at) 91) (= (syntax s (+ at 1)) 58))
+    (array/find (array/literal text/T "alnum" "alpha" "blank" "cntrl" "digit" "graph" "lower"
+      "print" "punct" "space" "upper" "xdigit")
+      (lambda [name] (word-at s (+ at 2) name 0)))
+    (variant _ None)))
+
+; Recognize a leading ']' as a member and an unquoted '-' between endpoints as a range.
+(fn bracket [(s (array/T Symbol)) (at i32/T) (members (vector/T Member))] i32/T
+  (match (array/maybe-get s at)
+    ((None) -1)
+    ((Some {code 93 quoted false}) :when (> (vector/length members) 0) (+ at 1))
+    ((Some {:code})
+      (match (class-name s at)
+        ((Some name) (do
+          (vector/push members (variant _ Class name))
+          (bracket s (+ at (+ 4 (text/code-unit-length name))) members)))
+        (_ :when (and (= (syntax s (+ at 1)) 45) (< (+ at 2) (array/length s))
+          (!= (syntax s (+ at 2)) 93))
+          (do
+            (vector/push members (variant _ Range code (get (array/get s (+ at 2)) code)))
+            (bracket s (+ at 3) members)))
+        (_ (do
+          (vector/push members (variant _ Range code code))
+          (bracket s (+ at 1) members)))))))
+
+; Stars separate fixed-width blocks, including empty ones at either edge.
+; Pure literals can use the standard library's substring searches in either direction.
+(fn literal [(steps (array/T Step)) (i i32/T) (units (array/T i32/T)) (at i32/T)] Block
+  (match (array/maybe-get steps i)
+    ((None) (variant _ Text (text/from-code-units units 0 at)))
+    ((Some (Exact code))
+      (do
+        (if (< code 65536) (array/set units at code)
+          (let n (- code 65536)
+            (do
+              (array/set units at (+ 55296 (i32/>>> n 10)))
+              (array/set units (+ at 1) (+ 56320 (i32/& n 1023))))))
+        (literal steps (+ i 1) units (+ at (width code)))))
+    (_ (variant _ Tests steps))))
+
+(fn make-block [(steps (vector/T Step))] Block
+  (literal (array/of-vector steps) 0 (array/repeat 0 (* 2 (vector/length steps))) 0))
+
+(fn parse [(s (array/T Symbol)) (at i32/T) (blocks (vector/T Block))
+  (steps (vector/T Step)) (brackets bool/T)] T
+  (match (array/maybe-get s at)
+    ((None) (do (vector/push blocks (make-block steps)) (new T (array/of-vector blocks))))
+    ((Some {code 42 quoted false})
+      (if (= (syntax s (+ at 1)) 42)
+        (parse s (+ at 1) blocks steps brackets)
+        (do
+          (vector/push blocks (make-block steps))
+          (parse s (+ at 1) blocks (vector/create) brackets))))
+    ; A failed bracket search rules out later starts, except a nested class.
+    ; In [[:digit:] the first [ is literal and [:digit:] is an ordinary list.
+    ((Some {code 91 quoted false}) :when (or brackets (option/is-some (class-name s at)))
+      (let/* [
+        (negated (= (syntax s (+ at 1)) 33))
+        (items ((vector/create Member)))
+        (after (bracket s (+ at (if negated 2 1)) items))]
+        (if (< after 0)
+          (do
+            (vector/push steps (variant _ Exact 91))
+            (parse s (+ at 1) blocks steps false))
+          (do
+            (vector/push steps (variant _ Set negated (array/of-vector items)))
+            (parse s after blocks steps true)))))
+    ((Some symbol)
+      (do
+        (match symbol
+          ({code 63 quoted false} (vector/push steps (variant _ One)))
+          ({:code} (vector/push steps (variant _ Exact code))))
+        (parse s (+ at 1) blocks steps brackets)))))
+
+; Compiles fragments together and reports the UTF-16 offset of any unpaired surrogate.
+(export/fn try-compile-fragments [(fragments (array/T Fragment))] (result/T T i32/T)
+  (let source (new Source (vector/create) false 0)
+    (do
+      (try/result (array/try-for-each fragments (lambda [part]
+        (match part
+          ((Literal s) (add source s true 0))
+          ((Pattern s) (add source s false 0))))))
+      (if (get source escape) (vector/push (get source chars) (new Symbol 92 true)) ())
+      (variant _ Ok (parse (array/of-vector (get source chars)) 0 (vector/create) (vector/create) true)))))
+
+; Compiles one pattern and reports the zero-based UTF-16 offset of any unpaired surrogate.
+(export/fn try-compile [(source text/T)] (result/T T i32/T)
+  (try-compile-fragments (array/literal _ (variant _ Pattern source))))
+
+(fn between [(code i32/T) (start i32/T) (end i32/T)] bool/T
+  (and (>= code start) (<= code end)))
+
+(fn class [(name text/T) (code i32/T)] bool/T
+  (let/* [
+    (lower (between code 97 122))
+    (upper (between code 65 90))
+    (alnum (or lower upper (ascii/is-digit code)))]
+    (match name
+      ("alnum" alnum)
+      ("alpha" (or lower upper))
+      ("blank" (or (= code 9) (= code 32)))
+      ("cntrl" (or (< code 32) (= code 127)))
+      ("digit" (ascii/is-digit code))
+      ("graph" (between code 33 126))
+      ("lower" lower)
+      ("print" (between code 32 126))
+      ("punct" (and (between code 33 126) (! alnum)))
+      ("space" (ascii/is-whitespace code))
+      ("upper" upper)
+      ("xdigit" (or (ascii/is-digit code) (between code 65 70) (between code 97 102)))
+      (_ false))))
+
+(fn accepts [(step Step) (code i32/T)] bool/T
+  (match step
+    ((Exact target) (= target code))
+    ((One) true)
+    ((Set negated items)
+      (let found (array/any items (lambda [item]
+        (match item
+          ((Range lo hi) (between code lo hi))
+          ((Class name) (class name code)))))
+        (if negated (! found) found)))))
+
+(fn previous [(s text/T) (end i32/T)] i32/T
+  (- end (match (text/code-unit-at s (- end 1)) ((:range 56320 57343) 2) (_ 1))))
+
+(fn next [(s text/T) (at i32/T)] i32/T
+  (+ at (match (text/code-unit-at s at) ((:range 55296 56319) 2) (_ 1))))
+
+; Each step consumes exactly one scalar.
+; A failed step must match at the same relative position in every later candidate.
+(enum Trial (Found i32/T) (Mismatch Step i32/T) (TooShort))
+
+(fn test-block [(steps (array/T Step)) (i i32/T) (s text/T) (lo i32/T) (hi i32/T)
+  (backward bool/T)] Trial
+  (match i
+    (_ :when (= i (array/length steps)) (variant _ Found (if backward hi lo)))
+    (_ :when (>= lo hi) (variant _ TooShort))
+    (_ (let/* [
+      (start (if backward (previous s hi) lo))
+      (step (array/get steps (if backward (- (array/length steps) (+ i 1)) i)))
+      (code (option/value-or (text/scalar-at s start) -1))]
+      (if (! (accepts step code)) (variant _ Mismatch step start)
+        (if backward (test-block steps (+ i 1) s lo start true)
+          (test-block steps (+ i 1) s (+ lo (width code)) hi false)))))))
+
+(fn attempt [(item Block) (s text/T) (lo i32/T) (hi i32/T) (backward bool/T)] i32/T
+  (match item
+    ((Text value)
+      (let/* [
+        (n (text/code-unit-length value))
+        (at (if backward (- hi n) lo))]
+        (if (and (<= n (- hi lo)) (text/matches-at s value at))
+          (if backward at (+ at n)) -1)))
+    ((Tests steps)
+      (match (test-block steps 0 s lo hi backward)
+        ((Found edge) edge)
+        (_ -1)))))
+
+(struct Span [(start i32/T) (end i32/T)])
+
+; Move the candidate and its failed position together, one scalar at a time.
+; UTF-16 widths can differ even when the two positions are adjacent.
+(fn resume [(s text/T) (step Step) (at i32/T) (edge i32/T) (limit i32/T) (backward bool/T)] i32/T
+  (if (and backward (= at limit)) -1
+    (let/* [
+      (probe (if backward (previous s at) (next s at)))
+      (candidate (if backward (previous s edge) (next s edge)))]
+      (match probe
+        (_ :when (and (! backward) (= probe limit)) -1)
+        (_ :when (accepts step (option/value-or (text/scalar-at s probe) -1)) candidate)
+        (_ (resume s step probe candidate limit backward))))))
+
+(fn scan [(steps (array/T Step)) (s text/T) (lo i32/T) (hi i32/T) (backward bool/T)] (option/T Span)
+  (match (test-block steps 0 s lo hi backward)
+    ((Found edge) (variant _ Some (if backward (new Span edge hi) (new Span lo edge))))
+    ((TooShort) (variant _ None))
+    ((Mismatch step at)
+      (let edge (if backward (resume s step at hi lo true) (resume s step at lo hi false))
+        (match edge
+          (-1 (variant _ None))
+          (_ :when backward (scan steps s lo edge true))
+          (_ (scan steps s edge hi false)))))))
+
+; Search candidate starts in bounded windows to avoid copying the whole prefix at every star.
+; Overlap adjacent windows by one less than the literal width.
+(fn last-before [(s text/T) (value text/T) (lo i32/T) (hi i32/T)] (option/T i32/T)
+  (let n (text/code-unit-length value)
+    (match n
+      (0 (variant _ Some hi))
+      (_ :when (> n (- hi lo)) (variant _ None))
+      (_ :when (= hi (text/code-unit-length s)) (text/last-index-of s value))
+      (1 (let end (text/scan-back-to-unit s (text/code-unit-at value 0) hi)
+        (if (> end lo) (variant _ Some (- end 1)) (variant _ None))))
+      (_ (let/* [
+        (candidate (- hi n))
+        (window (- candidate (if (< n 256) 256 n)))
+        (start (if (< window lo) lo window))]
+        (match (text/last-index-of (text/slice-code-units s start hi) value)
+          ((Some at) (variant _ Some (+ start at)))
+          (_ :when (= start lo) (variant _ None))
+          (_ (last-before s value lo (- (+ start n) 1)))))))))
+
+(fn find [(item Block) (s text/T) (lo i32/T) (hi i32/T) (backward bool/T)] (option/T Span)
+  (match item
+    ((Text value)
+      (let index (if backward (last-before s value lo hi) (text/index-of-from s value lo))
+        (match index
+          ((Some at) :when (and (>= at lo) (<= (+ at (text/code-unit-length value)) hi))
+            (variant _ Some (new Span at (+ at (text/code-unit-length value)))))
+          (_ (variant _ None)))))
+    ((Tests steps) (scan steps s lo hi backward))))
+
+; Between stars, the earliest fitting block leaves the most room for all later ones.
+; Only the final block chooses between the shortest, longest and whole-string match.
+(enum Goal (Shortest) (Longest) (Whole))
+
+(fn seek [(blocks (array/T Block)) (s text/T) (i i32/T) (lo i32/T) (hi i32/T)
+  (backward bool/T) (goal Goal)] i32/T
+  (let/* [
+    (n (array/length blocks))
+    (item (array/get blocks (if backward (- n (+ i 1)) i)))
+    (last (= (+ i 1) n))]
+    (match goal
+      ((Whole) :when (and last (> i 0)) (if (>= (attempt item s lo hi true) 0) hi -1))
+      (_ (let edge (if (= i 0) (attempt item s lo hi backward)
+        (let reverse (match goal ((Longest) last) (_ false))
+          (match (find item s lo hi (if reverse (! backward) backward))
+            ((None) -1)
+            ((Some {:start :end}) (if backward start end)))))
+        (if (or (< edge 0) last) edge
+          (if backward (seek blocks s (+ i 1) lo edge true goal)
+            (seek blocks s (+ i 1) edge hi false goal))))))))
+
+; Tests a complete string, matching one Unicode scalar per question mark or bracket.
+(export/fn matches [(pattern T) (s text/T)] bool/T
+  (let end (text/code-unit-length s)
+    (and (utf16/is-well-formed s)
+      (= (seek (get pattern blocks) s 0 0 end false (variant _ Whole)) end))))
+
+(fn remove-edge [(pattern T) (s text/T) (backward bool/T) (longest bool/T)] text/T
+  (if (! (utf16/is-well-formed s)) s
+    (let/* [
+      (end (text/code-unit-length s))
+      (goal (if longest (variant Goal Longest) (variant _ Shortest)))
+      (at (seek (get pattern blocks) s 0 0 end backward goal))]
+      (match at
+        (_ :when (< at 0) s)
+        (_ :when backward (text/slice-code-units s 0 at))
+        (_ (text/slice-code-units s at end))))))
+
+; Removes the shortest or longest matching prefix.
+; A mismatch leaves the original string.
+(export/fn remove-prefix [(pattern T) (s text/T) (longest bool/T :default false)] text/T
+  (remove-edge pattern s false longest))
+
+; Removes the shortest or longest matching suffix, preserving whole scalars.
+(export/fn remove-suffix [(pattern T) (s text/T) (longest bool/T :default false)] text/T
+  (remove-edge pattern s true longest))
