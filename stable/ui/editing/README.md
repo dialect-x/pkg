@@ -99,6 +99,37 @@ If a selection includes the line break and moves to an unterminated final line, 
 The planner returns `None` for invalid ranges, unpaired surrogates, carriage returns or a move past an edge.
 It also refuses an insertion containing a null character or a result longer than 2,147,483,647 code units.
 
+## Swap two pieces of text
+
+Use `prose/transpose` to exchange two entries while keeping the separator between them.
+Pass two nonempty, disjoint ranges and a caret or selection inside the first range.
+The ranges may touch and either one may come first in the text.
+Use half-open UTF-16 offsets at scalar boundaries.
+
+```dx
+(import prose)
+(import std/option)
+(import std/text)
+
+(test "keep sage selected when the first entry moves to the right"
+  (let/* [
+    (s "🌱 sage  |  mint\n")
+    (a (new prose/Range 0 7))
+    (b (new prose/Range 12 16))
+    (pick (new prose/Selection (new prose/Range 3 7) true))]
+    (match (prose/transpose s a b pick)
+      ((Some patch)
+        (and (text/= (option/value-or (prose/patched s patch) "") "mint  |  🌱 sage\n")
+          (match (get patch selection)
+            ({range {start 12 end 16} backward true} true)
+            (_ false))))
+      (_ false))))
+```
+
+Apply the patch to the same version of the text.
+If both entries have the same text, the selection still moves.
+The planner returns `None` for invalid ranges, a selection outside the moving entry, malformed UTF-16 or a carriage return or null character anywhere in the replacement, including the separator.
+
 ## Fill named fields in a text template
 
 Pass `form/begin` the whole text, a nonempty array of fields in document order and the final caret offset.
