@@ -67,15 +67,35 @@ An unknown fragment returns `None`.
 ## Local links
 
 Use `link/read` with a page path and its Markdown text to collect heading IDs and outgoing links in source order.
-The reader recognizes single-line `[label](path#fragment)` links with bare destinations, including `#fragment` on the same page.
-It resolves paths relative to the page and leaves the filesystem check to the caller.
-Code spans can appear inside a label.
-Fences, code spans and external URLs contribute no links.
-The `image` field distinguishes image destinations from links that a reader can follow.
+The reader recognizes single-line links such as `[label](path#fragment "title")` and `[here](#fragment)`.
+A bare path can contain balanced parentheses.
+Enclose paths with spaces in angle brackets and escape literal punctuation with a backslash.
+Separate an optional title from the destination with whitespace and wrap it in double quotes, single quotes or parentheses.
+Paths resolve relative to the page and the caller checks the filesystem.
+Fenced code, code spans and external URLs contribute no links.
+A label may contain a code span.
+
+Put single-line definitions such as `[guide]: intro.md "Guide"` at the start of a paragraph, with up to three spaces of indentation.
+Use `[read this][guide]`, `[guide][]` or `[guide]` before or after the definition.
+Labels ignore case and collapse spaces and tabs.
+The reader reports every local definition once on its own line, even if several links refer to it.
+The first definition wins and the `unused` field marks shadowed definitions and those with no references.
+The `image` field marks an inline image or a definition used only by images.
+Navigation skips both unused definitions and images.
+
+```dx
+(import link)
+
+(test "two uses of a guide share one diagnostic location"
+  (let page (link/read "docs/index.md" "[See][guide] or [Guide][].\n\n[guide]: intro.md#start \"Guide\"")
+    (match (get page links)
+      ((:array {line 3 path "docs/intro.md" fragment "start" unused false}) true)
+      (_ false))))
+```
 
 Use `link/read-with` when the page has a different base, such as a [release page](https://github.com/dialect-x/dx/blob/v0.16.0/docs/spec/self-checks.md).
 The resolver receives each destination without its fragment and returns `Some` with a local path or `None` to skip the destination.
-Each result keeps the original destination and line for diagnostics.
+Each result keeps the unescaped destination without angle brackets or a title and its line for diagnostics.
 
 Use [`navigation/depths`](navigation.dx) to measure the shortest route from an index to each reachable page.
 Supply a reader that returns a parsed page and a resolver that maps a path to a canonical page name or `None`.
