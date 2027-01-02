@@ -1,8 +1,10 @@
+(import std/array)
 (import std/ascii)
 (import std/grapheme)
 (import std/iter)
 (import std/option)
 (import std/text)
+(import std/utf16)
 
 ; Reserves room for the ellipsis without splitting a pair or leaving a trailing space.
 (fn shorten [(out text/Builder) (limit i32/T)] text/T
@@ -82,14 +84,21 @@
 (export/struct Patch [(range Range) (insert text/T) (selection Selection)])
 
 ; Checks both ranges and applies one patch to the supplied source.
-; Rejects carriage returns and null characters in the inserted text.
+; Rejects carriage returns and null characters in the insertion and malformed UTF-16 in the result.
 (export/fn patched [(source text/T) (patch Patch)] (option/T text/T) :effects []
-  (let r (get patch range)
-    (if (or (! (valid source r)) (text/contains (get patch insert) "\r")
-      (text/contains (get patch insert) "\u0000")) (variant _ None)
-      (let next (text/format (text/slice-code-units source 0 (get r start)) (get patch insert)
-        (text/slice-code-units source (get r end) (text/code-unit-length source)))
-        (if (valid next (get (get patch selection) range)) (variant _ Some next) (variant _ None))))))
+  (let/* [
+    (r (get patch range))
+    (insert (get patch insert))
+    (_ (if (or (! (valid source r)) (text/contains insert "\r") (text/contains insert "\u0000"))
+      (return (variant _ None)) ()))
+    (n (text/code-unit-length source))
+    (kept (- n (- (get r end) (get r start))))
+    (_ (if (> (text/code-unit-length insert) (- 2147483647 kept)) (return (variant _ None)) ()))
+    ; A pair can form across a cut, so join raw units before validating the result.
+    (next (text/join (array/literal _ (text/slice-code-units source 0 (get r start))
+      insert (text/slice-code-units source (get r end) n)) ""))]
+    (if (and (valid next (get (get patch selection) range)) (utf16/is-well-formed next))
+      (variant _ Some next) (variant _ None))))
 
 (fn prefix [(a text/T) (b text/T) (at i32/T)] i32/T
   (if (and (< at (text/code-unit-length a)) (< at (text/code-unit-length b))

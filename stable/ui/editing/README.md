@@ -146,6 +146,8 @@ Use `diff/restore` to propose a patch against that exact working version.
 The patch describes the old range, the insertion and a selection in the result.
 A backward selection has its active end at the start of the range.
 `prose/patched` verifies both ranges and rejects insertions containing a carriage return or null character.
+It returns `None` if the resulting text has an unpaired surrogate.
+An insertion that completes a pair is valid when the new selection also respects the pair.
 An in-bounds patch can still refer to the wrong text.
 Check that both versions are current before applying it.
 
