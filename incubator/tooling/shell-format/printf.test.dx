@@ -41,6 +41,14 @@
     (renders "[%0*d]" (array/literal _ "-5" "-3" "4" "2") "[-3   ][0002]")
     (renders "%.*d" (array/literal _ "-2" "0") "0")))
 
+(test "a negative precision stays unspecified across the full signed operand range"
+  (and
+    (renders "%.*s" (array/literal _ "-2147483648" "abc") "abc")
+    (renders "%05.*d" (array/literal _ "-9223372036854775808" "42") "00042")
+    (match (printf/format "%*s" (array/literal _ "-2147483648" "x") 8)
+      ((Err (TooLarge)) true)
+      (_ false))))
+
 (test "octal, hexadecimal and string escapes produce bytes and stop on backslash-c"
   (and
     (renders "%b\\n%s!" (array/literal _ "ok\\cignored" "no") "ok")

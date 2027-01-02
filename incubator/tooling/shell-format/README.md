@@ -68,11 +68,12 @@ A format that consumes no operands runs once.
 The flags `-`, `+`, space, `0` and `#` control alignment, signs, padding and radix prefixes.
 Field widths and precisions are decimal integers.
 Sequential fields also accept `*` for a width or precision supplied in a separate operand.
-A negative width aligns left and a negative precision leaves precision unspecified.
+A negative width aligns left and any negative precision leaves precision unspecified.
+A dynamic width outside −2147483647 through 2147483647 or a dynamic precision above 2147483647 returns `TooLarge`.
 String widths and precisions count bytes, even when that cuts through a multibyte character.
 Floating-point conversions, length modifiers, locale-dependent formatting and `%n` are unsupported.
 
-Formats recognize `\\`, `\a`, `\b`, `\e`, `\f`, `\n`, `\r`, `\t`, `\v`, one to three octal digits after a backslash, and `\x` followed by one or two hex digits.
+Formats recognize `\\`, `\a`, `\b`, `\e`, `\f`, `\n`, `\r`, `\t`, `\v`, one to three octal digits after a backslash and `\x` followed by one or two hex digits.
 A `%b` operand also accepts `\0ddd` with up to three octal digits and `\c` to stop the entire result.
 Decoding an escape never introduces a new directive.
 

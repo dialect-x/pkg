@@ -46,8 +46,9 @@
   (let bytes (match (byte-array/slice (get c data) start (get c out)) ((Some b) b) (_ (trap)))
     (new Part bytes (get c at) stop)))
 
-; Decodes a fresh UTF-8 buffer in place. In a format, a single % starts a
-; conversion. In a %b operand, % is data and backslash-c ends the whole output.
+; Decodes a fresh UTF-8 buffer in place.
+; In a format, a single % starts a conversion.
+; In a %b operand, % is data and backslash-c ends the whole output.
 (export/fn read [(data byte-array/T) (start i32/T) (operand bool/T)] Part
   (let c (new Cursor data start start)
     (do

@@ -15,7 +15,7 @@
 ; Keeps a validated format for repeated use.
 (export/struct/opaque T [(plan syntax/Plan)])
 
-; Identifies an invalid format byte, an invalid UTF-16 unit in an operand, or an output limit.
+; Identifies an invalid format byte, an invalid UTF-16 unit in an operand or an output limit.
 ; Operand zero identifies the format itself.
 (export/enum Error (InvalidFormat i32/T) (InvalidText i32/T i32/T) (TooLarge))
 
@@ -96,14 +96,15 @@
         ((Exact) ()))
       (variant _ Ok (get value bits)))))
 
-(fn size [(r Render) (item syntax/Size)] (result/T i32/T Error)
+(fn size [(r Render) (item syntax/Size) (precision bool/T :default false)] (result/T i32/T Error)
   (match item
     ((Fixed n) (variant _ Ok n))
     ((Argument index)
       (let n (try/result (integer r index false))
-        (if (or (i64/< n (i64/literal "-2147483647")) (i64/> n (i64/literal "2147483647")))
-          (raise (variant _ TooLarge))
-          (variant _ Ok (i64/low-bits n)))))))
+        (if (and precision (i64/< n (i64/literal "0"))) (variant _ Ok -1)
+          (if (or (i64/< n (i64/literal "-2147483647")) (i64/> n (i64/literal "2147483647")))
+            (raise (variant _ TooLarge))
+            (variant _ Ok (i64/low-bits n))))))))
 
 (fn string [(r Render) (field syntax/Field)] (result/T byte-array/T Error)
   (let bytes (try/result (operand r (get field index)))
@@ -165,7 +166,7 @@
 (fn write-field [(r Render) (field syntax/Field)] (result/T unit/T Error)
   (let/* [
     (raw (try/result (size r (get field width))))
-    (precision (try/result (size r (get field precision))))
+    (precision (try/result (size r (get field precision) :precision true)))
     (left (or (< raw 0) (get (get field flags) left)))
     (width (if (< raw 0) (- 0 raw) raw))]
     (match (get field kind)

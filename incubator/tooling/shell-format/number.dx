@@ -43,7 +43,8 @@
       (_ (magnitude bytes (+ at 1) scale
         (i64/+ (i64/* value (i64/from-i32 (get scale base))) (i64/from-i32 d)))))))
 
-; Parses a C-style integer or a quoted byte. Missing operands use zero.
+; Parses a C-style integer or a quoted byte.
+; Missing operands use zero.
 (export/fn parse [(bytes byte-array/T) (unsigned bool/T)] Value
   (let/* [
     (n (byte-array/length bytes))
