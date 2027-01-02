@@ -1,0 +1,69 @@
+(import line-edit :as le)
+(import prose)
+(import std/option)
+(import std/text)
+
+(fn propose [(s text/T) (a i32/T) (b i32/T) (action le/Action)] (option/T prose/Patch)
+  (le/plan s (new prose/Selection (new prose/Range a b) (< a b)) action))
+
+(fn gives [(s text/T) (a i32/T) (b i32/T) (action le/Action) (expected text/T) (x i32/T) (y i32/T)] bool/T
+  (match (propose s a b action)
+    ((Some patch)
+      (let/* [
+        (selection (get patch selection))
+        (r (get selection range))]
+        (and (text/= (option/value-or (prose/patched s patch) "invalid") expected)
+          (= (get r start) x) (= (get r end) y)
+          (if (< a b) (get selection backward) (! (get selection backward))))))
+    (_ false)))
+
+(test "move the current row through an empty one, preserving column, comments and final LF"
+  (and
+    (gives "hi\n\n; 🌄(\n" 8 8 (variant _ Up) "hi\n; 🌄(\n\n" 7 7)
+    (gives "a\nb\nc\n" 2 2 (variant _ Down) "a\nc\nb\n" 4 4)
+    (gives "aa\nx" 4 4 (variant _ Up) "x\naa" 1 1)
+    (gives "\na\n" 0 0 (variant _ Down) "a\n\n" 2 2)
+    (gives "same\nsame" 7 7 (variant _ Up) "same\nsame" 2 2)))
+
+(test "a backwards selection ends before a following line and clips at an unterminated EOF"
+  (and
+    (gives "a\nbb\nccc\nend" 2 9 (variant _ Up) "bb\nccc\na\nend" 0 7)
+    (gives "a\nbb\nccc\nend" 2 9 (variant _ Down) "a\nend\nbb\nccc" 6 12)
+    (gives "a\nbb\nccc\nend" 3 6 (variant _ Down) "a\nend\nbb\nccc" 7 10)
+    (gives "a\nbb\nccc\nend\n" 2 9 (variant _ Down) "a\nend\nbb\nccc\n" 6 13)))
+
+(test "duplicate the whole block and keep the original relative selection on its copy"
+  (and
+    (gives "a\n🍊b\nx" 2 4 (variant _ Duplicate) "a\n🍊b\n🍊b\nx" 6 8)
+    (gives "xx\nyy\nz" 1 6 (variant _ Duplicate) "xx\nyy\nxx\nyy\nz" 7 12)
+    (gives "a\n🍊b" 4 4 (variant _ Duplicate) "a\n🍊b\n🍊b" 8 8)
+    (gives "\n\n" 1 1 (variant _ Duplicate) "\n\n\n" 2 2)
+    (gives "x\n" 2 2 (variant _ Duplicate) "x\n\n" 3 3)
+    (gives "" 0 0 (variant _ Duplicate) "\n" 1 1)))
+
+(test "there is no swap past an edge, across a terminal LF or for a malformed selection"
+  (and
+    (option/is-none (propose "" 0 0 (variant _ Up)))
+    (option/is-none (propose "a\nb" 0 2 (variant _ Up)))
+    (option/is-none (propose "a\nb" 0 3 (variant _ Down)))
+    (option/is-none (propose "a\nb\n" 2 3 (variant _ Down)))
+    (option/is-none (propose "a\nb\n" 4 4 (variant _ Up)))
+    (option/is-none (propose "🌄\na" 1 1 (variant _ Duplicate)))
+    (option/is-none (propose "a\r\nb" 0 0 (variant _ Down)))
+    (option/is-none (propose "abc" 2 1 (variant _ Duplicate)))))
+
+(test "every proposed insertion is safe to pass to patched"
+  (and
+    (option/is-none (propose "a\u0000\nb" 0 0 (variant _ Duplicate)))
+    (option/is-none (propose "a\u0000\nb" 3 3 (variant _ Up)))
+    (option/is-none (propose "a\nb\u0000" 0 0 (variant _ Down)))
+    (gives "a\nb\u0000" 0 0 (variant _ Duplicate) "a\na\nb\u0000" 2 2)))
+
+(test "refuse malformed host text before building or applying a patch"
+  (let/* [
+    (high (text/slice-code-units "a🌱" 0 2))
+    (low (text/slice-code-units "🌱\nb" 1 4))]
+    (and
+      (option/is-none (propose high 0 0 (variant _ Duplicate)))
+      (option/is-none (propose low 2 2 (variant _ Up)))
+      (option/is-none (propose low 2 2 (variant _ Duplicate))))))
