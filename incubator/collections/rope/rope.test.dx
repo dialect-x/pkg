@@ -1,0 +1,178 @@
+(import rope)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(fn gives [(result (option/T rope/T)) (expected text/T)] bool/T
+  (match result
+    ((Some r)
+      (and (= (rope/code-unit-length r) (text/code-unit-length expected))
+        (text/= (rope/to-text r) expected)))
+    (_ false)))
+
+(test "edit a selection twice from the same snapshot"
+  (let/* [
+    (s (rope/of-text "red green blue"))
+    (patch (rope/of-text "gold"))]
+    (and
+      (gives (rope/replace s 4 9 patch) "red gold blue")
+      (gives (rope/replace s 4 10 (rope/of-text "")) "red blue")
+      (gives (rope/replace s 14 14 (rope/of-text "!")) "red green blue!")
+      (gives (rope/replace s 0 0 (rope/of-text "<")) "<red green blue")
+      (gives (rope/replace s 0 14 s) "red green blue")
+      (gives (rope/slice s 4 9) "green")
+      (text/= (rope/to-text s) "red green blue"))))
+
+(test "the empty rope accepts an insertion and has no addressable units"
+  (let empty (rope/of-text "")
+    (and
+      (gives (rope/replace empty 0 0 (rope/of-text "a")) "a")
+      (gives (rope/concat empty empty) "")
+      (gives (rope/slice empty 0 0) "")
+      (option/is-none (rope/code-unit-at empty 0))
+      (option/is-none (rope/slice empty 0 1)))))
+
+(test "raw units can be read but neither endpoint may split a pair"
+  (let/* [
+    (s (rope/of-text "x🌱y"))
+    (v (rope/of-text "?"))]
+    (and
+      (= (rope/code-unit-length s) 4)
+      (= (option/value-or (rope/code-unit-at s 1) 0) 55356)
+      (= (option/value-or (rope/code-unit-at s 2) 0) 57137)
+      (option/is-none (rope/code-unit-at s -1))
+      (option/is-none (rope/code-unit-at s 4))
+      (gives (rope/slice s 1 3) "🌱")
+      (gives (rope/slice s 3 3) "")
+      (option/is-none (rope/slice s 0 2))
+      (option/is-none (rope/slice s 2 3))
+      (option/is-none (rope/slice s 2 2))
+      (option/is-none (rope/slice s -1 1))
+      (option/is-none (rope/slice s 3 1))
+      (option/is-none (rope/replace s 2 2 v))
+      (option/is-none (rope/replace s 1 2 v))
+      (option/is-none (rope/replace s 2 3 v))
+      (option/is-none (rope/replace s 1 5 v))
+      (option/is-none (rope/replace s 3 0 v))
+      (option/is-none (rope/replace s -1 0 v))
+      (gives (rope/replace s 1 3 v) "x?y"))))
+
+(test "a joined pair invalidates the former boundary even across large pieces"
+  (let/* [
+    (high (text/slice-code-units "🌱" 0 1))
+    (low (text/slice-code-units "🌱" 1 2))
+    (left (rope/of-text (text/join (array/literal _ (text/repeat "a" 4095) high) "")))
+    (right (rope/of-text (text/join (array/literal _ low (text/repeat "b" 4095)) "")))]
+    (and
+      (gives (rope/concat (rope/of-text "!") (rope/of-text high))
+        (text/slice-code-units "!🌱" 0 2))
+      (gives (rope/slice left 4095 4096) high)
+      (gives (rope/slice right 0 1) low)
+      (match (rope/concat left right)
+        ((Some joined)
+          (and
+            (option/is-none (rope/slice joined 4095 4096))
+            (option/is-none (rope/replace joined 4096 4096 left))
+            (gives (rope/slice joined 4095 4097) "🌱")
+            (gives (rope/slice joined 4094 4098) "a🌱b")))
+        (_ false)))))
+
+(test "cut a large block and paste it twice across existing leaf boundaries"
+  (let/* [
+    (source (text/repeat "a\r\nb🌱c\u0000" 1600))
+    (r (rope/of-text source))
+    (block (text/slice-code-units source 3 8200))]
+    (match (rope/slice r 3 8200)
+      ((Some part)
+        (and
+          (gives (rope/concat part part) (text/format block block))
+          (gives (rope/replace r 1 4098 part)
+            (text/format "a" block (text/slice-code-units source 4098 (text/code-unit-length source))))
+          (gives (rope/slice r 1 2) "\r")
+          (text/= (rope/to-text r) source)))
+      (_ false))))
+
+(fn double [(r rope/T) (n i32/T)] rope/T
+  (if (= n 0) r
+    (match (rope/concat r r)
+      ((Some next) (double next (- n 1)))
+      (_ (trap)))))
+
+(test "shared subtrees reach the length limit without flattening them"
+  (let/* [
+    (half (double (rope/of-text "x") 30))
+    (less (option/value-or (rope/slice half 1 1073741824) half))
+    (full (option/value-or (rope/concat half less) half))]
+    (and
+      (= (rope/code-unit-length full) 2147483647)
+      (option/is-none (rope/concat half half))
+      (option/is-none (rope/replace full 0 0 (rope/of-text "!")))
+      (gives (rope/slice full 2147483640 2147483647) "xxxxxxx")
+      (match (rope/replace full 2147483646 2147483647 (rope/of-text "!"))
+        ((Some changed) (gives (rope/slice changed 2147483644 2147483647) "xx!"))
+        (_ false))
+      (gives (rope/slice full 2147483646 2147483647) "x"))))
+
+; A deterministic sequence of insertions, deletions and replacements.
+; The reference only ever stores flat text.
+(fn edits [(r rope/T) (s text/T) (step i32/T)] bool/T
+  (if (= step 768) (text/= s (rope/to-text r))
+    (let/* [
+      (n (text/code-unit-length s))
+      (a (match (i32/% step 5)
+        (0 0)
+        (1 n)
+        (2 (i32// n 2))
+        (_ (i32/% (* 1013 step) (+ n 1)))))
+      (b (if (and (< (+ a 28) n) (= (i32/% step 3) 0)) (+ a 28) a))
+      (value (match (i32/% step 4)
+        (0 "")
+        (1 "one")
+        (2 (text/repeat "abc" 8))
+        (_ "\n")))
+      (expected (text/format (text/slice-code-units s 0 a) value (text/slice-code-units s b n)))]
+      (match (rope/replace r a b (rope/of-text value))
+        ((Some next)
+          (and (= (rope/code-unit-length next) (text/code-unit-length expected))
+            (or (!= (i32/% step 31) 0)
+              (and (text/= (rope/to-text r) s) (text/= (rope/to-text next) expected)))
+            (edits next expected (+ step 1))))
+        (_ false)))))
+
+(test "mixed edits at both ends and in the middle agree with flat text"
+  (let s (text/repeat "0123456789" 900)
+    (edits (rope/of-text s) s 0)))
+
+(test "a pair may cross an internal cut or form when a separating unit is deleted"
+  (let/* [
+    (large (rope/of-text (text/format (text/repeat "a" 511) "🌱" (text/repeat "b" 511))))
+    (high (text/slice-code-units "🌱" 0 1))
+    (low (text/slice-code-units "🌱" 1 2))
+    (broken (rope/of-text (text/join (array/literal _ high "." low) "")))]
+    (and
+      (gives (rope/slice large 511 513) "🌱")
+      (option/is-none (rope/slice large 512 512))
+      (match (rope/replace broken 1 2 (rope/of-text ""))
+        ((Some joined) (and (text/= (rope/to-text joined) "🌱")
+          (option/is-none (rope/slice joined 0 1))))
+        (_ false)))))
+
+(fn grow [(r rope/T) (part rope/T) (count i32/T) (front bool/T)] rope/T
+  (if (= count 0) r
+    (match (if front (rope/concat part r) (rope/concat r part))
+      ((Some next) (grow next part (- count 1) front))
+      (_ (trap)))))
+
+(test "long runs of joins on one side keep both distant ends accessible"
+  (let/* [
+    (start (rope/of-text "!"))
+    (left (grow start (rope/of-text (text/repeat "l" 513)) 2048 true))
+    (both (grow left (rope/of-text (text/repeat "r" 513)) 2048 false))
+    (n (rope/code-unit-length both))
+    (mid (* 513 2048))]
+    (and
+      (= n (+ 1 (* 2 mid)))
+      (gives (rope/slice both 0 2) "ll")
+      (gives (rope/slice both (- mid 1) (+ mid 2)) "l!r")
+      (gives (rope/slice both (- n 2) n) "rr")
+      (gives (rope/replace both 0 n start) "!"))))

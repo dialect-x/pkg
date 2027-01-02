@@ -1,0 +1,142 @@
+; @module
+; Keeps immutable versions of UTF-16 text in a balanced binary tree.
+
+(import std/array)
+(import std/option)
+(import std/text)
+
+; Stores text with a cached code unit count and height at each branch.
+(export/enum/opaque T (Leaf text/T) (Branch T T i32/T i32/T))
+
+; Reports the number of UTF-16 code units in constant time.
+(export/fn code-unit-length [(r T)] i32/T :effects []
+  (match r
+    ((Leaf s) (text/code-unit-length s))
+    ((Branch _ _ n _) n)))
+
+(fn height [(r T)] i32/T
+  (match r
+    ((Leaf _) 1)
+    ((Branch _ _ _ h) h)))
+
+(fn branch [(l T) (r T)] T
+  (variant _ Branch l r (+ (code-unit-length l) (code-unit-length r))
+    (+ 1 (if (> (height l) (height r)) (height l) (height r)))))
+
+(fn capacity [] i32/T 512)
+
+; Leaves can divide a pair internally.
+; Only public cuts need to avoid splitting a pair, including after a join.
+(fn build [(s text/T) (a i32/T) (b i32/T)] T
+  (if (<= (- b a) (capacity))
+    (variant _ Leaf (if (and (= a 0) (= b (text/code-unit-length s))) s (text/slice-code-units s a b)))
+    (let m (+ a (i32// (- b a) 2))
+      (branch (build s a m) (build s m b)))))
+
+; Builds a rope that preserves every input unit, including unpaired surrogates.
+(export/fn of-text [(s text/T)] T :effects []
+  (build s 0 (text/code-unit-length s)))
+
+(fn append-to [(out text/Builder) (r T)] unit/T
+  (match r
+    ((Leaf s) (text/append out s))
+    ((Branch l right _ _) (do (append-to out l) (append-to out right)))))
+
+; Joins the pieces into a single string in order.
+(export/fn to-text [(r T)] text/T :effects []
+  (match r
+    ((Leaf s) s)
+    (_ (let out (text/builder) (do (append-to out r) (text/of-builder out))))))
+
+(fn unit [(r T) (at i32/T)] i32/T
+  (match r
+    ((Leaf s) (text/code-unit-at s at))
+    ((Branch l right _ _)
+      (let n (code-unit-length l)
+        (if (< at n) (unit l at) (unit right (- at n)))))))
+
+; Reads one UTF-16 unit or returns None outside the rope.
+(export/fn code-unit-at [(r T) (at i32/T)] (option/T i32/T) :effects []
+  (if (and (>= at 0) (< at (code-unit-length r))) (variant _ Some (unit r at)) (variant _ None)))
+
+; The two neighbors can come from different leaves.
+; Mask off ten payload bits to recognize a low surrogate after a high one.
+(fn boundary [(r T) (at i32/T)] bool/T
+  (or (= at 0) (= at (code-unit-length r))
+    (!= (i32/& (unit r at) 64512) 56320)
+    (!= (i32/& (unit r (- at 1)) 64512) 55296)))
+
+(fn valid [(r T) (start i32/T) (end i32/T)] bool/T
+  (and (>= start 0) (<= start end) (<= end (code-unit-length r))
+    (boundary r start) (or (= start end) (boundary r end))))
+
+; After a recursive join the two heights differ by at most two.
+; Rotate once for an outer heavy child and twice for an inner one.
+(fn balance [(l T) (r T)] T
+  (match (- (height l) (height r))
+    (2
+      (match l
+        ((Branch a b _ _)
+          (if (>= (height a) (height b)) (branch a (branch b r))
+            (match b
+              ((Branch x y _ _) (branch (branch a x) (branch y r)))
+              (_ (trap)))))
+        (_ (trap))))
+    (-2
+      (match r
+        ((Branch a b _ _)
+          (if (>= (height b) (height a)) (branch (branch l a) b)
+            (match a
+              ((Branch x y _ _) (branch (branch l x) (branch y b)))
+              (_ (trap)))))
+        (_ (trap))))
+    (_ (branch l r))))
+
+; Descend the taller spine until the two trees can be neighbors.
+; Two leaves that fit in one piece keep their height.
+; Otherwise the result can be one level taller than its taller input.
+(fn join [(l T) (r T)] T
+  (do
+    (if (= (code-unit-length l) 0) (return r) ())
+    (if (= (code-unit-length r) 0) (return l) ())
+    (match l
+      ((Branch a b _ h) :when (> h (+ 1 (height r))) (balance a (join b r)))
+      (_
+        (match r
+          ((Branch a b _ h) :when (> h (+ 1 (height l))) (balance (join l a) b))
+          ((Leaf y) :when (<= (code-unit-length l) (- (capacity) (text/code-unit-length y)))
+            (match l
+              ((Leaf x) (variant _ Leaf (text/join (array/literal _ x y) "")))
+              (_ (branch l r))))
+          (_ (branch l r)))))))
+
+; Concatenates two ropes or returns None if their combined length exceeds 2147483647.
+(export/fn concat [(l T) (r T)] (option/T T) :effects []
+  (if (> (code-unit-length l) (- 2147483647 (code-unit-length r))) (variant _ None)
+    (variant _ Some (join l r))))
+
+; Reuse whole subtrees and rebuild only the paths to the cut edges.
+(fn range [(r T) (a i32/T) (b i32/T)] T
+  (do
+    (if (= a b) (return (variant _ Leaf "")) ())
+    (if (and (= a 0) (= b (code-unit-length r))) (return r) ())
+    (match r
+      ((Leaf s) (variant _ Leaf (text/slice-code-units s a b)))
+      ((Branch l right _ _)
+        (let n (code-unit-length l)
+          (if (<= b n) (range l a b)
+            (if (>= a n) (range right (- a n) (- b n))
+              (join (range l a n) (range right 0 (- b n))))))))))
+
+; Extracts a half-open UTF-16 range, refusing invalid offsets and cuts inside a pair.
+(export/fn slice [(r T) (start i32/T) (end i32/T)] (option/T T) :effects []
+  (if (valid r start end) (variant _ Some (range r start end)) (variant _ None)))
+
+; Replaces a half-open UTF-16 range without changing the input ropes.
+; Rejects invalid cuts and results longer than 2147483647 units.
+(export/fn replace [(r T) (start i32/T) (end i32/T) (value T)] (option/T T) :effects []
+  (let n (code-unit-length r)
+    (if (or (! (valid r start end)) (> (code-unit-length value) (- 2147483647 (- n (- end start)))))
+      (variant _ None)
+      (variant _ Some (if (and (= start end) (= (code-unit-length value) 0)) r
+        (join (join (range r 0 start) value) (range r end n)))))))

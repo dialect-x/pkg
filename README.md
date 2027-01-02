@@ -21,7 +21,7 @@ The next directory groups related work so you can test a whole subject or a sing
 
 | Subject | Stable | Incubator |
 | --- | --- | --- |
-| Collections | | [Weighted LRU](incubator/collections/weighted-lru) caches recent values with limits on count and total weight. |
+| Collections | | [Rope](incubator/collections/rope) shares text between edits and snapshots. [Weighted LRU](incubator/collections/weighted-lru) caches recent values with limits on count and total weight. |
 | Finance | [Technical analysis](stable/finance/technical-analysis) aggregates bars and computes paired indicators. | |
 | Format | [SVG](stable/format/svg) writes static images from frame rectangles. | [Tar](incubator/format/tar) indexes archives and writes reproducible file bundles in memory. [YAML](incubator/format/yaml) reads one document or a stream and writes individual configurations using ordered JSON values. |
 | Graphics | [Color](stable/graphics/color) converts RGB and measures contrast. [Frame](stable/graphics/frame) draws rectangles and [Layout](stable/graphics/layout) divides them into rows or columns. Its Wasm interfaces support [hit testing](stable/graphics/layout/README.md#test-a-point-through-wasm) and [track allocation](stable/graphics/layout/README.md#allocate-tracks-through-wasm). | |
