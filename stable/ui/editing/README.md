@@ -92,7 +92,8 @@ If a selection includes the line break and moves to an unterminated final line, 
       (_ false))))
 ```
 
-The planner returns `None` for invalid ranges, carriage returns, a move past an edge or a replacement that would insert a null character.
+The planner returns `None` for invalid ranges, unpaired surrogates, carriage returns or a move past an edge.
+It also refuses an insertion containing a null character or a result longer than 2,147,483,647 code units.
 
 ## Search a list of choices
 

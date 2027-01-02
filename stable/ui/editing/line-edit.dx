@@ -1,6 +1,7 @@
 (import prose)
 (import std/option)
 (import std/text)
+(import std/utf16)
 
 ; Chooses whether to move the touched lines by one row or copy them below.
 (export/enum Action (Up) (Down) (Duplicate))
@@ -18,6 +19,7 @@
       (variant _ Some (new prose/Patch (new prose/Range a b) value (with selection {range next}))))))
 
 ; Plans one replacement and the resulting selection in LF-normalized text.
+; Refuses unpaired surrogates before formatting the patch or its result.
 ; Excludes a following line when the selection stops at its first column.
 ; Allows duplication of the insertion row after a final LF but never moves it.
 (export/fn plan [(s text/T) (selection prose/Selection) (action Action)] (option/T prose/Patch) :effects []
@@ -26,13 +28,13 @@
     (a (get r start))
     (b (get r end))
     (n (text/code-unit-length s))]
-    (if (or (! (prose/valid s r)) (text/contains s "\r")) (variant _ None)
+    (if (or (! (prose/valid s r)) (text/contains s "\r") (! (utf16/is-well-formed s))) (variant _ None)
       (let/* [
         (start (text/scan-back-to-unit s 10 a))
         (end (text/line-end s (if (> b a) (- b 1) b)))
         (block (text/slice-code-units s start end))]
         (match action
-          ((Duplicate)
+          ((Duplicate) :when (< (- end start) (- 2147483647 n))
             (let width (+ 1 (- end start))
               (patch selection end end (text/format "\n" block) width (+ n width))))
           ((Up) :when (and (> start 0) (< start n))
@@ -40,7 +42,7 @@
               (top (text/scan-back-to-unit s 10 (- start 1)))
               (previous (text/slice-code-units s top (- start 1)))]
               (patch selection top end (text/format block "\n" previous) (- top start) n)))
-          ((Down) :when (< (+ end 1) n)
+          ((Down) :when (< end (- n 1))
             (let/* [
               (bottom (text/line-end s (+ end 1)))
               (following (text/slice-code-units s (+ end 1) bottom))]
