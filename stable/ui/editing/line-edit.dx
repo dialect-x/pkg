@@ -1,0 +1,54 @@
+(import prose)
+(import std/option)
+(import std/text)
+
+; Chooses whether to move the touched lines by one row or copy them below.
+(export/enum Action (Up) (Down) (Duplicate))
+
+(fn first [(s text/T) (at i32/T)] i32/T
+  (if (or (= at 0) (= (text/code-unit-at s (- at 1)) 10)) at
+    (first s (- at 1))))
+
+(fn slice [(s text/T) (a i32/T) (b i32/T)] text/T (text/slice-code-units s a b))
+
+; A whole-line selection may include its separator.
+; Clip the endpoint when it moves onto an unterminated final line.
+(fn patch [(selection prose/Selection) (a i32/T) (b i32/T) (value text/T)
+  (by i32/T) (limit i32/T)] (option/T prose/Patch)
+  (let/* [
+    (r (get selection range))
+    (start (+ by (get r start)))
+    (end (+ by (get r end)))
+    (next (new prose/Range start (if (> end limit) limit end)))]
+    (if (text/contains value "\u0000") (variant _ None)
+      (variant _ Some (new prose/Patch (new prose/Range a b) value (with selection {range next}))))))
+
+; Plans one replacement and the resulting selection in LF-normalized text.
+; Excludes a following line when the selection stops at its first column.
+; Allows duplication of the insertion row after a final LF but never moves it.
+(export/fn plan [(s text/T) (selection prose/Selection) (action Action)] (option/T prose/Patch) :effects []
+  (let/* [
+    (r (get selection range))
+    (a (get r start))
+    (b (get r end))
+    (n (text/code-unit-length s))]
+    (if (or (! (prose/valid s r)) (text/contains s "\r")) (variant _ None)
+      (let/* [
+        (start (first s a))
+        (end (text/line-end s (if (> b a) (- b 1) b)))
+        (block (slice s start end))]
+        (match action
+          ((Duplicate)
+            (let width (+ 1 (- end start))
+              (patch selection end end (text/format "\n" block) width (+ n width))))
+          ((Up) :when (and (> start 0) (< start n))
+            (let/* [
+              (top (first s (- start 1)))
+              (previous (slice s top (- start 1)))]
+              (patch selection top end (text/format block "\n" previous) (- top start) n)))
+          ((Down) :when (< (+ end 1) n)
+            (let/* [
+              (bottom (text/line-end s (+ end 1)))
+              (following (slice s (+ end 1) bottom))]
+              (patch selection start bottom (text/format following "\n" block) (- bottom end) n)))
+          (_ (variant _ None)))))))

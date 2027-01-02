@@ -1,6 +1,7 @@
 # Editing
 
 [Prose](prose.dx) provides bounded previews, word counts, selection checks and a range for the changed part of a text.
+[Line edit](line-edit.dx) moves or duplicates the lines touched by a selection.
 [Find](find.dx) scans for literal matches and replaces the current match or all matches within a caller-supplied size limit.
 [Terms](terms.dx) matches words across the fields of a record.
 Build a folded row once with `terms/row`, parse each query with `terms/parse` and call `terms/matches`.
@@ -57,6 +58,41 @@ In this example each word can match either the title or the description.
     (and (terms/matches note (terms/parse "STRASSE  Tea"))
       (! (terms/matches note (terms/parse "teastrasse"))))))
 ```
+
+## Move and duplicate lines
+
+Pass `line-edit/plan` the unchanged text, a `prose/Selection` and an action.
+Use `Up` or `Down` to swap the selected block with a neighboring line.
+Use `Duplicate` to copy the block below itself and select the same part of the copy.
+The selection keeps its direction.
+Apply the returned patch once and use its `selection` in the new text.
+
+A caret acts on its own line.
+A selection ending at the start of the next line leaves that line alone.
+The empty row after a final LF can be duplicated but cannot trade places with another line.
+If a selection includes the line break and moves to an unterminated final line, its end stops at the end of the text.
+
+```dx
+(import line-edit :as line)
+(import prose)
+(import std/option)
+(import std/text)
+
+(test "move the seedling down and keep it selected"
+  (let/* [
+    (source "🌱\nleaf")
+    (selection (new prose/Selection (new prose/Range 0 2) true))]
+    (match (line/plan source selection (variant line/Action Down))
+      ((Some patch)
+        (let next (get patch selection)
+          (and (text/= (option/value-or (prose/patched source patch) "") "leaf\n🌱")
+            (= (get (get next range) start) 5)
+            (= (get (get next range) end) 7)
+            (get next backward))))
+      (_ false))))
+```
+
+The planner returns `None` for invalid ranges, carriage returns, a move past an edge or a replacement that would insert a null character.
 
 ## Search a list of choices
 
