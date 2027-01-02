@@ -1,6 +1,8 @@
 (import prose)
+(import std/array)
 (import std/option)
 (import std/text)
+(import std/utf16)
 (import std/vector)
 
 ; Indexes literal matches in one immutable document.
@@ -65,6 +67,7 @@
 
 ; Replaces literal matches in the original text.
 ; Returns None if there is no target or the result would exceed the supplied UTF-16 limit.
+; Refuses malformed UTF-16 in the source, query or replacement.
 (export/fn replace [(search T) (scope Scope) (value text/T) (limit i32/T)] (option/T Replacement) :effects []
   (let/* [
     (s (get search source))
@@ -75,11 +78,14 @@
     (at (if all 0 (index search)))
     (amount (if all (count search) 1))
     (size (i64/+ (i64/from-i32 n) (i64/* (i64/from-i32 amount) (i64/from-i32 (- insert width)))))]
-    (if (or (< at 0) (= amount 0) (i64/> size (i64/from-i32 limit))) (variant option/T None)
+    (if (or (< at 0) (= amount 0) (i64/> size (i64/from-i32 limit))
+      (! (utf16/is-well-formed (query search))) (! (utf16/is-well-formed value)) (! (utf16/is-well-formed s)))
+      (variant option/T None)
       (let/* [
         (start (vector/get (get search starts) at))
         (end (+ start width))
         (updated (if all (text/replace s (query search) value)
-          (text/format (text/slice-code-units s 0 start) value (text/slice-code-units s end n))))]
+          ; Literal matches may start or end between CR and LF.
+          (text/join (array/literal _ (text/slice-code-units s 0 start) value (text/slice-code-units s end n)) "")))]
         (variant option/T Some (new Replacement updated
           (new prose/Range start end) (new prose/Range start (+ start insert))))))))
