@@ -1,0 +1,36 @@
+(import word)
+(import std/array)
+(import std/text)
+
+(test "empty argv and one empty argument have distinct spellings"
+  (and
+    (match (word/join (array/literal text/T) :limit 0) ((Ok "") true) (_ false))
+    (match (word/quote "") ((Ok "''") true) (_ false))))
+
+(test "apostrophes close the quote, escape one byte and reopen the quote"
+  (match (word/quote "'don't''")
+    ((Ok "''\\''don'\\''t'\\'''\\'''") true)
+    (_ false)))
+
+(test "the command position and every operand are quoted"
+  (match (word/join (array/literal _ "x=y" "a b" "'$x'" "\\" "*" "one\ntwo"))
+    ((Ok "'x=y' 'a b' ''\\''$x'\\''' '\\' '*' 'one\ntwo'") true)
+    (_ false)))
+
+(test "invalid words name the argument and the UTF-16 offset"
+  (let broken (text/slice-code-units "a🦊" 0 2)
+    (and
+      (match (word/join (array/literal _ "first" "🦊\u0000end"))
+        ((Err (Nul 1 2)) true)
+        (_ false))
+      (match (word/quote broken)
+        ((Err (InvalidText 0 1)) true)
+        (_ false)))))
+
+(test "the inclusive budget covers quote expansion, surrogate pairs and separators"
+  (let items (array/literal text/T "'" "🦊")
+    (and
+      (match (word/join items :limit 11) ((Ok "''\\''' '🦊'") true) (_ false))
+      (match (word/join items :limit 10) ((Err (TooLong 1)) true) (_ false))
+      (match (word/join items :limit 5) ((Err (TooLong 0)) true) (_ false))
+      (match (word/quote "" :limit -1) ((Err (InvalidLimit)) true) (_ false)))))

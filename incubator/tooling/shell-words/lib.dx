@@ -1,0 +1,5 @@
+; @module
+; @subject shell
+
+; Quotes literal arguments as POSIX shell words.
+(library "shell-words" (expose word))
