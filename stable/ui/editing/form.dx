@@ -1,0 +1,91 @@
+(import prose)
+(import std/array)
+(import std/option)
+(import std/text)
+(import std/utf16)
+
+; Names a half-open UTF-16 range that can be empty.
+(export/struct Field [(name text/T) (range prose/Range)])
+
+; Tracks the active field and the final caret in one version of the text.
+(export/struct/opaque T [(items (array/T Field)) (index i32/T) (finish i32/T)
+  (body text/T) (prefix text/T) (suffix text/T)])
+
+; Returns the active field with its current range.
+(export/fn current [(m T)] Field :effects [] (array/get (get m items) (get m index)))
+
+; Returns the zero-based index of the active field.
+(export/fn index [(m T)] i32/T :effects [] (get m index))
+
+; Counts all fields, including empty ones.
+(export/fn count [(m T)] i32/T :effects [] (array/length (get m items)))
+
+; Lists the fields after the active one in a fresh array.
+(export/fn remaining [(m T)] (array/T Field) :effects []
+  (option/value-or (array/slice (get m items) (+ (index m) 1) (count m)) (array/literal _)))
+
+; Cache the fixed parts when changing fields. A keystroke inside a
+; field does not need to copy the rest of the buffer to check the edit.
+(fn focus [(body text/T) (items (array/T Field)) (index i32/T) (finish i32/T)] T
+  (let r (get (array/get items index) range)
+    (new T items index finish body (text/slice-code-units body 0 (get r start))
+      (text/slice-code-units body (get r end) (text/code-unit-length body)))))
+
+(fn valid [(body text/T) (items (array/T Field)) (i i32/T) (previous i32/T) (finish i32/T)] bool/T
+  (if (= i (array/length items)) (< previous finish)
+    (let span (get (array/get items i) range)
+      (and (< previous (get span start)) (prose/valid body span)
+        (valid body items (+ i 1) (get span end) finish)))))
+
+; Starts at the first field in well-formed text and copies the ordered field list.
+; Requires a gap between fields and before the final caret so a boundary is unambiguous.
+(export/fn begin [(body text/T) (items (array/T Field)) (finish i32/T)] (option/T T) :effects []
+  (if (and (> (array/length items) 0) (prose/valid body (new prose/Range finish finish))
+    (valid body items 0 -1 finish) (utf16/is-well-formed body))
+    (variant _ Some (focus body (array/clone items) 0 finish)) (variant _ None)))
+
+(fn locate [(m T) (span prose/Range)] i32/T
+  (let/* [
+    (items (get m items))
+    (i (- (array/upper-bound-by items (get span start) (lambda [item] (get (get item range) start))) 1))]
+    (if (and (>= i 0) (prose/valid (get m body) span)
+      (<= (get span end) (get (get (array/get items i) range) end))) i -1)))
+
+; Activates the field containing the selection or returns None outside a single field.
+(export/fn follow [(m T) (span prose/Range)] (option/T T) :effects []
+  (let i (locate m span)
+    (if (< i 0) (variant _ None)
+      (variant _ Some (if (= i (index m)) m (focus (get m body) (get m items) i (get m finish)))))))
+
+; Returns a selection-only patch from the supplied selection, even before a pending caret update.
+; Stays on the first field when moving back and goes to the final caret after the last field.
+; Returns None when the selection lies outside a single field.
+(export/fn step [(m T) (span prose/Range) (backward bool/T)] (option/T prose/Patch) :effects []
+  (let/* [
+    (i (locate m span))
+    (next (if backward (if (> i 0) (- i 1) 0) (+ i 1)))
+    (at (get span start))
+    (end (get m finish))]
+    (if (< i 0) (variant _ None)
+      (let target (if (= next (count m)) (new prose/Range end end) (get (array/get (get m items) next) range))
+        (variant _ Some (new prose/Patch (new prose/Range at at) "" (new prose/Selection target false)))))))
+
+; Accepts a new version only when the change fits inside the active field.
+; Shifts later ranges and the final caret by the change in UTF-16 length.
+(export/fn edited [(m T) (body text/T)] (option/T T) :effects []
+  (let/* [
+    (old (get (current m) range))
+    (end (- (text/code-unit-length body) (text/code-unit-length (get m suffix))))
+    (delta (- end (get old end)))
+    (span (new prose/Range (get old start) end))]
+    (if (or (! (prose/valid body span)) (! (text/starts-with body (get m prefix)))
+      (! (text/ends-with body (get m suffix)))
+      (! (utf16/is-well-formed (text/slice-code-units body (get old start) end))))
+      (variant _ None)
+      (let items (if (= delta 0) (get m items)
+        (array/map-indexed (get m items) (lambda [i item]
+          (let r (get item range)
+            (if (< i (index m)) item
+              (with item {range (if (= i (index m)) span
+                (new prose/Range (+ (get r start) delta) (+ (get r end) delta)))}))))))
+        (variant _ Some (with m {items items finish (+ (get m finish) delta) body body}))))))

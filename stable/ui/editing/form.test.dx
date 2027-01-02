@@ -1,0 +1,111 @@
+(import form :as f)
+(import prose)
+(import std/array)
+(import std/option)
+(import std/text)
+
+(fn r [(a i32/T) (b i32/T)] prose/Range (new prose/Range a b))
+(fn field [(name text/T) (a i32/T) (b i32/T)] f/Field (new f/Field name (r a b)))
+(fn sample [] text/T "🌊 [a][bb][]!")
+(fn slots [] (array/T f/Field) (array/literal _ (field "One" 4 5) (field "Two" 7 9) (field "Three" 11 11)))
+(fn initial [] (option/T f/T) (f/begin (sample) (slots) 12))
+(fn goes [(m f/T) (a i32/T) (b i32/T) (back bool/T) (x i32/T) (y i32/T)] bool/T
+  (match (f/step m (r a b) back)
+    ((Some patch)
+      (let span (get (get patch selection) range)
+        (and (text/= (get patch insert) "") (= (get (get patch range) start) (get (get patch range) end))
+          (= x (get span start)) (= y (get span end)) (! (get (get patch selection) backward)))))
+    (_ false)))
+
+(test "reject unordered, overlapping, adjacent and split ranges or an ambiguous final caret"
+  (and (option/is-none (f/begin (sample) (array/literal _) 12))
+    (array/all (array/literal _ -1 1 11 14) (lambda [at] (option/is-none (f/begin (sample) (slots) at))))
+    (array/all (array/literal _ (r -1 0) (r 1 2) (r 2 15) (r 5 4) (r 4 7) (r 4 8) (r 9 10))
+      (lambda [span] (option/is-none (f/begin (sample)
+        (array/literal _ (new f/Field "first" span) (field "next" 7 8)) 12))))))
+
+(test "use the actual selection for rapid steps and never splice text"
+  (match (initial)
+    ((Some session)
+      (and (= (f/index session) 0) (= (f/count session) 3)
+        (text/= (get (f/current session) name) "One")
+        (goes session 4 5 true 4 5) (goes session 5 5 false 7 9)
+        (goes session 7 9 false 11 11) (goes session 11 11 true 7 9)
+        (goes session 11 11 false 12 12) (goes session 8 8 true 4 5)
+        (array/all (array/literal _ (r 1 1) (r 0 2) (r 5 7) (r 6 6) (r 7 10) (r 9 7) (r 12 12))
+          (lambda [span] (and (option/is-none (f/follow session span)) (option/is-none (f/step session span false)))))))
+    (_ false)))
+
+(test "resize, clear and fill three fields while keeping the final caret and earlier sessions"
+  (match (initial)
+    ((Some initial)
+      (match (f/edited initial "🌊 [🌲x][bb][]!")
+        ((Some long)
+          (and (goes initial 4 5 false 7 9) (goes long 4 7 false 9 11)
+            (option/is-none (f/follow long (r 5 5)))
+            (match (f/follow long (r 9 11))
+              ((Some two)
+                (match (f/edited two "🌊 [🌲x][][]!")
+                  ((Some cleared)
+                    (and (goes cleared 9 9 true 4 7) (goes cleared 9 9 false 11 11)
+                      (match (f/follow cleared (r 11 11))
+                        ((Some three)
+                          (match (f/edited three "🌊 [🌲x][][4]!")
+                            ((Some filled) (and (= 2 (f/index filled)) (goes filled 11 12 false 13 13)))
+                            (_ false)))
+                        (_ false))))
+                  (_ false)))
+              (_ false))))
+        (_ false)))
+    (_ false)))
+
+(test "keep equal-width and repeated-character edits but leave on a changed edge"
+  (match (initial)
+    ((Some session)
+      (and (option/is-some (f/edited session "🌊 [z][bb][]!"))
+        (match (f/edited session "🌊 [a]][bb][]!")
+          ((Some expanded) (goes expanded 4 6 false 8 10)) (_ false))
+        (array/all (array/literal _ "🌲 [a][bb][]!" "🌊 [a][bc][]!" "🌊 [a][bb][]" "🌊 a][bb][]!" "" "🌊 [][x][]!")
+          (lambda [body] (option/is-none (f/edited session body))))))
+    (_ false)))
+
+(test "the caller may reuse its array and change the list of remaining fields"
+  (let items (slots)
+    (match (f/begin (sample) items 12)
+      ((Some active)
+        (let later (f/remaining active)
+          (and (= (array/length later) 2)
+            (do
+              (array/set items 0 (field "changed" 0 1))
+              (array/set later 0 (field "changed" 0 1))
+              (and (text/= (get (f/current active) name) "One")
+                (text/= (get (array/get (f/remaining active) 0) name) "Two")
+                (goes active 4 5 false 7 9))))))
+      (_ false))))
+
+(test "an unpaired unit inside the field cannot start or continue a session"
+  (let/* [
+    (items (array/literal _ (field "name" 1 3)))
+    (high (text/slice-code-units "🌱" 0 1))
+    (low (text/slice-code-units "🌱" 1 2))]
+    (match (f/begin "[ab]" items 4)
+      ((Some active)
+        (array/all (array/literal _ high low) (lambda [unit]
+          (let text (text/join (array/literal _ "[a" unit "]") "")
+            (and (option/is-none (f/begin text items 4)) (option/is-none (f/edited active text)))))))
+      (_ false))))
+
+(test "text before the form and after the last stop stays fixed"
+  (let/* [
+    (items (array/literal _ (field "City" 2 2)))
+    (original (f/begin "a[]z" items 3))]
+    (match original
+      ((Some m)
+        (and (option/is-none (f/edited m "b[]z")) (option/is-none (f/edited m "a[]y"))
+          (match (f/edited m "a[Zürich]z")
+            ((Some filled)
+              (and (goes filled 5 8 false 9 9) (goes filled 3 4 true 2 8)
+                (= (array/length (f/remaining filled)) 0)
+                (option/is-none (f/follow filled (r 9 9))) (goes m 2 2 false 3 3)))
+            (_ false))))
+      (_ false))))
