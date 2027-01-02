@@ -1,0 +1,110 @@
+; @module
+; Prints a literal pipeline for a POSIX shell using the stage records from std/process.
+
+(import std/array)
+(import std/ascii)
+(import std/process)
+(import std/result)
+(import std/text)
+(import word)
+
+; Names the field containing a word that cannot be quoted.
+(export/enum Field (Argument i32/T) (Value i32/T) (Path i32/T))
+
+; Identifies a pipeline error with zero-based stage and field positions.
+(export/enum Error
+  (InvalidLimit) (Empty) (TooLong i32/T)
+  (Program i32/T) (Name i32/T i32/T) (Unset i32/T i32/T)
+  (Stream i32/T i32/T) (File i32/T i32/T)
+  (Nul i32/T Field i32/T) (InvalidText i32/T Field i32/T))
+
+(struct Writer [(out text/Builder) (limit i32/T) (stage i32/T)])
+
+(fn remaining [(w Writer)] i32/T
+  (- (get w limit) (text/builder-length (get w out))))
+
+(fn write [(w Writer) (s text/T)] (result/T unit/T Error)
+  (if (> (text/code-unit-length s) (remaining w))
+    (raise (variant _ TooLong (get w stage)))
+    (variant _ Ok (text/append (get w out) s))))
+
+(fn words [(w Writer) (items (array/T text/T)) (position (-> i32/T Field))] (result/T unit/T Error)
+  (let stage (get w stage)
+    (match (word/join items :limit (remaining w))
+      ((Ok quoted) (variant _ Ok (text/append (get w out) quoted)))
+      ((Err (InvalidLimit)) (raise (variant _ InvalidLimit)))
+      ((Err (TooLong _)) (raise (variant _ TooLong stage)))
+      ((Err (Nul index at)) (raise (variant _ Nul stage (position index) at)))
+      ((Err (InvalidText index at)) (raise (variant _ InvalidText stage (position index) at))))))
+
+(fn name [(s text/T) (at i32/T)] bool/T
+  (if (= at (text/code-unit-length s)) (> at 0)
+    (match (text/code-unit-at s at)
+      ((:or (:range 65 90) 95 (:range 97 122)) (name s (+ at 1)))
+      ((:as _ c) :when (and (> at 0) (ascii/is-digit c)) (name s (+ at 1)))
+      (_ false))))
+
+(fn edits [(w Writer) (changes (array/T process/EnvironmentEdit)) (i i32/T)] (result/T unit/T Error)
+  (match (array/maybe-get changes i)
+    ((None) (variant _ Ok ()))
+    ((Some (Unset _)) (raise (variant _ Unset (get w stage) i)))
+    ((Some (Set key value))
+      (do
+        (if (! (name key 0)) (raise (variant _ Name (get w stage) i)) ())
+        (try/result (write w key))
+        (try/result (write w "="))
+        (try/result (words w (array/literal _ value) (lambda [_] (variant _ Value i))))
+        (try/result (write w " "))
+        (edits w changes (+ i 1))))))
+
+(fn path [(w Writer) (i i32/T) (op text/T) (file text/T)] (result/T unit/T Error)
+  (do
+    (if (or (text/= file "") (text/starts-with file "/") (text/ends-with file "/")
+      (text/= file ".") (text/ends-with file "/.")
+      (text/= file "..") (text/starts-with file "../") (text/ends-with file "/..")
+      (text/contains file "/../"))
+      (raise (variant _ File (get w stage) i)) ())
+    (try/result (write w op))
+    (words w (array/literal _ file) (lambda [_] (variant _ Path i)))))
+
+(fn stream [(w Writer) (i i32/T) (action process/StreamAction)] (result/T unit/T Error)
+  (match action
+    ((Read (Stdin) file) (path w i " <" file))
+    ((Write (Stdout) file) (path w i " 1>" file))
+    ((Write (Stderr) file) (path w i " 2>" file))
+    ((Append (Stdout) file) (path w i " 1>>" file))
+    ((Append (Stderr) file) (path w i " 2>>" file))
+    ((Duplicate (Stdout) (Stdout)) (write w " 1>&1"))
+    ((Duplicate (Stdout) (Stderr)) (write w " 1>&2"))
+    ((Duplicate (Stderr) (Stdout)) (write w " 2>&1"))
+    ((Duplicate (Stderr) (Stderr)) (write w " 2>&2"))
+    (_ (raise (variant _ Stream (get w stage) i)))))
+
+(fn write-streams [(w Writer) (actions (array/T process/StreamAction)) (i i32/T)] (result/T unit/T Error)
+  (if (= i (array/length actions)) (variant _ Ok ())
+    (do
+      (try/result (stream w i (array/get actions i)))
+      (write-streams w actions (+ i 1)))))
+
+(fn stages [(w Writer) (items (array/T process/Stage))] (result/T text/T Error)
+  (let i (get w stage)
+    (match (array/maybe-get items i)
+      ((None) (variant _ Ok (text/of-builder (get w out))))
+      ((Some {:argv :env :streams})
+        (do
+          (match (array/maybe-get argv 0)
+            ((Some p) :when (text/starts-with p "/") ())
+            (_ (raise (variant _ Program i))))
+          (if (> i 0) (try/result (write w " | ")) ())
+          (try/result (edits w env 0))
+          (try/result (words w argv (lambda [index] (variant _ Argument index))))
+          (try/result (write-streams w streams 0))
+          (stages (with w {stage (+ i 1)}) items))))))
+
+; Renders absolute commands, literal prefix assignments and ordered standard stream actions.
+; @param limit Inclusive budget for the complete pipeline in UTF-16 code units.
+(export/fn preview [(items (array/T process/Stage)) (limit i32/T :default 2147483647)]
+  (result/T text/T Error)
+  (if (< limit 0) (raise (variant _ InvalidLimit))
+    (if (= (array/length items) 0) (raise (variant _ Empty))
+      (stages (new Writer (text/builder) limit 0) items))))

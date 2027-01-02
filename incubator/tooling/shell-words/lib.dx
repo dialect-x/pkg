@@ -1,5 +1,5 @@
 ; @module
 ; @subject shell
 
-; Quotes literal arguments as POSIX shell words.
-(library "shell-words" (expose word))
+; Renders arguments and process pipelines as literal POSIX shell text.
+(library "shell-words" (expose word pipeline))
