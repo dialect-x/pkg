@@ -2,6 +2,7 @@
 
 [Prose](prose.dx) provides bounded previews, word counts, selection checks and a range for the changed part of a text.
 [Line edit](line-edit.dx) moves or duplicates the lines touched by a selection.
+[Form](form.dx) keeps track of named fields in a text template as you fill them.
 [Find](find.dx) scans for literal matches and replaces the current match or all matches within a caller-supplied size limit.
 [Terms](terms.dx) matches words across the fields of a record.
 Build a folded row once with `terms/row`, parse each query with `terms/parse` and call `terms/matches`.
@@ -94,6 +95,42 @@ If a selection includes the line break and moves to an unterminated final line, 
 
 The planner returns `None` for invalid ranges, unpaired surrogates, carriage returns or a move past an edge.
 It also refuses an insertion containing a null character or a result longer than 2,147,483,647 code units.
+
+## Fill named fields in a text template
+
+Pass `form/begin` the whole text, a nonempty array of fields in document order and the final caret offset.
+The first field starts active.
+A field can be empty.
+Leave at least one UTF-16 unit between fields and between the last field and the final caret so each caret belongs to at most one field.
+
+After typing or pasting, pass the new text to `form/edited`.
+It compares the parts before and after the active field, then adjusts the later ranges.
+An edit that changes a fixed part or leaves malformed UTF-16 returns `None`.
+Keep your text and end the session when a change no longer fits.
+
+```dx
+(import form)
+(import prose)
+(import std/array)
+(import std/option)
+
+(test "a longer departure moves the empty destination three places"
+  (let/* [
+    (from (new form/Field "From" (new prose/Range 1 4)))
+    (to (new form/Field "To" (new prose/Range 10 10)))
+    (trip (form/begin "[Zug] to []" (array/literal _ from to) 11))
+    (changed (option/and-then trip (lambda [m] (form/edited m "[Zürich] to []"))))]
+    (match (option/and-then changed (lambda [m] (form/step m (new prose/Range 7 7) false)))
+      ((Some {selection {range {start 13 end 13}}}) true)
+      (_ false))))
+```
+
+Use `form/step` with the current selection range and a direction.
+For example, pass `false` on Tab and `true` on Shift Tab.
+Its patch changes only the selection, so the movement needs no undo entry.
+A forward step from the last field goes to the final caret.
+Pass the resulting range or a mouse selection to `form/follow` to activate the field there.
+A selection outside the fields or spanning two fields ends the session.
 
 ## Search a list of choices
 
